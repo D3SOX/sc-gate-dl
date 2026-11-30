@@ -193,12 +193,15 @@ describe('searchSoundcloud', () => {
 
 	test('finds nothing for profiles, playlists and later pages', async () => {
 		const c = client();
+		const fetchImpl = (() => {
+			throw new Error('unexpected fetch');
+		}) as unknown as typeof fetch;
 		for (const q of [
 			query('https://soundcloud.com/artist'),
 			query('https://soundcloud.com/artist/sets/album'),
-			query('https://soundcloud.com/artist/track', 20),
+			query('https://on.soundcloud.com/AbC123', 20),
 		]) {
-			expect(await searchSoundcloud(c, q)).toEqual({
+			expect(await searchSoundcloud(c, q, fetchImpl)).toEqual({
 				results: [],
 				nextOffset: null,
 			});

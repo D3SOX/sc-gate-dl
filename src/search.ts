@@ -105,10 +105,9 @@ export async function searchSoundcloud(
 		);
 		return toSearchResponse(search, query);
 	}
+	if (query.offset > 0) return { results: [], nextOffset: null };
 	const url = await resolveSoundcloudUrl(query.q, fetchImpl);
-	if (query.offset > 0 || !isSoundcloudTrackUrl(url)) {
-		return { results: [], nextOffset: null };
-	}
+	if (!isSoundcloudTrackUrl(url)) return { results: [], nextOffset: null };
 	return {
 		results: [toSearchResult(await client.getTrack(url))],
 		nextOffset: null,
