@@ -32,7 +32,7 @@ import { jobStore } from './jobStore';
 import { libraryDirFromEnv, moveIntoLibrary } from './libraryDestination';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
-import { parseArtworkUrl, parseSearchQuery, toSearchResponse } from './search';
+import { parseArtworkUrl, parseSearchQuery, searchSoundcloud } from './search';
 import {
 	isAllowedCorsOrigin,
 	isForbiddenCrossOriginRequest,
@@ -64,6 +64,7 @@ import {
 	getFfprobeBin,
 	isMp3Format,
 	resolveGateUrlOrFollow,
+	resolveSoundcloudUrl,
 	validateGateUrl,
 	validateSoundcloudUrl,
 } from './utils';
@@ -969,12 +970,7 @@ const server = Bun.serve({
 					return jsonResponse({ error: query }, { status: 400 });
 				}
 				try {
-					const search = await soundcloudClient.searchTracks(
-						query.q,
-						query.limit,
-						query.offset,
-					);
-					return jsonResponse(toSearchResponse(search, query));
+					return jsonResponse(await searchSoundcloud(soundcloudClient, query));
 				} catch (error) {
 					return jsonResponse(
 						{
@@ -1099,7 +1095,7 @@ const server = Bun.serve({
 					const body = await readJsonObject(req);
 					if (body instanceof Response) return body;
 					const {
-						soundcloudUrl,
+						soundcloudUrl: requestedSoundcloudUrl,
 						skipAutomaticHypedditFetch,
 						outputFormat,
 						destination,
@@ -1114,14 +1110,17 @@ const server = Bun.serve({
 						reviewTags?: unknown;
 					};
 
-					if (!soundcloudUrl || typeof soundcloudUrl !== 'string') {
+					if (
+						!requestedSoundcloudUrl ||
+						typeof requestedSoundcloudUrl !== 'string'
+					) {
 						return jsonResponse(
 							{ error: 'soundcloudUrl is required' },
 							{ status: 400 },
 						);
 					}
 
-					const validation = validateSoundcloudUrl(soundcloudUrl);
+					const validation = validateSoundcloudUrl(requestedSoundcloudUrl);
 					if (validation !== true) {
 						return jsonResponse({ error: validation }, { status: 400 });
 					}
@@ -1157,6 +1156,21 @@ const server = Bun.serve({
 					);
 					if (typeof options === 'string') {
 						return jsonResponse({ error: options }, { status: 400 });
+					}
+
+					let soundcloudUrl: string;
+					try {
+						soundcloudUrl = await resolveSoundcloudUrl(requestedSoundcloudUrl);
+					} catch (error) {
+						return jsonResponse(
+							{
+								error:
+									error instanceof Error
+										? error.message
+										: 'Could not resolve the SoundCloud link',
+							},
+							{ status: 400 },
+						);
 					}
 
 					const job = jobStore.create(

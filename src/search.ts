@@ -1,7 +1,13 @@
 import type { SoundcloudTrack, SoundcloudTrackSearch } from 'soundcloud.ts';
+import type { SoundcloudClient } from './soundcloud';
 import { isSoundcloudDownloadEnabled } from './soundcloudDownload';
 import type { SearchResponse, SearchResult, SearchSource } from './types';
-import { extractGateUrl, getDefaultMetadata } from './utils';
+import {
+	extractGateUrl,
+	getDefaultMetadata,
+	isSoundcloudUrl,
+	resolveSoundcloudUrl,
+} from './utils';
 
 export const DEFAULT_SEARCH_LIMIT = 20;
 export const MAX_SEARCH_LIMIT = 50;
@@ -53,6 +59,58 @@ export function toSearchResult(track: SoundcloudTrack): SearchResult {
 		durationMs: track.full_duration || track.duration,
 		genre: track.genre || null,
 		source: searchSource(track),
+	};
+}
+
+/** Profile pages that share the `/artist/<page>` shape with tracks. */
+const PROFILE_PAGES = new Set([
+	'albums',
+	'comments',
+	'followers',
+	'following',
+	'likes',
+	'popular-tracks',
+	'reposts',
+	'sets',
+	'spotlight',
+	'tracks',
+]);
+
+/** True for `/artist/track` and private `/artist/track/s-…` links, not profiles or playlists. */
+export function isSoundcloudTrackUrl(url: string): boolean {
+	const [artist, track, secret, ...rest] = new URL(url).pathname
+		.split('/')
+		.filter(Boolean);
+	return (
+		Boolean(artist && track) &&
+		!PROFILE_PAGES.has(track ?? '') &&
+		(secret === undefined || (secret.startsWith('s-') && rest.length === 0))
+	);
+}
+
+/**
+ * SoundCloud's search finds nothing for links, so a pasted track link
+ * (including `on.soundcloud.com` share links) returns that track instead.
+ */
+export async function searchSoundcloud(
+	client: Pick<SoundcloudClient, 'getTrack' | 'searchTracks'>,
+	query: SearchQuery,
+	fetchImpl: typeof fetch = fetch,
+): Promise<SearchResponse> {
+	if (!isSoundcloudUrl(query.q)) {
+		const search = await client.searchTracks(
+			query.q,
+			query.limit,
+			query.offset,
+		);
+		return toSearchResponse(search, query);
+	}
+	if (query.offset > 0) return { results: [], nextOffset: null };
+	const url = await resolveSoundcloudUrl(query.q, fetchImpl);
+	if (!isSoundcloudTrackUrl(url)) return { results: [], nextOffset: null };
+	return {
+		results: [toSearchResult(await client.getTrack(url))],
+		nextOffset: null,
 	};
 }
 

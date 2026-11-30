@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { SoundcloudTrack } from 'soundcloud.ts';
 import {
+	isSoundcloudTrackUrl,
 	MAX_SEARCH_LIMIT,
 	parseArtworkUrl,
 	parseSearchQuery,
+	searchSoundcloud,
 	toSearchResponse,
 	toSearchResult,
 } from './search';
@@ -135,6 +137,93 @@ describe('toSearchResponse', () => {
 				query,
 			),
 		).toEqual({ results: [], nextOffset: null });
+	});
+});
+
+describe('searchSoundcloud', () => {
+	const query = (q: string, offset = 0) => ({ q, limit: 20, offset });
+	const client = () => {
+		const calls: string[] = [];
+		return {
+			calls,
+			getTrack: async (url: string) => {
+				calls.push(`track ${url}`);
+				return track();
+			},
+			searchTracks: async (q: string) => {
+				calls.push(`search ${q}`);
+				return { collection: [track()], next_href: '' };
+			},
+		} as unknown as Parameters<typeof searchSoundcloud>[0] & {
+			calls: string[];
+		};
+	};
+
+	test('searches text', async () => {
+		const c = client();
+		await searchSoundcloud(c, query('lambo'));
+		expect(c.calls).toEqual(['search lambo']);
+	});
+
+	test('returns the track a pasted link points to', async () => {
+		const c = client();
+		expect(
+			await searchSoundcloud(
+				c,
+				query('https://m.soundcloud.com/artist/track?si=abc'),
+			),
+		).toEqual({ results: [toSearchResult(track())], nextOffset: null });
+		expect(c.calls).toEqual(['track https://soundcloud.com/artist/track']);
+	});
+
+	test('expands share links', async () => {
+		const c = client();
+		const fetchImpl = (async () =>
+			new Response(null, {
+				status: 302,
+				headers: { location: 'https://soundcloud.com/artist/track?si=abc' },
+			})) as unknown as typeof fetch;
+		await searchSoundcloud(
+			c,
+			query('https://on.soundcloud.com/AbC123'),
+			fetchImpl,
+		);
+		expect(c.calls).toEqual(['track https://soundcloud.com/artist/track']);
+	});
+
+	test('finds nothing for profiles, playlists and later pages', async () => {
+		const c = client();
+		const fetchImpl = (() => {
+			throw new Error('unexpected fetch');
+		}) as unknown as typeof fetch;
+		for (const q of [
+			query('https://soundcloud.com/artist'),
+			query('https://soundcloud.com/artist/sets/album'),
+			query('https://on.soundcloud.com/AbC123', 20),
+		]) {
+			expect(await searchSoundcloud(c, q, fetchImpl)).toEqual({
+				results: [],
+				nextOffset: null,
+			});
+		}
+		expect(c.calls).toEqual([]);
+	});
+});
+
+describe('isSoundcloudTrackUrl', () => {
+	test('accepts public and private track links', () => {
+		expect(isSoundcloudTrackUrl('https://soundcloud.com/a/track')).toBe(true);
+		expect(isSoundcloudTrackUrl('https://soundcloud.com/a/track/s-AbC')).toBe(
+			true,
+		);
+	});
+
+	test('rejects profile pages and playlists', () => {
+		for (const path of ['a', 'a/likes', 'a/sets/x', 'a/track/comments']) {
+			expect(isSoundcloudTrackUrl(`https://soundcloud.com/${path}`)).toBe(
+				false,
+			);
+		}
 	});
 });
 
