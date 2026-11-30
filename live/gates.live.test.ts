@@ -34,6 +34,7 @@ import {
 import { DownloadgaterDownloader } from '../src/downloadgater';
 import { DroploudDownloader } from '../src/droploud';
 import { FangateDownloader } from '../src/fangate';
+import { firefoxRepostAvailable } from '../src/firefoxRepost';
 import { GaterushDownloader } from '../src/gaterush';
 import { HypedditDownloader } from '../src/hypeddit';
 import { HypedditHttpDownloader } from '../src/hypedditHttp';
@@ -285,15 +286,17 @@ describe.skipIf(!process.env.LIVE_TESTS)('live', () => {
 	for (const [platform, cases] of Object.entries(LIVE_CASES)) {
 		describe(platform, () => {
 			for (const liveCase of cases) {
-				const missingEnv =
+				const missing =
 					liveCase.requiresEnv?.filter((name) => !process.env[name]) ?? [];
+				if (liveCase.requiresFirefoxRepost && !firefoxRepostAvailable())
+					missing.push('the Firefox repost (Firefox, AT-SPI, X11)');
 				const register = liveCase.todo
 					? test.todo
-					: test.skipIf(missingEnv.length > 0);
+					: test.skipIf(missing.length > 0);
 				const suffix = liveCase.todo
 					? ` (todo: ${liveCase.todo})`
-					: missingEnv.length
-						? ` (needs ${missingEnv.join(', ')})`
+					: missing.length
+						? ` (needs ${missing.join(', ')})`
 						: '';
 				register(
 					`${liveCase.name}${suffix}`,
