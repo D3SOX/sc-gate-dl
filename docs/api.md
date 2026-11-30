@@ -61,7 +61,7 @@ Finish the job with `POST /api/job/:id/metadata`:
 
 ## 🔎 Search and artwork
 
-`GET /api/search?q=…&limit=…&offset=…` searches SoundCloud tracks with the configured account. Each result has a `source` hint: `download` for a download the creator enabled, `gate` when the listing links a supported gate, and `none` otherwise. A track marked `none` can still have a gate behind a short link, which sc-gate-dl finds when the job starts.
+`GET /api/search?q=…&limit=…&offset=…` searches SoundCloud tracks with the configured account. When `q` is a SoundCloud track link, including an `on.soundcloud.com` share link, the only result is that track. Each result has a `source` hint: `download` for a download the creator enabled, `gate` when the listing links a supported gate, and `none` otherwise. A track marked `none` can still have a gate behind a short link, which sc-gate-dl finds when the job starts.
 
 `GET /api/artwork?url=…` returns a result's cover, so clients never contact SoundCloud themselves. It only fetches from SoundCloud's image CDN.
 

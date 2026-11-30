@@ -32,7 +32,7 @@ import { jobStore } from './jobStore';
 import { libraryDirFromEnv, moveIntoLibrary } from './libraryDestination';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
-import { parseArtworkUrl, parseSearchQuery, toSearchResponse } from './search';
+import { parseArtworkUrl, parseSearchQuery, searchSoundcloud } from './search';
 import {
 	isAllowedCorsOrigin,
 	isForbiddenCrossOriginRequest,
@@ -970,12 +970,7 @@ const server = Bun.serve({
 					return jsonResponse({ error: query }, { status: 400 });
 				}
 				try {
-					const search = await soundcloudClient.searchTracks(
-						query.q,
-						query.limit,
-						query.offset,
-					);
-					return jsonResponse(toSearchResponse(search, query));
+					return jsonResponse(await searchSoundcloud(soundcloudClient, query));
 				} catch (error) {
 					return jsonResponse(
 						{
