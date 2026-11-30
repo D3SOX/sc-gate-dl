@@ -64,6 +64,7 @@ import {
 	getFfprobeBin,
 	isMp3Format,
 	resolveGateUrlOrFollow,
+	resolveSoundcloudUrl,
 	validateGateUrl,
 	validateSoundcloudUrl,
 } from './utils';
@@ -1099,7 +1100,7 @@ const server = Bun.serve({
 					const body = await readJsonObject(req);
 					if (body instanceof Response) return body;
 					const {
-						soundcloudUrl,
+						soundcloudUrl: requestedSoundcloudUrl,
 						skipAutomaticHypedditFetch,
 						outputFormat,
 						destination,
@@ -1114,14 +1115,17 @@ const server = Bun.serve({
 						reviewTags?: unknown;
 					};
 
-					if (!soundcloudUrl || typeof soundcloudUrl !== 'string') {
+					if (
+						!requestedSoundcloudUrl ||
+						typeof requestedSoundcloudUrl !== 'string'
+					) {
 						return jsonResponse(
 							{ error: 'soundcloudUrl is required' },
 							{ status: 400 },
 						);
 					}
 
-					const validation = validateSoundcloudUrl(soundcloudUrl);
+					const validation = validateSoundcloudUrl(requestedSoundcloudUrl);
 					if (validation !== true) {
 						return jsonResponse({ error: validation }, { status: 400 });
 					}
@@ -1157,6 +1161,21 @@ const server = Bun.serve({
 					);
 					if (typeof options === 'string') {
 						return jsonResponse({ error: options }, { status: 400 });
+					}
+
+					let soundcloudUrl: string;
+					try {
+						soundcloudUrl = await resolveSoundcloudUrl(requestedSoundcloudUrl);
+					} catch (error) {
+						return jsonResponse(
+							{
+								error:
+									error instanceof Error
+										? error.message
+										: 'Could not resolve the SoundCloud link',
+							},
+							{ status: 400 },
+						);
 					}
 
 					const job = jobStore.create(

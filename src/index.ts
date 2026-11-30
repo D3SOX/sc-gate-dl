@@ -26,6 +26,7 @@ import {
 	getFfmpegBin,
 	getFfprobeBin,
 	resolveGateUrlOrFollow,
+	resolveSoundcloudUrl,
 	validateSoundcloudUrl,
 } from './utils';
 import { YtDlpDownloader, type YtDlpDownloadOptions } from './ytdlp';
@@ -80,13 +81,14 @@ try {
 	if (soundcloudArg && soundcloudArgValidation !== true) {
 		console.log(soundcloudArgValidation);
 	}
-	const soundcloudUrl =
+	const soundcloudUrl = await resolveSoundcloudUrl(
 		soundcloudArg && soundcloudArgValidation === true
 			? soundcloudArg
 			: await input({
 					message: 'Enter the URL of the SoundCloud track',
 					validate: validateSoundcloudUrl,
-				});
+				}),
+	);
 
 	const soundcloudClient = new SoundcloudClient();
 	const track = await soundcloudClient.getTrack(soundcloudUrl);

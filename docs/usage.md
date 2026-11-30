@@ -16,6 +16,8 @@ bun start --login                           # only log in
 bun start --login https://soundcloud.com/artist/track  # log in first
 ```
 
+Share links from the SoundCloud app (`https://on.soundcloud.com/…`) and mobile links (`m.soundcloud.com`) work too, in the CLI, the Web UI, and the API.
+
 The finished file lands in `./downloads` with tags and artwork. The [output settings](configuration.md#-output) change the format, the folder, and whether the CLI asks you to review the tags. When the track has no gate, the CLI offers to download it from SoundCloud with yt-dlp, or asks you for a gate, Bandcamp or direct file link.
 
 ## 🌐 Web UI

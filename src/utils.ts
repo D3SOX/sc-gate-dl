@@ -238,8 +238,55 @@ export async function writeSoundcloudNetscapeCookies(
 	return dest;
 }
 
+const SOUNDCLOUD_HOSTS = new Set([
+	'soundcloud.com',
+	'www.soundcloud.com',
+	'm.soundcloud.com',
+	'on.soundcloud.com',
+]);
+
+function parseSoundcloudUrl(value: string): URL | null {
+	try {
+		const url = new URL(value.trim());
+		return url.protocol === 'https:' && SOUNDCLOUD_HOSTS.has(url.hostname)
+			? url
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 export function isSoundcloudUrl(value: string): boolean {
-	return value?.startsWith('https://soundcloud.com/') ?? false;
+	return parseSoundcloudUrl(value) !== null;
+}
+
+/**
+ * Expands `on.soundcloud.com` share links and rewrites `www.` / `m.` hosts, so
+ * callers get the canonical `https://soundcloud.com/…` URL without the share
+ * tracking parameters.
+ */
+export async function resolveSoundcloudUrl(
+	value: string,
+	fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+	let url = parseSoundcloudUrl(value);
+	for (let hop = 0; hop < 5 && url?.hostname === 'on.soundcloud.com'; hop++) {
+		const response = await fetchImpl(url, {
+			redirect: 'manual',
+			signal: AbortSignal.timeout(15_000),
+		});
+		await response.body?.cancel().catch(() => {});
+		const location = response.headers.get('location');
+		url = location ? parseSoundcloudUrl(new URL(location, url).href) : null;
+	}
+	if (!url || url.hostname === 'on.soundcloud.com') {
+		throw new Error(`Could not resolve the SoundCloud link ${value.trim()}`);
+	}
+	url.hostname = 'soundcloud.com';
+	for (const key of [...url.searchParams.keys()]) {
+		if (key === 'si' || key.startsWith('utm_')) url.searchParams.delete(key);
+	}
+	return url.href;
 }
 
 export function validateSoundcloudUrl(value: string): true | string {

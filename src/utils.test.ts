@@ -11,13 +11,75 @@ import {
 	findBandcampHomepageInHtml,
 	findGateInBuyModuleHtml,
 	findKnownGateInHtml,
+	isSoundcloudUrl,
 	loadCookies,
 	previewProcessedFilename,
 	resolveGateProviderUrl,
+	resolveSoundcloudUrl,
 	sanitizeFilenamePart,
 	writeBrowserCookies,
 	writeSoundcloudNetscapeCookies,
 } from './utils';
+
+describe('SoundCloud track URLs', () => {
+	test('accepts share, mobile, and www hosts', () => {
+		expect(isSoundcloudUrl('https://soundcloud.com/artist/track')).toBe(true);
+		expect(isSoundcloudUrl(' https://on.soundcloud.com/AbC123 ')).toBe(true);
+		expect(isSoundcloudUrl('https://m.soundcloud.com/artist/track')).toBe(true);
+		expect(isSoundcloudUrl('https://www.soundcloud.com/artist/track')).toBe(
+			true,
+		);
+		expect(isSoundcloudUrl('https://soundcloud.com.evil.test/a/b')).toBe(false);
+		expect(isSoundcloudUrl('soundcloud.com/artist/track')).toBe(false);
+	});
+
+	test('expands on.soundcloud.com links without share tracking', async () => {
+		const requested: string[] = [];
+		const fetchImpl = (async (input: string | URL | Request) => {
+			requested.push(String(input));
+			return new Response(null, {
+				status: 302,
+				headers: {
+					location:
+						'https://soundcloud.com/artist/track?si=abc&utm_source=clipboard&utm_medium=text',
+				},
+			});
+		}) as typeof fetch;
+		expect(
+			await resolveSoundcloudUrl('https://on.soundcloud.com/AbC123', fetchImpl),
+		).toBe('https://soundcloud.com/artist/track');
+		expect(requested).toEqual(['https://on.soundcloud.com/AbC123']);
+	});
+
+	test('keeps secret tokens and rewrites mobile hosts without fetching', async () => {
+		const fetchImpl = (() => {
+			throw new Error('unexpected fetch');
+		}) as unknown as typeof fetch;
+		expect(
+			await resolveSoundcloudUrl(
+				'https://m.soundcloud.com/artist/track/s-XyZ?si=abc',
+				fetchImpl,
+			),
+		).toBe('https://soundcloud.com/artist/track/s-XyZ');
+		expect(
+			await resolveSoundcloudUrl(
+				'https://soundcloud.com/artist/track?secret_token=s-XyZ',
+				fetchImpl,
+			),
+		).toBe('https://soundcloud.com/artist/track?secret_token=s-XyZ');
+	});
+
+	test('rejects share links that do not lead to SoundCloud', async () => {
+		const fetchImpl = (async () =>
+			new Response(null, {
+				status: 302,
+				headers: { location: 'https://example.com/' },
+			})) as unknown as typeof fetch;
+		await expect(
+			resolveSoundcloudUrl('https://on.soundcloud.com/AbC123', fetchImpl),
+		).rejects.toThrow('Could not resolve the SoundCloud link');
+	});
+});
 
 describe('browser cookie persistence', () => {
 	test('treats missing and blank cookie files as empty', async () => {
