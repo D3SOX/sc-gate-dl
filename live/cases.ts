@@ -358,6 +358,14 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			covers:
 				'session API, skippable instagram visit, soundcloud OAuth (follow, like, repost)',
 		},
+		{
+			name: 'SoundCloud comment after OAuth',
+			url: 'https://www.fangate.eu/tracks/user-2529-wiz-khalifa-black-and-yellow-gr8boi-edit',
+			provider: 'fangate',
+			covers:
+				'soundcloud OAuth (follow, like, repost, comment), soundcloud_comment step posted through the session API',
+			soundcloud: 'https://soundcloud.com/gr8boi/wiz-khalifa-black-and-yellow',
+		},
 	],
 	Bandcamp: [
 		{
