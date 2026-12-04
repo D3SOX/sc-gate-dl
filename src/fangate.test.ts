@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import {
 	createFangateApi,
 	type FangateApi,
+	type FangateOauthPlatform,
 	type FangateSession,
 	type FangateStep,
 	fangateStepAction,
@@ -17,6 +18,14 @@ const SOUNDCLOUD_OAUTH: FangateStep = {
 	key: 'soundcloud_oauth',
 	type: 'oauth',
 	platform: 'soundcloud',
+	skippable: false,
+	completed: false,
+};
+
+const SPOTIFY_OAUTH: FangateStep = {
+	key: 'spotify_oauth',
+	type: 'oauth',
+	platform: 'spotify',
 	skippable: false,
 	completed: false,
 };
@@ -56,14 +65,18 @@ describe('fangateStepAction', () => {
 		expect(session.steps.map(fangateStepAction)).toEqual(['skip', 'oauth']);
 	});
 
+	test('runs Spotify OAuth', () => {
+		expect(fangateStepAction(SPOTIFY_OAUTH)).toBe('oauth');
+	});
+
 	test('lets Fangate post a SoundCloud comment', () => {
 		expect(fangateStepAction(SOUNDCLOUD_COMMENT)).toBe('comment');
 	});
 
 	test('an unsupported step fails naming the step', () => {
 		expect(() =>
-			fangateStepAction({ ...SOUNDCLOUD_OAUTH, platform: 'spotify' }),
-		).toThrow('spotify');
+			fangateStepAction({ ...SOUNDCLOUD_OAUTH, platform: 'youtube' }),
+		).toThrow('youtube');
 		expect(() =>
 			fangateStepAction({ ...SOUNDCLOUD_COMMENT, platform: 'youtube' }),
 		).toThrow('youtube');
@@ -117,9 +130,9 @@ function fakeApi(
 			return 'https://files.example/song.mp3';
 		},
 	};
-	const oauth = async (uid: string) => {
-		calls.push(`oauth:${uid}`);
-		for (const key of options.completeOnOauth ?? ['soundcloud_oauth']) {
+	const oauth = async (uid: string, platform: FangateOauthPlatform) => {
+		calls.push(`oauth:${platform}:${uid}`);
+		for (const key of options.completeOnOauth ?? [`${platform}_oauth`]) {
 			complete(key);
 		}
 		current = {
@@ -142,9 +155,41 @@ describe('runFangateSession', () => {
 		expect(fake.calls).toEqual([
 			'create:user-2628-we-found-love-trance-edit',
 			'log:instagram_visit:28827',
-			'oauth:fixture-session',
+			'oauth:soundcloud:fixture-session',
 			'link',
 		]);
+	});
+
+	test('runs both SoundCloud and Spotify OAuth before posting the comment', async () => {
+		const fake = fakeApi({
+			steps: [...session.steps, SPOTIFY_OAUTH, SOUNDCLOUD_COMMENT],
+		});
+		await runFangateSession(fake.api, 'slug', {
+			oauth: fake.oauth,
+			comment: '  fire  ',
+		});
+		expect(fake.calls.slice(-4)).toEqual([
+			'oauth:soundcloud:fixture-session',
+			'oauth:spotify:fixture-session',
+			'comment:fire',
+			'link',
+		]);
+	});
+
+	test('fails naming Spotify when Spotify OAuth does not complete', async () => {
+		const fake = fakeApi({
+			steps: [SPOTIFY_OAUTH],
+			completeOnOauth: [],
+		});
+		await expect(
+			runFangateSession(fake.api, 'slug', {
+				oauth: fake.oauth,
+				comment: 'nice',
+			}),
+		).rejects.toThrow(
+			'Fangate step "spotify_oauth" did not complete after the Spotify login.',
+		);
+		expect(fake.calls).not.toContain('link');
 	});
 
 	test('posts the comment once SoundCloud is connected', async () => {
@@ -156,7 +201,7 @@ describe('runFangateSession', () => {
 			comment: '  fire  ',
 		});
 		expect(fake.calls.slice(-3)).toEqual([
-			'oauth:fixture-session',
+			'oauth:soundcloud:fixture-session',
 			'comment:fire',
 			'link',
 		]);
@@ -216,7 +261,7 @@ describe('runFangateSession', () => {
 	test('stops at an unsupported step added after the login, naming it', async () => {
 		const fake = fakeApi({
 			addAfterOauth: [
-				{ ...SOUNDCLOUD_OAUTH, key: 'spotify_oauth', platform: 'spotify' },
+				{ ...SOUNDCLOUD_OAUTH, key: 'youtube_oauth', platform: 'youtube' },
 			],
 		});
 		await expect(
@@ -224,7 +269,7 @@ describe('runFangateSession', () => {
 				oauth: fake.oauth,
 				comment: 'nice',
 			}),
-		).rejects.toThrow('spotify_oauth');
+		).rejects.toThrow('youtube_oauth');
 		expect(fake.calls).not.toContain('link');
 	});
 

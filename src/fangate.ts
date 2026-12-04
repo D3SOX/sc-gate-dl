@@ -8,6 +8,12 @@ import {
 	signInToSoundcloud,
 	waitForSoundcloudLogin,
 } from './soundcloudLogin';
+import {
+	completeSpotifyAuthorization,
+	findSpotifyAuthorizePage,
+	injectSpotifyCookies,
+	missingSpotifyCookiesError,
+} from './spotifyAuth';
 import type { HypedditConfig } from './types';
 import { loadCookies, timeout } from './utils';
 
@@ -36,6 +42,7 @@ export interface FangateApi {
 }
 
 export type FangateStepAction = 'skip' | 'oauth' | 'comment';
+export type FangateOauthPlatform = 'soundcloud' | 'spotify';
 
 const API = 'https://api.fangate.eu/api';
 const USER_AGENT =
@@ -61,13 +68,19 @@ export function gateSlugFromUrl(value: string): string | null {
 }
 
 /**
- * A visit step the gate lets us skip is skipped; SoundCloud OAuth runs in the
- * browser, and Fangate posts a SoundCloud comment itself. Anything else stops the download with the step named, so no step is
- * passed over silently.
+ * A visit step the gate lets us skip is skipped; SoundCloud and Spotify OAuth
+ * run in the browser, and Fangate posts a SoundCloud comment itself. Anything
+ * else stops the download with the step named, so no step is passed over
+ * silently.
  */
 export function fangateStepAction(step: FangateStep): FangateStepAction {
 	if (step.type === 'visit' && step.skippable) return 'skip';
-	if (step.type === 'oauth' && step.platform === 'soundcloud') return 'oauth';
+	if (
+		step.type === 'oauth' &&
+		(step.platform === 'soundcloud' || step.platform === 'spotify')
+	) {
+		return 'oauth';
+	}
 	if (step.type === 'comment' && step.platform === 'soundcloud') {
 		return 'comment';
 	}
@@ -78,14 +91,13 @@ export function fangateStepAction(step: FangateStep): FangateStepAction {
 
 /**
  * Walk a gate session to its download link. The session is read again after
- * every step, so steps that only appear after the SoundCloud login are
- * handled too.
+ * every step, so steps that only appear after a login are handled too.
  */
 export async function runFangateSession(
 	api: FangateApi,
 	slug: string,
 	handlers: {
-		oauth: (uid: string) => Promise<void>;
+		oauth: (uid: string, platform: FangateOauthPlatform) => Promise<void>;
 		comment: string;
 		onStep?: (step: FangateStep, action: FangateStepAction) => void;
 	},
@@ -109,7 +121,7 @@ export async function runFangateSession(
 		if (action === 'skip') {
 			await api.logAction(session.uid, step.key);
 		} else if (action === 'oauth') {
-			await handlers.oauth(session.uid);
+			await handlers.oauth(session.uid, step.platform as FangateOauthPlatform);
 		} else {
 			const comment = handlers.comment.trim();
 			if (!comment) {
@@ -125,9 +137,11 @@ export async function runFangateSession(
 			action !== 'skip' &&
 			!session.steps.find((s) => s.key === step.key)?.completed
 		) {
+			const platformName =
+				step.platform === 'spotify' ? 'Spotify' : 'SoundCloud';
 			throw new Error(
 				action === 'oauth'
-					? `Fangate step "${step.key}" did not complete after the SoundCloud login.`
+					? `Fangate step "${step.key}" did not complete after the ${platformName} login.`
 					: `Fangate step "${step.key}" did not complete after posting the comment.`,
 			);
 		}
@@ -193,6 +207,7 @@ export class FangateDownloader {
 	private readonly abortController = new AbortController();
 	private fileDownloader: DirectDownloader | null = null;
 	private progressCallback: ProgressCallback | null = null;
+	private spotifyCookiesLoaded = false;
 
 	constructor(private readonly config: HypedditConfig) {}
 
@@ -219,6 +234,7 @@ export class FangateDownloader {
 		this.browser = await this.browserLaunch.launchConfigured(this.config);
 		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
 		await this.browser.defaultBrowserContext().setCookie(...soundCloudCookies);
+		this.spotifyCookiesLoaded = await injectSpotifyCookies(this.browser);
 	}
 
 	/** `signInCookies`: a session from `soundcloudSessionFromFirefox`. */
@@ -240,7 +256,10 @@ export class FangateDownloader {
 
 		const api = createFangateApi(this.abortController.signal);
 		const link = await runFangateSession(api, slug, {
-			oauth: (uid) => this.connectSoundcloud(api, uid),
+			oauth: (uid, platform) =>
+				platform === 'spotify'
+					? this.connectSpotify(api, uid)
+					: this.connectSoundcloud(api, uid),
 			comment: this.config.comment,
 			onStep: (step, action) => {
 				if (action === 'skip') {
@@ -299,6 +318,7 @@ export class FangateDownloader {
 				() => {
 					const button = Array.from(document.querySelectorAll('button')).find(
 						(candidate) =>
+							!candidate.disabled &&
 							/log in on soundcloud/i.test(candidate.textContent ?? ''),
 					);
 					button?.click();
@@ -310,6 +330,70 @@ export class FangateDownloader {
 		} finally {
 			await page.close().catch(() => {});
 		}
+	}
+
+	private async connectSpotify(api: FangateApi, uid: string) {
+		if (!this.spotifyCookiesLoaded) {
+			throw missingSpotifyCookiesError('Fangate');
+		}
+		const browserActive = this.config.browserMode === 'headed';
+		this.emitProgress('handling_gates', 'Connecting Spotify...', 55, {
+			currentGate: 'spotify',
+			browserActive,
+		});
+		const page = await this.browser.newPage();
+		try {
+			await page.setViewport({ width: 1920, height: 1080 });
+			await page.goto(
+				`https://www.fangate.eu/download/${encodeURIComponent(uid)}`,
+				{ waitUntil: 'domcontentloaded', timeout: 60_000 },
+			);
+			// One DOM click: page.click() can double-fire under CloakBrowser humanize.
+			await page.waitForFunction(
+				() => {
+					const button = Array.from(document.querySelectorAll('button')).find(
+						(candidate) =>
+							!candidate.disabled &&
+							/log in on spotify/i.test(candidate.textContent ?? ''),
+					);
+					button?.click();
+					return !!button;
+				},
+				{ timeout: 30_000 },
+			);
+			await this.completeSpotifyOauth(api, uid);
+		} finally {
+			await page.close().catch(() => {});
+		}
+	}
+
+	private async completeSpotifyOauth(api: FangateApi, uid: string) {
+		const deadline = Date.now() + OAUTH_TIMEOUT_MS;
+		while (Date.now() < deadline) {
+			this.throwIfCancelled();
+			const session = await api.getSession(uid);
+			if (
+				session.steps.some(
+					(step) =>
+						step.type === 'oauth' &&
+						step.platform === 'spotify' &&
+						step.completed,
+				)
+			) {
+				console.log('Fangate: Spotify step completed.');
+				return;
+			}
+
+			if (await findSpotifyAuthorizePage(this.browser)) {
+				const result = await completeSpotifyAuthorization(this.browser);
+				console.log(`Fangate: Spotify authorization ${result}`);
+				continue;
+			}
+			await timeout(500);
+		}
+		throw new Error(
+			'Timed out waiting for Fangate to confirm the Spotify login.',
+		);
 	}
 
 	/**
