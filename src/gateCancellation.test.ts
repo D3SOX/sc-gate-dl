@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { BackyardmixDownloader } from './backyardmix';
 import { DownloadgaterDownloader } from './downloadgater';
 import { DroploudDownloader } from './droploud';
 import { FangateDownloader } from './fangate';
@@ -103,6 +104,32 @@ describe('browser gate cancellation', () => {
 
 	test('Fangate aborts its API calls and file download before closing', async () => {
 		const downloader = new FangateDownloader(config);
+		const abortController = new AbortController();
+		const events: string[] = [];
+		abortController.signal.addEventListener('abort', () => {
+			events.push('abort');
+		});
+		Object.assign(downloader, {
+			abortController,
+			fileDownloader: {
+				close: async () => {
+					events.push('file');
+				},
+			},
+			browserLaunch: {
+				close: async () => {
+					events.push('close');
+				},
+			},
+		});
+
+		await downloader.close();
+
+		expect(events).toEqual(['abort', 'file', 'close']);
+	});
+
+	test('Backyard Mix aborts its API calls and file download before closing', async () => {
+		const downloader = new BackyardmixDownloader(config);
 		const abortController = new AbortController();
 		const events: string[] = [];
 		abortController.signal.addEventListener('abort', () => {

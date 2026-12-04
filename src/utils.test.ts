@@ -411,6 +411,29 @@ describe('Fangate URLs', () => {
 	});
 });
 
+describe('Backyard Mix URLs', () => {
+	test('match gate.backyardmix.club/g/{slug}, upgraded to https', () => {
+		expect(
+			resolveGateProviderUrl(
+				'Free download: http://gate.backyardmix.club/g/we-rock-the-body.',
+			),
+		).toEqual({
+			url: 'https://gate.backyardmix.club/g/we-rock-the-body',
+			provider: 'backyardmix',
+		});
+	});
+
+	test('lookalike hosts and non-gate paths are not Backyard Mix', () => {
+		for (const url of [
+			'https://gate.backyardmix.club/',
+			'https://backyardmix.club/g/we-rock-the-body',
+			'https://gate.backyardmix.club.example.com/g/we-rock-the-body',
+		]) {
+			expect(resolveGateProviderUrl(url)?.provider).not.toBe('backyardmix');
+		}
+	});
+});
+
 // Excerpt of soundcloud.com/n/embeds/buy-module/module for a track whose
 // purchase_url is null: SoundCloud wraps the target in gate.sc.
 const BUY_MODULE_HTML =

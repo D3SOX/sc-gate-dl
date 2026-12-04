@@ -1942,7 +1942,7 @@ export default function App() {
 										? 'These are ordered from the most likely to work.'
 										: skipAutomaticGateFetch
 											? 'Automatic lookup is off. Paste the gate link, or get the SoundCloud stream instead.'
-											: 'Could not find a gate link on this track. Paste one from Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate or Bandcamp, or a direct file link.'}
+											: 'Could not find a gate link on this track. Paste one from Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix or Bandcamp, or a direct file link.'}
 								</p>
 							</div>
 							<ol className="recovery">

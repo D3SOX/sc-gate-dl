@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { confirm, input, select } from '@inquirer/prompts';
 import { resolveDownloadedAudio } from './archiveAudio';
 import { AudioProcessor } from './audioProcessor';
+import { BackyardmixDownloader } from './backyardmix';
 import { cliOutputFromEnv } from './cliOutput';
 import { loadConfig, saveConfig } from './config';
 import { DirectDownloader } from './directDownload';
@@ -126,11 +127,11 @@ try {
 		} else {
 			gateUrl = await input({
 				message:
-					'Enter a Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Bandcamp, direct download, or smart-link URL',
+					'Enter a Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Bandcamp, direct download, or smart-link URL',
 				validate: async (value) => {
 					const resolved = await resolveGateUrlOrFollow(value);
 					if (!resolved || resolved.provider === 'soundcloud') {
-						return 'A valid Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Bandcamp, direct download, or resolvable gate URL is required';
+						return 'A valid Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Bandcamp, direct download, or resolvable gate URL is required';
 					}
 					return true;
 				},
@@ -361,6 +362,22 @@ try {
 			downloadFilename = await fangateDownloader.downloadAudio(gateUrl);
 		} finally {
 			await fangateDownloader.close();
+		}
+	} else if (gate.provider === 'backyardmix') {
+		const backyardmixDownloader = new BackyardmixDownloader(gateConfig);
+		try {
+			await backyardmixDownloader.initialize();
+			if (initializeLogins) {
+				await backyardmixDownloader.prepareLogins(signInCookies);
+				if (config) {
+					await saveConfig({ ...config, initializeLogins: false });
+					console.log('✓ Updated config.json: initializeLogins set to false');
+				}
+			}
+			downloadFilename = await backyardmixDownloader.downloadAudio(gateUrl);
+			usedBrowser = backyardmixDownloader.usedSoundcloudAccount;
+		} finally {
+			await backyardmixDownloader.close();
 		}
 	} else {
 		// Hypeddit: always try plain HTTP first (email + social skip gates).

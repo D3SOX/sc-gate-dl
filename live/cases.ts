@@ -367,6 +367,16 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			soundcloud: 'https://soundcloud.com/gr8boi/wiz-khalifa-black-and-yellow',
 		},
 	],
+	'Backyard Mix': [
+		{
+			name: 'SoundCloud OAuth with optional social steps',
+			url: 'https://gate.backyardmix.club/g/we-rock-the-body',
+			provider: 'backyardmix',
+			covers:
+				'buy_module lookup, cookie-backed state API, SoundCloud OAuth (follow, like, repost), optional flow steps skipped',
+			soundcloud: 'https://soundcloud.com/aframedj/we-rock-the-body',
+		},
+	],
 	Bandcamp: [
 		{
 			name: 'name-your-price track',

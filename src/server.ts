@@ -5,6 +5,7 @@ import type { SoundcloudTrack } from 'soundcloud.ts';
 import { apiPortFromEnv } from './apiPort';
 import { hasZipSignature, resolveDownloadedAudio } from './archiveAudio';
 import { AudioProcessor, outputBitrateFromEnv } from './audioProcessor';
+import { BackyardmixDownloader } from './backyardmix';
 import type { BandcampGateOptions } from './bandcampGate';
 import { isXvfbSupported } from './browserLaunch';
 import { attachmentContentDisposition } from './contentDisposition';
@@ -323,6 +324,7 @@ const BROWSER_GATES = {
 	pumpyoursound: ['PumpYourSound', PumpyoursoundDownloader],
 	mypresskit: ['MyPressKit', MypresskitDownloader],
 	fangate: ['Fangate', FangateDownloader],
+	backyardmix: ['Backyard Mix', BackyardmixDownloader],
 } satisfies Record<
 	string,
 	[string, new (config: GateConfig) => BrowserGateDownloader]

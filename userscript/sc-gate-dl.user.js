@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sc-gate-dl
 // @namespace    https://github.com/D3SOX/sc-gate-dl
-// @version      1.14.2
+// @version      1.15.0
 // @description  Add sc-gate-dl download controls and remember your position in the SoundCloud feed
 // @author       D3SOX
 // @match        https://soundcloud.com/*
@@ -160,6 +160,9 @@
 		},
 		fangate: {
 			icon: 'https://www.fangate.eu/favicon.png',
+		},
+		backyardmix: {
+			icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233C4DE6'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='13' font-weight='800' fill='%23fff'%3EBM%3C/text%3E%3C/svg%3E",
 		},
 		bandcamp: {
 			icon: 'https://s4.bcbits.com/client-bundle/1/PageLayout_1/favicon-78ff127104384a042453aca8d73be7dc.static/favicon/favicon-32x32.png',
@@ -467,6 +470,12 @@
 				/^\/tracks\/[A-Za-z0-9_-]+\/?$/.test(path)
 			) {
 				return 'fangate';
+			}
+			if (
+				host === 'gate.backyardmix.club' &&
+				/^\/g\/[A-Za-z0-9_-]+\/?$/.test(path)
+			) {
+				return 'backyardmix';
 			}
 			if (
 				(host === 'bandcamp.com' || host.endsWith('.bandcamp.com')) &&
