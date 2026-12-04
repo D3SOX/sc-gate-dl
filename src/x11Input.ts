@@ -20,6 +20,7 @@ function loadX11() {
 		XCloseDisplay: { args: [FFIType.ptr], returns: FFIType.i32 },
 		XFlush: { args: [FFIType.ptr], returns: FFIType.i32 },
 		XDefaultRootWindow: { args: [FFIType.ptr], returns: FFIType.u64 },
+		XKeysymToKeycode: { args: [FFIType.ptr, FFIType.u64], returns: FFIType.u8 },
 		XQueryPointer: {
 			args: [
 				FFIType.ptr,
@@ -41,6 +42,10 @@ function loadX11() {
 			returns: FFIType.i32,
 		},
 		XTestFakeButtonEvent: {
+			args: [FFIType.ptr, FFIType.u32, FFIType.i32, FFIType.u64],
+			returns: FFIType.i32,
+		},
+		XTestFakeKeyEvent: {
 			args: [FFIType.ptr, FFIType.u32, FFIType.i32, FFIType.u64],
 			returns: FFIType.i32,
 		},
@@ -138,6 +143,32 @@ export class X11Input {
 	private button(down: boolean): void {
 		this.lib.XTestFakeButtonEvent(this.display, 1, down ? 1 : 0, 0);
 		this.lib.XFlush(this.display);
+	}
+
+	private key(keysym: number, down: boolean): boolean {
+		const code = this.lib.XKeysymToKeycode(this.display, keysym);
+		if (!code) return false;
+		this.lib.XTestFakeKeyEvent(this.display, code, down ? 1 : 0, 0);
+		this.lib.XFlush(this.display);
+		return true;
+	}
+
+	/** Presses a key combination (modifiers first, released in reverse). */
+	async pressKeys(keysyms: number[]): Promise<void> {
+		const pressed: number[] = [];
+		try {
+			for (const keysym of keysyms) {
+				if (!this.key(keysym, true)) return;
+				pressed.push(keysym);
+				await timeout(random(40, 80));
+			}
+			await timeout(random(40, 80));
+		} finally {
+			for (let i = pressed.length - 1; i >= 0; i--) {
+				this.key(pressed[i] as number, false);
+				await timeout(random(30, 60));
+			}
+		}
 	}
 
 	/** Moves along a slightly curved path with a slow start and end. */

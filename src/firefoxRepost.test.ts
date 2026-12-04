@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { AccessibleNode } from './atspi';
 import {
 	findCaptcha,
+	findPageFocusPoint,
+	findPageRetryButton,
 	findRepostButton,
 	firefoxProxyPrefs,
 } from './firefoxRepost';
@@ -87,6 +89,54 @@ describe('findCaptcha', () => {
 
 	test('is null without a challenge', () => {
 		expect(findCaptcha(trackButtons)).toBe(null);
+	});
+});
+
+describe('findPageRetryButton', () => {
+	test('finds SoundCloud Retry and Firefox Try Again buttons', () => {
+		expect(
+			findPageRetryButton([
+				node('heading', 'Sorry, something went wrong.', [590, 295, 260, 24], 1),
+				node('button', 'Retry', [675, 340, 56, 38], 1),
+			]),
+		).toEqual({ x: 703, y: 359 });
+		expect(
+			findPageRetryButton([
+				node('button', 'Try Again', [200, 300, 100, 32], 1),
+			]),
+		).toEqual({ x: 250, y: 316 });
+	});
+
+	test('ignores captcha Retry, hidden buttons, and browser chrome', () => {
+		expect(
+			findPageRetryButton(
+				[
+					node('button', 'RETRY', [583, 415, 274, 40], 3),
+					node('button', 'Retry', [-1, -1, 0, 0], 1),
+					node('button', 'Retry', [10, 10, 40, 20], 0),
+				],
+				3,
+			),
+		).toBe(null);
+		expect(findPageRetryButton(trackButtons)).toBe(null);
+	});
+});
+
+describe('findPageFocusPoint', () => {
+	test('returns a safe margin point inside the first visible web document', () => {
+		expect(
+			findPageFocusPoint([
+				node('frame', 'SoundCloud — Mozilla Firefox', [0, 0, 1440, 900], 0),
+				node('document web', 'Stream Rip it', [0, 85, 1440, 815], 1),
+				node('document web', 'New Tab', [0, 85, 1440, 815], 2),
+			]),
+		).toEqual({ x: 16, y: 105 });
+	});
+
+	test('returns null without a visible web document', () => {
+		expect(
+			findPageFocusPoint([node('document web', 'Hidden', [0, 0, 0, 0], 1)]),
+		).toBe(null);
 	});
 });
 
