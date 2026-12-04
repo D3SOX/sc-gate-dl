@@ -1,4 +1,4 @@
-import { dlopen, FFIType, type Pointer, ptr } from 'bun:ffi';
+import { dlopen, FFIType, JSCallback, type Pointer, ptr, read } from 'bun:ffi';
 import { timeout } from './utils';
 
 /**
@@ -20,6 +20,50 @@ function loadX11() {
 		XCloseDisplay: { args: [FFIType.ptr], returns: FFIType.i32 },
 		XFlush: { args: [FFIType.ptr], returns: FFIType.i32 },
 		XDefaultRootWindow: { args: [FFIType.ptr], returns: FFIType.u64 },
+		XInternAtom: {
+			args: [FFIType.ptr, FFIType.ptr, FFIType.i32],
+			returns: FFIType.u64,
+		},
+		XQueryTree: {
+			args: [
+				FFIType.ptr,
+				FFIType.u64,
+				FFIType.ptr,
+				FFIType.ptr,
+				FFIType.ptr,
+				FFIType.ptr,
+			],
+			returns: FFIType.i32,
+		},
+		XGetWindowProperty: {
+			args: [
+				FFIType.ptr,
+				FFIType.u64,
+				FFIType.u64,
+				FFIType.i64,
+				FFIType.i64,
+				FFIType.i32,
+				FFIType.u64,
+				FFIType.ptr,
+				FFIType.ptr,
+				FFIType.ptr,
+				FFIType.ptr,
+				FFIType.ptr,
+			],
+			returns: FFIType.i32,
+		},
+		XGetWindowAttributes: {
+			args: [FFIType.ptr, FFIType.u64, FFIType.ptr],
+			returns: FFIType.i32,
+		},
+		XRaiseWindow: { args: [FFIType.ptr, FFIType.u64], returns: FFIType.i32 },
+		XSetInputFocus: {
+			args: [FFIType.ptr, FFIType.u64, FFIType.i32, FFIType.u64],
+			returns: FFIType.i32,
+		},
+		XSync: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+		XSetErrorHandler: { args: [FFIType.ptr], returns: FFIType.ptr },
+		XFree: { args: [FFIType.ptr], returns: FFIType.i32 },
 		XKeysymToKeycode: { args: [FFIType.ptr, FFIType.u64], returns: FFIType.u8 },
 		XQueryPointer: {
 			args: [
@@ -151,6 +195,112 @@ export class X11Input {
 		this.lib.XTestFakeKeyEvent(this.display, code, down ? 1 : 0, 0);
 		this.lib.XFlush(this.display);
 		return true;
+	}
+
+	/** Raises and focuses the largest viewable window owned by one of `pids`. */
+	focusWindow(pids: Set<number>): boolean {
+		const root = this.lib.XDefaultRootWindow(this.display);
+		const pidAtom = this.lib.XInternAtom(
+			this.display,
+			ptr(Buffer.from('_NET_WM_PID\0', 'utf8')),
+			0,
+		);
+		let bestWin = 0n;
+		let bestArea = 0;
+
+		const rootOut = new BigUint64Array(1);
+		const parentOut = new BigUint64Array(1);
+		const childrenOut = new BigUint64Array(1);
+		const countOut = new Uint32Array(1);
+		const actualType = new BigUint64Array(1);
+		const actualFormat = new Int32Array(1);
+		const nitems = new BigUint64Array(1);
+		const bytesAfter = new BigUint64Array(1);
+		const propOut = new BigUint64Array(1);
+		// LP64 XWindowAttributes (136 bytes): width @ 8, height @ 12, map_state @ 92.
+		const attrs = new Int32Array(34);
+
+		let hadError = false;
+		const onError = new JSCallback(
+			() => {
+				hadError = true;
+				return 0;
+			},
+			{ args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+		);
+		const previousHandler = this.lib.XSetErrorHandler(onError.ptr);
+
+		const walk = (win: bigint) => {
+			if (
+				this.lib.XGetWindowProperty(
+					this.display,
+					win,
+					pidAtom,
+					0,
+					1,
+					0,
+					6, // XA_CARDINAL
+					ptr(actualType),
+					ptr(actualFormat),
+					ptr(nitems),
+					ptr(bytesAfter),
+					ptr(propOut),
+				) === 0 &&
+				propOut[0]
+			) {
+				const propPtr = Number(propOut[0]) as Pointer;
+				const winPid = (nitems[0] ?? 0n) > 0n ? read.u32(propPtr, 0) : -1;
+				this.lib.XFree(propPtr);
+				if (
+					pids.has(winPid) &&
+					this.lib.XGetWindowAttributes(this.display, win, ptr(attrs)) !== 0 &&
+					attrs[23] === 2 // IsViewable
+				) {
+					const area = (attrs[2] ?? 0) * (attrs[3] ?? 0);
+					if (area > bestArea) {
+						bestArea = area;
+						bestWin = win;
+					}
+				}
+			}
+			childrenOut[0] = 0n;
+			countOut[0] = 0;
+			if (
+				this.lib.XQueryTree(
+					this.display,
+					win,
+					ptr(rootOut),
+					ptr(parentOut),
+					ptr(childrenOut),
+					ptr(countOut),
+				) === 0 ||
+				!childrenOut[0]
+			) {
+				return;
+			}
+			const listPtr = Number(childrenOut[0]) as Pointer;
+			const children: bigint[] = [];
+			for (let i = 0; i < (countOut[0] ?? 0); i++) {
+				children.push(read.u64(listPtr, i * 8));
+			}
+			this.lib.XFree(listPtr);
+			for (const child of children) walk(child);
+		};
+
+		try {
+			walk(root);
+			if (!bestWin) return false;
+			hadError = false;
+			this.lib.XRaiseWindow(this.display, bestWin);
+			// RevertToPointerRoot = 1, CurrentTime = 0
+			this.lib.XSetInputFocus(this.display, bestWin, 1, 0);
+			this.lib.XSync(this.display, 0);
+			return !hadError;
+		} finally {
+			this.lib.XSync(this.display, 0);
+			this.lib.XSetErrorHandler(previousHandler);
+			onError.close();
+		}
 	}
 
 	/** Presses a key combination (modifiers first, released in reverse). */
