@@ -6,11 +6,10 @@ import {
 	repostInFirefox,
 	SoundcloudBlockedError,
 } from './firefoxRepost';
-import type { ProgressCallback } from './hypeddit';
 import Selectors from './selectors';
 import { hasSoundcloudLogin, SoundcloudClient } from './soundcloud';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
-import type { HypedditConfig } from './types';
+import type { GateConfig, ProgressCallback } from './types';
 import { loadCookies, timeout } from './utils';
 
 type PaneKind =
@@ -31,11 +30,11 @@ export class DroploudDownloader {
 	private browser!: Browser;
 	private readonly browserLaunch = new CancellableBrowserLaunch();
 	private downloadFilename: string | null = null;
-	private config: HypedditConfig;
+	private config: GateConfig;
 	private progressCallback: ProgressCallback | null = null;
 	private cancelPendingDownloadWait: (() => void) | null = null;
 
-	constructor(config: HypedditConfig) {
+	constructor(config: GateConfig) {
 		this.config = config;
 	}
 
@@ -521,7 +520,7 @@ export class DroploudDownloader {
 		const email = this.config.email?.trim();
 		if (!email) {
 			throw new Error(
-				'This Droploud gate requires an email. Set HYPEDDIT_EMAIL in your .env file.',
+				'This Droploud gate requires an email. Set GATE_EMAIL in your .env file.',
 			);
 		}
 
@@ -596,7 +595,7 @@ export class DroploudDownloader {
 		}
 		if (!unlocked) {
 			throw new Error(
-				'Droploud email step stayed locked. Check that HYPEDDIT_EMAIL is a valid address.',
+				'Droploud email step stayed locked. Check that GATE_EMAIL is a valid address.',
 			);
 		}
 

@@ -2,9 +2,8 @@ import { basename, join } from 'node:path';
 import { filenameFromContentDisposition } from './contentDisposition';
 import { reserveDownloadFilename } from './downloadRename';
 import { downloadProgressReporter, saveDownloadStream } from './downloadStream';
-import type { ProgressCallback } from './hypeddit';
 import { inspectHypedditPage, NoHypedditDownloadError } from './hypedditLinks';
-import type { HypedditConfig } from './types';
+import type { GateConfig, ProgressCallback } from './types';
 import { sanitizeFilenamePart } from './utils';
 
 // Steps whose Hypeddit "gate" is purely client-side: clicking through them only
@@ -181,13 +180,13 @@ function findSmartLinkHypedditUrl(html: string): string | null {
 }
 
 export class HypedditHttpDownloader {
-	private readonly config: HypedditConfig;
+	private readonly config: GateConfig;
 	private readonly progressCallback: ProgressCallback | null;
 	private cookies = new Map<string, string>();
 	private csrfToken = '';
 	private abortController = new AbortController();
 
-	constructor(config: HypedditConfig, progressCallback?: ProgressCallback) {
+	constructor(config: GateConfig, progressCallback?: ProgressCallback) {
 		this.config = config;
 		this.progressCallback = progressCallback ?? null;
 	}
@@ -224,7 +223,7 @@ export class HypedditHttpDownloader {
 
 			if (needsEmail && !this.config.email) {
 				throw new BrowserlessConfigError(
-					'This Hypeddit gate requires an email. Set HYPEDDIT_EMAIL in your .env file.',
+					'This Hypeddit gate requires an email. Set GATE_EMAIL in your .env file.',
 				);
 			}
 

@@ -123,7 +123,7 @@ interface SearchState {
 interface JobState {
 	jobId: string | null;
 	track: TrackInfo | null;
-	hypedditUrl: string | null;
+	gateUrl: string | null;
 	defaultMetadata: Metadata | null;
 	existingMetadata: Metadata | null;
 	hasExistingArtwork: boolean;
@@ -435,9 +435,8 @@ const VERSION_RECHECK_MS = 15 * 60 * 1000;
 export default function App() {
 	const [step, setStep] = useState<Step>('url');
 	const [soundcloudUrl, setSoundcloudUrl] = useState('');
-	const [hypedditUrlInput, setHypedditUrlInput] = useState('');
-	const [skipAutomaticHypedditFetch, setSkipAutomaticHypedditFetch] =
-		useState(false);
+	const [gateUrlInput, setGateUrlInput] = useState('');
+	const [skipAutomaticGateFetch, setSkipAutomaticGateFetch] = useState(false);
 	const [browserMode, setBrowserMode] = useState<BrowserMode>(
 		() => readPreferredBrowserMode(readCachedBrowserModes()) ?? 'headless',
 	);
@@ -464,7 +463,7 @@ export default function App() {
 	const [job, setJob] = useState<JobState>({
 		jobId: null,
 		track: null,
-		hypedditUrl: null,
+		gateUrl: null,
 		defaultMetadata: null,
 		existingMetadata: null,
 		hasExistingArtwork: false,
@@ -1014,7 +1013,7 @@ export default function App() {
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify({
 						soundcloudUrl: trimmed,
-						skipAutomaticHypedditFetch,
+						skipAutomaticGateFetch,
 						outputFormat: format,
 					}),
 				});
@@ -1031,7 +1030,7 @@ export default function App() {
 					...prev,
 					jobId: data.jobId,
 					track: data.track,
-					hypedditUrl: data.hypedditUrl,
+					gateUrl: data.gateUrl ?? null,
 					defaultMetadata: data.defaultMetadata,
 					existingMetadata: null,
 					hasExistingArtwork: false,
@@ -1051,7 +1050,7 @@ export default function App() {
 					);
 				}
 
-				if (skipAutomaticHypedditFetch || data.needsHypedditUrl) {
+				if (skipAutomaticGateFetch || data.needsGateUrl) {
 					setStep('gate');
 				} else {
 					startDownload(data.jobId);
@@ -1068,7 +1067,7 @@ export default function App() {
 				setIsLoading(false);
 			}
 		},
-		[skipAutomaticHypedditFetch, outputFormat, startDownload],
+		[skipAutomaticGateFetch, outputFormat, startDownload],
 	);
 
 	const runSearch = async (query: string, offset = 0) => {
@@ -1173,22 +1172,19 @@ export default function App() {
 		void createJob(queryUrl, format);
 	}, [browserModeHydrated, createJob]);
 
-	// Set Hypeddit URL and start download
-	const handleHypedditSubmit = async (e: React.FormEvent) => {
+	// Set gate URL and start download
+	const handleGateUrlSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (!hypedditUrlInput.trim() || !job.jobId) return;
+		if (!gateUrlInput.trim() || !job.jobId) return;
 
 		setIsLoading(true);
 
 		try {
-			const response = await fetch(
-				`${API_BASE}/api/job/${job.jobId}/hypeddit`,
-				{
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ hypedditUrl: hypedditUrlInput }),
-				},
-			);
+			const response = await fetch(`${API_BASE}/api/job/${job.jobId}/gate`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ gateUrl: gateUrlInput }),
+			});
 
 			const data = await response.json();
 
@@ -1198,7 +1194,7 @@ export default function App() {
 				);
 			}
 
-			setJob((prev) => ({ ...prev, hypedditUrl: hypedditUrlInput }));
+			setJob((prev) => ({ ...prev, gateUrl: gateUrlInput }));
 			startDownload(job.jobId);
 		} catch (err) {
 			setJob((prev) => ({
@@ -1219,14 +1215,11 @@ export default function App() {
 		setJob((prev) => ({ ...prev, error: null }));
 
 		try {
-			const response = await fetch(
-				`${API_BASE}/api/job/${job.jobId}/hypeddit`,
-				{
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ hypedditUrl: soundcloudUrl }),
-				},
-			);
+			const response = await fetch(`${API_BASE}/api/job/${job.jobId}/gate`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ gateUrl: soundcloudUrl }),
+			});
 
 			const data = await response.json();
 
@@ -1236,7 +1229,7 @@ export default function App() {
 				);
 			}
 
-			setJob((prev) => ({ ...prev, hypedditUrl: soundcloudUrl }));
+			setJob((prev) => ({ ...prev, gateUrl: soundcloudUrl }));
 			startDownload(job.jobId);
 		} catch (err) {
 			setJob((prev) => ({
@@ -1484,12 +1477,12 @@ export default function App() {
 		notifyParent('new-download');
 		// Return to the last search so another result can be picked.
 		setSoundcloudUrl(search?.query ?? '');
-		setHypedditUrlInput('');
-		setSkipAutomaticHypedditFetch(false);
+		setGateUrlInput('');
+		setSkipAutomaticGateFetch(false);
 		setJob({
 			jobId: null,
 			track: null,
-			hypedditUrl: null,
+			gateUrl: null,
 			defaultMetadata: null,
 			existingMetadata: null,
 			hasExistingArtwork: false,
@@ -1558,7 +1551,7 @@ export default function App() {
 
 	const browserOptionsSummary = [
 		BROWSER_MODE_LABELS[browserMode],
-		skipAutomaticHypedditFetch ? 'gate link by hand' : null,
+		skipAutomaticGateFetch ? 'gate link by hand' : null,
 	]
 		.filter(Boolean)
 		.join(', ');
@@ -1824,13 +1817,13 @@ export default function App() {
 									disabled={isLoading}
 									onChange={updateBrowserMode}
 								/>
-								<label className="checkbox-row" htmlFor="skip-hypeddit-fetch">
+								<label className="checkbox-row" htmlFor="skip-gate-fetch">
 									<input
-										id="skip-hypeddit-fetch"
+										id="skip-gate-fetch"
 										type="checkbox"
-										checked={skipAutomaticHypedditFetch}
+										checked={skipAutomaticGateFetch}
 										onChange={(e) =>
-											setSkipAutomaticHypedditFetch(e.target.checked)
+											setSkipAutomaticGateFetch(e.target.checked)
 										}
 										disabled={isLoading}
 									/>
@@ -1947,7 +1940,7 @@ export default function App() {
 								<p className="step-text">
 									{hasFailed
 										? 'These are ordered from the most likely to work.'
-										: skipAutomaticHypedditFetch
+										: skipAutomaticGateFetch
 											? 'Automatic lookup is off. Paste the gate link, or get the SoundCloud stream instead.'
 											: 'Could not find a gate link on this track. Paste one from Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate or Bandcamp, or a direct file link.'}
 								</p>
@@ -1979,22 +1972,22 @@ export default function App() {
 								))}
 								<li className="recovery-option is-wide">
 									<form
-										onSubmit={handleHypedditSubmit}
+										onSubmit={handleGateUrlSubmit}
 										className="recovery-form"
 									>
 										<div className="field">
-											<label htmlFor="hypeddit-url" className="recovery-title">
+											<label htmlFor="gate-url" className="recovery-title">
 												{hasFailed
 													? 'Paste a different gate link'
 													: 'Paste the gate link'}
 											</label>
 											<div className="input-row">
 												<input
-													id="hypeddit-url"
+													id="gate-url"
 													type="url"
-													name="hypeddit-url"
-													value={hypedditUrlInput}
-													onChange={(e) => setHypedditUrlInput(e.target.value)}
+													name="gate-url"
+													value={gateUrlInput}
+													onChange={(e) => setGateUrlInput(e.target.value)}
 													placeholder="https://hypeddit.com/…"
 													autoComplete="off"
 													required

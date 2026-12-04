@@ -17,10 +17,11 @@ import {
 	streamWithSuccessfulDownloadCleanup,
 } from './downloadRetention';
 import { DroploudDownloader } from './droploud';
+import { resolveGateIdentityEnv } from './envFile';
 import { FangateDownloader } from './fangate';
 import { findFirefox, firefoxDisabled } from './firefoxLogin';
 import { GaterushDownloader } from './gaterush';
-import { HypedditDownloader, type ProgressCallback } from './hypeddit';
+import { HypedditDownloader } from './hypeddit';
 import { HypedditHttpDownloader } from './hypedditHttp';
 import {
 	parseBrowserMode,
@@ -46,7 +47,7 @@ import {
 import { StillhypeDownloader } from './stillhype';
 import {
 	type BrowserMode,
-	type HypedditConfig,
+	type GateConfig,
 	isBrowserMode,
 	isJobDestination,
 	isOutputFormat,
@@ -54,6 +55,7 @@ import {
 	type Metadata,
 	OUTPUT_FORMATS,
 	type OutputFormat,
+	type ProgressCallback,
 } from './types';
 import { createVersionChecker } from './updateCheck';
 import {
@@ -95,8 +97,7 @@ if (SC_COMMENT.trim().length < 2) {
 		'SC_COMMENT must be at least 2 characters (Droploud disables Connect otherwise).',
 	);
 }
-const HYPEDDIT_NAME = getOptionalEnv('HYPEDDIT_NAME');
-const HYPEDDIT_EMAIL = getOptionalEnv('HYPEDDIT_EMAIL');
+const { name: GATE_NAME, email: GATE_EMAIL } = await resolveGateIdentityEnv();
 const BROWSER_VIEW_URL = getOptionalEnv('BROWSER_VIEW_URL');
 const DELETE_AFTER_DOWNLOAD = deleteAfterDownloadEnabled(
 	process.env.SC_GATE_DL_DELETE_AFTER_DOWNLOAD,
@@ -324,7 +325,7 @@ const BROWSER_GATES = {
 	fangate: ['Fangate', FangateDownloader],
 } satisfies Record<
 	string,
-	[string, new (config: HypedditConfig) => BrowserGateDownloader]
+	[string, new (config: GateConfig) => BrowserGateDownloader]
 >;
 
 function isBrowserGateProvider(
@@ -496,7 +497,7 @@ function serializeTrack(track: SoundcloudTrack): Job['track'] {
 
 async function runDownloadProcess(jobId: string): Promise<void> {
 	const job = jobStore.get(jobId);
-	if (!job?.hypedditUrl) return;
+	if (!job?.gateUrl) return;
 
 	const throwIfCancelled = () => {
 		if (jobStore.isCancelled(jobId)) {
@@ -512,14 +513,14 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			'Resolving download source...',
 			0,
 		);
-		const resolved = await resolveGateUrlOrFollow(job.hypedditUrl);
+		const resolved = await resolveGateUrlOrFollow(job.gateUrl);
 		throwIfCancelled();
 		if (!resolved) {
 			jobStore.setError(jobId, 'Unsupported gate URL');
 			return;
 		}
-		if (resolved.url !== job.hypedditUrl) {
-			jobStore.update(jobId, { hypedditUrl: resolved.url });
+		if (resolved.url !== job.gateUrl) {
+			jobStore.update(jobId, { gateUrl: resolved.url });
 		}
 		const { url: downloadSourceUrl, provider } = resolved;
 
@@ -547,8 +548,8 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		};
 
 		const gateConfigBase = {
-			name: HYPEDDIT_NAME,
-			email: HYPEDDIT_EMAIL,
+			name: GATE_NAME,
+			email: GATE_EMAIL,
 			comment: SC_COMMENT,
 			browserMode: job.browserMode,
 		};
@@ -934,6 +935,58 @@ function wrapRoutes<Path extends string>(
 	return wrapped as Bun.Serve.Routes<undefined, Path>;
 }
 
+async function setJobGateUrl(
+	req: Request & { params: { id: string } },
+): Promise<Response> {
+	try {
+		const jobId = req.params.id;
+		const job = jobStore.get(jobId);
+
+		if (!job) {
+			return jsonResponse({ error: 'Job not found' }, { status: 404 });
+		}
+
+		const body = await readJsonObject(req);
+		if (body instanceof Response) return body;
+		const requestedGateUrl = body.gateUrl ?? body.hypedditUrl;
+
+		if (!requestedGateUrl || typeof requestedGateUrl !== 'string') {
+			return jsonResponse(
+				{ error: 'Gate URL (gateUrl) is required' },
+				{ status: 400 },
+			);
+		}
+
+		const validation = validateGateUrl(requestedGateUrl);
+		if (validation !== true) {
+			return jsonResponse({ error: validation }, { status: 400 });
+		}
+
+		const resolved = await resolveGateUrlOrFollow(requestedGateUrl);
+		if (!resolved) {
+			return jsonResponse(
+				{ error: 'Could not extract a supported URL' },
+				{ status: 400 },
+			);
+		}
+
+		jobStore.update(jobId, { gateUrl: resolved.url });
+
+		return jsonResponse({
+			success: true,
+			gateUrl: resolved.url,
+			hypedditUrl: resolved.url,
+		});
+	} catch (error) {
+		return jsonResponse(
+			{
+				error: error instanceof Error ? error.message : 'Unknown error',
+			},
+			{ status: 500 },
+		);
+	}
+}
+
 const server = Bun.serve({
 	port: API_PORT,
 	// Increase idle timeout for long-running operations (browser automation, downloads)
@@ -1060,8 +1113,8 @@ const server = Bun.serve({
 					// Firefox first, so its window is the only one waiting for the user.
 					const signInCookies = (await soundcloudSessionFromFirefox()) ?? [];
 					loginDownloader = new HypedditDownloader({
-						name: HYPEDDIT_NAME,
-						email: HYPEDDIT_EMAIL,
+						name: GATE_NAME,
+						email: GATE_EMAIL,
 						comment: SC_COMMENT,
 						browserMode: 'headed',
 					});
@@ -1096,6 +1149,7 @@ const server = Bun.serve({
 					if (body instanceof Response) return body;
 					const {
 						soundcloudUrl: requestedSoundcloudUrl,
+						skipAutomaticGateFetch: requestedSkipAutomaticGateFetch,
 						skipAutomaticHypedditFetch,
 						outputFormat,
 						destination,
@@ -1103,12 +1157,15 @@ const server = Bun.serve({
 						reviewTags,
 					} = body as {
 						soundcloudUrl?: string;
+						skipAutomaticGateFetch?: boolean;
 						skipAutomaticHypedditFetch?: boolean;
 						outputFormat?: OutputFormat;
 						destination?: unknown;
 						browserMode?: unknown;
 						reviewTags?: unknown;
 					};
+					const skipAutomaticGateFetch =
+						requestedSkipAutomaticGateFetch ?? skipAutomaticHypedditFetch;
 
 					if (
 						!requestedSoundcloudUrl ||
@@ -1210,24 +1267,24 @@ const server = Bun.serve({
 						available: soundcloudDownloadEnabled,
 						warning: soundcloudDownloadWarning,
 					} = await checkCreatorDownload(track, soundcloudUrl);
-					const hypedditUrl = soundcloudDownloadEnabled
+					const gateUrl = soundcloudDownloadEnabled
 						? { url: soundcloudUrl, provider: 'soundcloud' as const }
-						: skipAutomaticHypedditFetch
+						: skipAutomaticGateFetch
 							? null
 							: await extractAndResolveGateUrl(track);
 					const defaultMetadata = getDefaultMetadata(track);
 
 					const updatedJob = jobStore.update(job.id, {
 						track: serializeTrack(track),
-						hypedditUrl: hypedditUrl?.url ?? null,
+						gateUrl: gateUrl?.url ?? null,
 						defaultMetadata,
 						progress: {
-							stage: hypedditUrl ? 'pending' : 'waiting_hypeddit',
-							message: hypedditUrl
+							stage: gateUrl ? 'pending' : 'waiting_gate',
+							message: gateUrl
 								? soundcloudDownloadEnabled
 									? 'Creator-enabled SoundCloud download ready'
 									: 'Ready to start download'
-								: skipAutomaticHypedditFetch
+								: skipAutomaticGateFetch
 									? 'Automatic gate lookup skipped - manual input required'
 									: 'Gate URL not found - manual input required',
 							percent: 10,
@@ -1242,7 +1299,7 @@ const server = Bun.serve({
 					}
 
 					// Unattended jobs start as soon as their source is known.
-					const started = Boolean(updatedJob.destination && hypedditUrl);
+					const started = Boolean(updatedJob.destination && gateUrl);
 					if (started) {
 						jobQueue.enqueue(job.id, () => runDownloadProcess(job.id));
 					}
@@ -1250,12 +1307,14 @@ const server = Bun.serve({
 					return jsonResponse({
 						jobId: job.id,
 						track: updatedJob.track,
-						hypedditUrl: updatedJob.hypedditUrl,
+						gateUrl: updatedJob.gateUrl,
+						hypedditUrl: updatedJob.gateUrl,
 						defaultMetadata: updatedJob.defaultMetadata,
 						outputFormat: updatedJob.outputFormat,
 						destination: updatedJob.destination,
 						soundcloudDownloadWarning,
-						needsHypedditUrl: !hypedditUrl,
+						needsGateUrl: !gateUrl,
+						needsHypedditUrl: !gateUrl,
 						started,
 					});
 				} catch (error) {
@@ -1269,52 +1328,13 @@ const server = Bun.serve({
 			},
 		},
 
+		'/api/job/:id/gate': {
+			POST: setJobGateUrl,
+		},
+
+		// Legacy alias kept for existing API clients.
 		'/api/job/:id/hypeddit': {
-			POST: async (req) => {
-				try {
-					const jobId = req.params.id;
-					const job = jobStore.get(jobId);
-
-					if (!job) {
-						return jsonResponse({ error: 'Job not found' }, { status: 404 });
-					}
-
-					const body = await readJsonObject(req);
-					if (body instanceof Response) return body;
-					const { hypedditUrl } = body;
-
-					if (!hypedditUrl || typeof hypedditUrl !== 'string') {
-						return jsonResponse(
-							{ error: 'Gate URL (hypedditUrl) is required' },
-							{ status: 400 },
-						);
-					}
-
-					const validation = validateGateUrl(hypedditUrl);
-					if (validation !== true) {
-						return jsonResponse({ error: validation }, { status: 400 });
-					}
-
-					const resolved = await resolveGateUrlOrFollow(hypedditUrl);
-					if (!resolved) {
-						return jsonResponse(
-							{ error: 'Could not extract a supported URL' },
-							{ status: 400 },
-						);
-					}
-
-					jobStore.update(jobId, { hypedditUrl: resolved.url });
-
-					return jsonResponse({ success: true, hypedditUrl: resolved.url });
-				} catch (error) {
-					return jsonResponse(
-						{
-							error: error instanceof Error ? error.message : 'Unknown error',
-						},
-						{ status: 500 },
-					);
-				}
-			},
+			POST: setJobGateUrl,
 		},
 
 		'/api/job/:id/bandcamp-track': {
@@ -1391,13 +1411,13 @@ const server = Bun.serve({
 						return jsonResponse({ error: 'Job not found' }, { status: 404 });
 					}
 
-					if (!job.hypedditUrl) {
+					if (!job.gateUrl) {
 						return jsonResponse({ error: 'Gate URL not set' }, { status: 400 });
 					}
 
 					if (
 						job.progress.stage !== 'pending' &&
-						job.progress.stage !== 'waiting_hypeddit' &&
+						job.progress.stage !== 'waiting_gate' &&
 						job.progress.stage !== 'error' &&
 						job.progress.stage !== 'cancelled'
 					) {
@@ -1638,7 +1658,8 @@ const server = Bun.serve({
 				return jsonResponse({
 					id: job.id,
 					soundcloudUrl: job.soundcloudUrl,
-					hypedditUrl: job.hypedditUrl,
+					gateUrl: job.gateUrl,
+					hypedditUrl: job.gateUrl,
 					bandcampAlbumTracks: job.bandcampAlbumTracks,
 					track: job.track,
 					defaultMetadata: job.defaultMetadata,

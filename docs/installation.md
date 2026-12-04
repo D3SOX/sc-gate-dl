@@ -40,7 +40,7 @@ cp .env.example .env
 
 The comments in `.env.example` explain each variable, and [Configuration](configuration.md) lists them all. Before the first run, only the gate values need a look:
 
-- `HYPEDDIT_NAME` and `HYPEDDIT_EMAIL` fill in name and email forms on any gate that asks for them (every supported gate except Fangate can have an email step). Both are optional until you hit a gate that needs them. Any name works, and the email just has to look valid, so a temporary one from a service like [temp-mail.org](https://temp-mail.org) is fine.
+- `GATE_NAME` and `GATE_EMAIL` fill in name and email forms on any gate that asks for them (every supported gate except Fangate can have an email step). Both are optional until you hit a gate that needs them. Any name works, and the email just has to look valid, so a temporary one from a service like [temp-mail.org](https://temp-mail.org) is fine. Legacy `HYPEDDIT_NAME` and `HYPEDDIT_EMAIL` entries in `.env` are migrated automatically.
 - `SC_COMMENT` is the text sc-gate-dl posts for SoundCloud comment gates. It is required and must be at least two characters long.
 - `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE` and `YOUTUBE_HANDLE` are optional. Some StillHype follow steps ask for your handle. If you leave one unset, the headed browser pauses and asks you for it instead.
 

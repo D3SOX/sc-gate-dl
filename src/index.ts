@@ -8,6 +8,7 @@ import { loadConfig, saveConfig } from './config';
 import { DirectDownloader } from './directDownload';
 import { DownloadgaterDownloader } from './downloadgater';
 import { DroploudDownloader } from './droploud';
+import { resolveGateIdentityEnv } from './envFile';
 import { FangateDownloader } from './fangate';
 import { GaterushDownloader } from './gaterush';
 import { parseCliArgs, prepareCliLogins } from './guidedLogin';
@@ -46,8 +47,7 @@ try {
 		);
 	}
 	// Optional — only required when a gate actually asks for name/email.
-	const HYPEDDIT_NAME = process.env.HYPEDDIT_NAME;
-	const HYPEDDIT_EMAIL = process.env.HYPEDDIT_EMAIL;
+	const { name: GATE_NAME, email: GATE_EMAIL } = await resolveGateIdentityEnv();
 
 	const config = await loadConfig();
 	const output = cliOutputFromEnv();
@@ -199,8 +199,8 @@ try {
 	}
 
 	const gateConfig = {
-		name: HYPEDDIT_NAME,
-		email: HYPEDDIT_EMAIL,
+		name: GATE_NAME,
+		email: GATE_EMAIL,
 		comment: SC_COMMENT,
 		browserMode: xvfb
 			? ('xvfb' as const)

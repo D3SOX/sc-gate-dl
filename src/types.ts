@@ -15,10 +15,10 @@ export function isBrowserMode(value: unknown): value is BrowserMode {
 	return value === 'headless' || value === 'xvfb' || value === 'headed';
 }
 
-export interface HypedditConfig {
-	/** Optional — only needed for Hypeddit/GateRush email gates that ask for a name. */
+export interface GateConfig {
+	/** Optional — only needed for gates that ask for a name. */
 	name?: string;
-	/** Optional — only needed for Hypeddit/GateRush email gates. */
+	/** Optional — only needed for gates that ask for an email. */
 	email?: string;
 	comment: string;
 	browserMode: BrowserMode;
@@ -84,7 +84,7 @@ export type JobStage =
 	| 'pending'
 	| 'queued'
 	| 'fetching_track'
-	| 'waiting_hypeddit'
+	| 'waiting_gate'
 	| 'waiting_bandcamp_track'
 	| 'initializing_browser'
 	| 'preparing_logins'
@@ -128,10 +128,17 @@ export interface JobProgress {
 	queuePosition?: number;
 }
 
+export type ProgressCallback = (
+	stage: JobStage,
+	message: string,
+	percent: number,
+	extra?: Partial<JobProgress>,
+) => void;
+
 export interface Job {
 	id: string;
 	soundcloudUrl: string;
-	hypedditUrl: string | null;
+	gateUrl: string | null;
 	/** Candidates when Bandcamp album auto-match fails (cleared after pick). */
 	bandcampAlbumTracks: BandcampAlbumTrackChoice[] | null;
 	browserMode: BrowserMode;

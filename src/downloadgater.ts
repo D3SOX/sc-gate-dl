@@ -1,7 +1,6 @@
 import { Presets, SingleBar } from 'cli-progress';
 import type { Browser, CookieData, Frame, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
-import type { ProgressCallback } from './hypeddit';
 import Selectors from './selectors';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
 import {
@@ -9,7 +8,7 @@ import {
 	injectSpotifyCookies,
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
-import type { HypedditConfig } from './types';
+import type { GateConfig, ProgressCallback } from './types';
 import { loadCookies, timeout } from './utils';
 
 const DG_EMAIL_INPUT =
@@ -31,12 +30,12 @@ export class DownloadgaterDownloader {
 	private browser!: Browser;
 	private readonly browserLaunch = new CancellableBrowserLaunch();
 	private downloadFilename: string | null = null;
-	private config: HypedditConfig;
+	private config: GateConfig;
 	private progressCallback: ProgressCallback | null = null;
 	private cancelPendingDownloadWait: (() => void) | null = null;
 	private hasSpotifyCookies = false;
 
-	constructor(config: HypedditConfig) {
+	constructor(config: GateConfig) {
 		this.config = config;
 	}
 
@@ -450,7 +449,7 @@ export class DownloadgaterDownloader {
 	private async handleEmailStep(page: Page) {
 		if (!this.config.email) {
 			throw new Error(
-				'This DownloadGater gate requires an email. Set HYPEDDIT_EMAIL in your .env file.',
+				'This DownloadGater gate requires an email. Set GATE_EMAIL in your .env file.',
 			);
 		}
 		await page.evaluate(

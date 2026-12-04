@@ -7,9 +7,9 @@ import { HypedditDownloader } from './hypeddit';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
 import { StillhypeDownloader } from './stillhype';
-import type { HypedditConfig } from './types';
+import type { GateConfig } from './types';
 
-const config: HypedditConfig = {
+const config: GateConfig = {
 	comment: '',
 	browserMode: 'headless',
 };

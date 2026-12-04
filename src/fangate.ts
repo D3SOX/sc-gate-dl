@@ -1,7 +1,6 @@
 import type { Browser, CookieData, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
-import type { ProgressCallback } from './hypeddit';
 import Selectors from './selectors';
 import {
 	saveSoundcloudLogin,
@@ -14,7 +13,7 @@ import {
 	injectSpotifyCookies,
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
-import type { HypedditConfig } from './types';
+import type { GateConfig, ProgressCallback } from './types';
 import { loadCookies, timeout } from './utils';
 
 export interface FangateStep {
@@ -209,7 +208,7 @@ export class FangateDownloader {
 	private progressCallback: ProgressCallback | null = null;
 	private spotifyCookiesLoaded = false;
 
-	constructor(private readonly config: HypedditConfig) {}
+	constructor(private readonly config: GateConfig) {}
 
 	setProgressCallback(callback: ProgressCallback): void {
 		this.progressCallback = callback;

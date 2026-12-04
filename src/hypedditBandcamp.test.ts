@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { HypedditDownloader, type ProgressCallback } from './hypeddit';
+import { HypedditDownloader } from './hypeddit';
+import type { ProgressCallback } from './types';
 
 const gateUrl = 'https://hypeddit.com/transition/trsn005onlywithyoucomeon';
 

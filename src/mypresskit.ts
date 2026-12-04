@@ -13,7 +13,6 @@ import {
 	withContentTypeExtension,
 	withHeaderTimeout,
 } from './downloadStream';
-import type { ProgressCallback } from './hypeddit';
 import { safeFetch } from './safeOutboundUrl';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
 import {
@@ -22,7 +21,7 @@ import {
 	injectSpotifyCookies,
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
-import type { HypedditConfig } from './types';
+import type { GateConfig, ProgressCallback } from './types';
 import {
 	loadCookies,
 	safeDecodeURIComponent,
@@ -60,12 +59,12 @@ function safePageUrl(page: Page): string {
 export class MypresskitDownloader {
 	private browser!: Browser;
 	private readonly browserLaunch = new CancellableBrowserLaunch();
-	private config: HypedditConfig;
+	private config: GateConfig;
 	private progressCallback: ProgressCallback | null = null;
 	private readonly downloadAbortController = new AbortController();
 	private spotifyCookiesLoaded = false;
 
-	constructor(config: HypedditConfig) {
+	constructor(config: GateConfig) {
 		this.config = config;
 	}
 
@@ -421,7 +420,7 @@ export class MypresskitDownloader {
 		const email = this.config.email?.trim();
 		if (!email) {
 			throw new Error(
-				'This MyPressKit gate requires an email. Set HYPEDDIT_EMAIL in your .env file.',
+				'This MyPressKit gate requires an email. Set GATE_EMAIL in your .env file.',
 			);
 		}
 		await page.evaluate(

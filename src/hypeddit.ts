@@ -13,15 +13,13 @@ import { inspectHypedditPage } from './hypedditLinks';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
-import type { HypedditConfig, JobProgress, JobStage } from './types';
+import type {
+	GateConfig,
+	JobProgress,
+	JobStage,
+	ProgressCallback,
+} from './types';
 import { isBandcampUrl, loadCookies, REPO_URL, timeout } from './utils';
-
-export type ProgressCallback = (
-	stage: JobStage,
-	message: string,
-	percent: number,
-	extra?: Partial<JobProgress>,
-) => void;
 
 // Steps that selectors.ts does not cover yet; markup from live gates.
 const DN_STEP = '#step_dn';
@@ -55,7 +53,7 @@ export class HypedditDownloader {
 	private browser!: Browser; // null-asserted because it is initialized async and every call to it comes logically after the init
 	private readonly browserLaunch = new CancellableBrowserLaunch();
 	private downloadFilename: string | null = null;
-	private config: HypedditConfig;
+	private config: GateConfig;
 	private spotifyCookiesExists = false;
 	private progressCallback: ProgressCallback | null = null;
 	private cancelPendingDownloadWait: (() => void) | null = null;
@@ -147,7 +145,7 @@ export class HypedditDownloader {
 		},
 	];
 
-	constructor(config: HypedditConfig) {
+	constructor(config: GateConfig) {
 		this.config = config;
 	}
 
@@ -430,14 +428,14 @@ export class HypedditDownloader {
 		if (emailNameInput) {
 			if (!this.config.name) {
 				throw new Error(
-					'This Hypeddit gate requires a name. Set HYPEDDIT_NAME in your .env file.',
+					'This Hypeddit gate requires a name. Set GATE_NAME in your .env file.',
 				);
 			}
 			await page.type(Selectors.EMAIL_NAME_INPUT, this.config.name);
 		}
 		if (!this.config.email) {
 			throw new Error(
-				'This Hypeddit gate requires an email. Set HYPEDDIT_EMAIL in your .env file.',
+				'This Hypeddit gate requires an email. Set GATE_EMAIL in your .env file.',
 			);
 		}
 		await page.type(Selectors.EMAIL_ADDRESS_INPUT, this.config.email);
@@ -499,7 +497,7 @@ export class HypedditDownloader {
 		if (result === 'accepted') return;
 		if (result.startsWith('error:'))
 			throw new Error(
-				`Hypeddit rejected the email step (${result.slice(6)}). Check HYPEDDIT_EMAIL and HYPEDDIT_NAME.`,
+				`Hypeddit rejected the email step (${result.slice(6)}). Check GATE_EMAIL and GATE_NAME.`,
 			);
 		throw new Error('Hypeddit did not accept the email step in time.');
 	}

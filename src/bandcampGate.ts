@@ -1,7 +1,6 @@
 import type { Page } from 'puppeteer';
 import { DirectDownloader } from './directDownload';
-import type { ProgressCallback } from './hypeddit';
-import type { BandcampAlbumTrackChoice } from './types';
+import type { BandcampAlbumTrackChoice, ProgressCallback } from './types';
 import { isBandcampAlbumUrl, isBandcampUrl } from './utils';
 import {
 	BandcampAlbumMatchError,

@@ -262,9 +262,9 @@ describe('DownloadGater gate steps', () => {
 		await runGate(['spotify-visit']);
 	}, 30_000);
 
-	test('requires HYPEDDIT_EMAIL for an email capture', async () => {
+	test('requires GATE_EMAIL for an email capture', async () => {
 		await expect(runGate(['email'], { email: '' })).rejects.toThrow(
-			'This DownloadGater gate requires an email. Set HYPEDDIT_EMAIL',
+			'This DownloadGater gate requires an email. Set GATE_EMAIL',
 		);
 	}, 30_000);
 

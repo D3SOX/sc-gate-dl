@@ -12,7 +12,7 @@ All settings go in `.env`, which you create from [`.env.example`](../.env.exampl
 
 | Variable | Meaning |
 | --- | --- |
-| `HYPEDDIT_NAME`, `HYPEDDIT_EMAIL` | Name and email for any gate with a name or email step (optional until a gate asks for them). The email has to look valid. |
+| `GATE_NAME`, `GATE_EMAIL` | Name and email for any gate with a name or email step (optional until a gate asks for them). The email has to look valid. Legacy `HYPEDDIT_NAME` and `HYPEDDIT_EMAIL` keys are migrated in `.env` automatically and still accepted as fallbacks. |
 | `SC_COMMENT` | Text for SoundCloud comment gates. Required, at least two characters. |
 | `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE`, `YOUTUBE_HANDLE` | Your handles for StillHype follow steps that ask for them. Unset ones are asked for in the headed browser. |
 | `SC_CLIENT_ID`, `SC_REFRESH_TOKEN`, `SC_OAUTH_TOKEN` | The SoundCloud login. `bun start --login` fills them in. See [Installation](installation.md#-2-log-in). |

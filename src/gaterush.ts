@@ -12,7 +12,6 @@ import {
 } from './bandcampGate';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
-import type { ProgressCallback } from './hypeddit';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import {
@@ -21,7 +20,7 @@ import {
 	signInToSoundcloud,
 	waitForSoundcloudLogin,
 } from './soundcloudLogin';
-import type { HypedditConfig } from './types';
+import type { GateConfig, ProgressCallback } from './types';
 import {
 	isBandcampUrl,
 	loadCookies,
@@ -52,7 +51,7 @@ export class GaterushDownloader {
 	private browser!: Browser;
 	private readonly browserLaunch = new CancellableBrowserLaunch();
 	private downloadFilename: string | null = null;
-	private config: HypedditConfig;
+	private config: GateConfig;
 	private progressCallback: ProgressCallback | null = null;
 	private cancelPendingDownloadWait: (() => void) | null = null;
 	private destinationDownloader:
@@ -61,7 +60,7 @@ export class GaterushDownloader {
 		| null = null;
 	private downloadOptions: BandcampGateOptions = {};
 
-	constructor(config: HypedditConfig) {
+	constructor(config: GateConfig) {
 		this.config = config;
 	}
 
@@ -247,7 +246,7 @@ export class GaterushDownloader {
 		if (nameInput) {
 			if (!this.config.name) {
 				throw new Error(
-					'This GateRush gate requires a name. Set HYPEDDIT_NAME in your .env file.',
+					'This GateRush gate requires a name. Set GATE_NAME in your .env file.',
 				);
 			}
 			await fillInput(Selectors.GATERUSH_NAME_INPUT, this.config.name);
@@ -257,7 +256,7 @@ export class GaterushDownloader {
 		if (emailInput) {
 			if (!this.config.email) {
 				throw new Error(
-					'This GateRush gate requires an email. Set HYPEDDIT_EMAIL in your .env file.',
+					'This GateRush gate requires an email. Set GATE_EMAIL in your .env file.',
 				);
 			}
 			await fillInput(Selectors.GATERUSH_EMAIL_INPUT, this.config.email);

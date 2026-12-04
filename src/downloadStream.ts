@@ -1,8 +1,7 @@
 import { rename, rm } from 'node:fs/promises';
 import { Presets, SingleBar } from 'cli-progress';
 import { AUDIO_OR_ARCHIVE_EXT_RE } from './directLinkRules';
-import type { ProgressCallback } from './hypeddit';
-import type { JobProgress } from './types';
+import type { JobProgress, ProgressCallback } from './types';
 
 /** Cap for streamed downloads (audio files and zip packages). */
 export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;

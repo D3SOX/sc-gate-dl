@@ -18,12 +18,11 @@ import {
 	withContentTypeExtension,
 	withHeaderTimeout,
 } from './downloadStream';
-import type { ProgressCallback } from './hypeddit';
 import { safeFetch } from './safeOutboundUrl';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
-import type { HypedditConfig } from './types';
+import type { GateConfig, ProgressCallback } from './types';
 import {
 	loadCookies,
 	resolveGateUrlOrFollow,
@@ -96,7 +95,7 @@ export class StillhypeDownloader {
 	private browser!: Browser;
 	private readonly browserLaunch = new CancellableBrowserLaunch();
 	private downloadFilename: string | null = null;
-	private config: HypedditConfig;
+	private config: GateConfig;
 	private readonly socialHandles: StillhypeSocialHandles;
 	private progressCallback: ProgressCallback | null = null;
 	private cancelPendingDownloadWait: (() => void) | null = null;
@@ -106,7 +105,7 @@ export class StillhypeDownloader {
 	private directDownloader: DirectDownloader | null = null;
 
 	constructor(
-		config: HypedditConfig,
+		config: GateConfig,
 		socialHandles: StillhypeSocialHandles = socialHandlesFromEnv(),
 	) {
 		this.config = config;
@@ -539,7 +538,7 @@ export class StillhypeDownloader {
 
 		if (!this.config.email) {
 			throw new Error(
-				'This StillHype gate requires an email. Set HYPEDDIT_EMAIL in your .env file.',
+				'This StillHype gate requires an email. Set GATE_EMAIL in your .env file.',
 			);
 		}
 

@@ -2,20 +2,13 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { lookpath } from 'find-bin';
 import { reserveDownloadFilename } from './downloadRename';
-import type { BandcampAlbumTrackChoice, JobProgress } from './types';
+import type { BandcampAlbumTrackChoice, ProgressCallback } from './types';
 import {
 	isBandcampAlbumUrl,
 	isBandcampUrl,
 	isSoundcloudUrl,
 	writeSoundcloudNetscapeCookies,
 } from './utils';
-
-type ProgressCallback = (
-	stage: JobProgress['stage'],
-	message: string,
-	percent: number,
-	extra?: Partial<JobProgress>,
-) => void;
 
 export type YtDlpDownloadOptions = {
 	/** Prefer this title when the URL is a Bandcamp album (or multi-entry). */

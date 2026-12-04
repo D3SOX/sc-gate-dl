@@ -18,7 +18,7 @@
  *
  * Downloads go to ./downloads and are deleted afterwards. Browser gates follow,
  * like, repost and comment with the configured SoundCloud account and submit
- * HYPEDDIT_EMAIL. When config.json enables cleanupSoundCloudAccount, the
+ * GATE_EMAIL. When config.json enables cleanupSoundCloudAccount, the
  * account is cleaned up after the run, like the CLI does.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -42,11 +42,7 @@ import { MypresskitDownloader } from '../src/mypresskit';
 import { PumpyoursoundDownloader } from '../src/pumpyoursound';
 import { SoundcloudClient } from '../src/soundcloud';
 import { StillhypeDownloader } from '../src/stillhype';
-import {
-	type BrowserMode,
-	type HypedditConfig,
-	isBrowserMode,
-} from '../src/types';
+import { type BrowserMode, type GateConfig, isBrowserMode } from '../src/types';
 import { getFfprobeBin, resolveGateUrlOrFollow } from '../src/utils';
 import { YtDlpDownloader, type YtDlpDownloadOptions } from '../src/ytdlp';
 import { LIVE_CASES, type LiveCase } from './cases';
@@ -80,12 +76,12 @@ function browserMode(): BrowserMode {
 	return isXvfbSupported() ? 'xvfb' : 'headless';
 }
 
-function gateConfig(): HypedditConfig {
+function gateConfig(): GateConfig {
 	const comment = process.env.SC_COMMENT;
 	if (!comment) throw new Error('SC_COMMENT is required in .env');
 	return {
-		name: process.env.HYPEDDIT_NAME,
-		email: process.env.HYPEDDIT_EMAIL,
+		name: process.env.GATE_NAME || process.env.HYPEDDIT_NAME || undefined,
+		email: process.env.GATE_EMAIL || process.env.HYPEDDIT_EMAIL || undefined,
 		comment,
 		browserMode: browserMode(),
 	};

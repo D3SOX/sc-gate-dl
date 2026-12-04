@@ -26,11 +26,11 @@ Create a job with `POST /api/job`:
 | `destination` | `library` or `client`, for jobs that run without the Web UI. See below. |
 | `browserMode` | `headless`, `xvfb` or `headed`, as listed by `GET /api/capabilities`. Without it, the server's `BROWSER_HEADLESS` default applies. A headed browser can be watched through `BROWSER_VIEW_URL`. |
 | `reviewTags` | `true` stops the job for a [tag review](#-reviewing-tags). Needs a `destination`. |
-| `skipAutomaticHypedditFetch` | `true` skips the gate lookup (when no creator-enabled SoundCloud download is available), so the job waits for a gate link. |
+| `skipAutomaticGateFetch` | `true` skips the gate lookup (when no creator-enabled SoundCloud download is available), so the job waits for a gate link. |
 
-The response has the `jobId`, the track, the gate it found (`hypedditUrl`), and `needsHypedditUrl` when there is none. The `hypeddit*` field names and `/api/job/:id/hypeddit` route keep their original names for client compatibility, but accept any supported gate, Bandcamp link, direct file URL, or SoundCloud URL. `GET /api/job/:id` returns the job, and `GET /api/job/:id/events` streams its progress as server-sent events.
+The response has the `jobId`, the track, the gate it found (`gateUrl`), and `needsGateUrl` when there is none (stage `waiting_gate`). `GET /api/job/:id` returns the job, and `GET /api/job/:id/events` streams its progress as server-sent events. For compatibility with older clients, the server also accepts `skipAutomaticHypedditFetch`, `POST /api/job/:id/hypeddit`, and `{ "hypedditUrl": "…" }`, and still includes `hypedditUrl` and `needsHypedditUrl` in responses.
 
-A job created with `"destination": "library"` starts as soon as sc-gate-dl knows the source (if `needsHypedditUrl` is `true`, send `POST /api/job/:id/hypeddit` and then `POST /api/job/:id/start`). It tags the file with SoundCloud's metadata and artwork and moves it to `SC_GATE_DL_LIBRARY_DIR` as `Artist - Title`. It never replaces a file and names a second copy `Artist - Title (2)`. A job with `"destination": "client"` runs the same way but keeps the file for `GET /api/job/:id/file`. A job without a `destination`, like the ones the Web UI creates, waits for `POST /api/job/:id/start`.
+A job created with `"destination": "library"` starts as soon as sc-gate-dl knows the source (if `needsGateUrl` is `true`, send `POST /api/job/:id/gate` and then `POST /api/job/:id/start`). It tags the file with SoundCloud's metadata and artwork and moves it to `SC_GATE_DL_LIBRARY_DIR` as `Artist - Title`. It never replaces a file and names a second copy `Artist - Title (2)`. A job with `"destination": "client"` runs the same way but keeps the file for `GET /api/job/:id/file`. A job without a `destination`, like the ones the Web UI creates, waits for `POST /api/job/:id/start`.
 
 ## 🔖 Reviewing tags
 
@@ -75,7 +75,7 @@ Finish the job with `POST /api/job/:id/metadata`:
 | `POST /api/job` | Create a job |
 | `GET /api/job/:id` | The job and its progress |
 | `GET /api/job/:id/events` | Progress as server-sent events |
-| `POST /api/job/:id/hypeddit` | Set the gate link with `{ "hypedditUrl": "…" }` when none was found |
+| `POST /api/job/:id/gate` | Set the gate link with `{ "gateUrl": "…" }` when none was found (legacy alias: `POST /api/job/:id/hypeddit` with `hypedditUrl`) |
 | `POST /api/job/:id/start` | Start a job without a `destination` |
 | `POST /api/job/:id/bandcamp-track` | Pick the album track with `{ "trackUrl": "…" }` when the job waits at `waiting_bandcamp_track` |
 | `POST /api/job/:id/metadata` | Finish a [tag review](#-reviewing-tags) |

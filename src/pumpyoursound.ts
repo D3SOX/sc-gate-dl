@@ -9,7 +9,6 @@ import {
 } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
 import { urlLooksLikeDirectDownload } from './directLinkRules';
-import type { ProgressCallback } from './hypeddit';
 import { safeFetch } from './safeOutboundUrl';
 import Selectors from './selectors';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
@@ -18,7 +17,7 @@ import {
 	injectSpotifyCookies,
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
-import type { HypedditConfig } from './types';
+import type { GateConfig, ProgressCallback } from './types';
 import { isBandcampUrl, loadCookies, timeout, trimExtractedUrl } from './utils';
 
 const SC_AUTHORIZE_RE = /secure\.soundcloud\.com\/authorize/i;
@@ -196,13 +195,13 @@ export class PumpyoursoundDownloader {
 	private bandcampDownloader: BandcampGateDownloader | null = null;
 	downloadMethod: 'gate' | 'bandcamp-stream' = 'gate';
 	private downloadFilename: string | null = null;
-	private config: HypedditConfig;
+	private config: GateConfig;
 	/** Aborted by close(), so file-link lookups stop with the job. */
 	private readonly closeController = new AbortController();
 	private progressCallback: ProgressCallback | null = null;
 	private spotifyCookiesLoaded = false;
 
-	constructor(config: HypedditConfig) {
+	constructor(config: GateConfig) {
 		this.config = config;
 	}
 
@@ -777,7 +776,7 @@ export class PumpyoursoundDownloader {
 			const email = this.config.email?.trim();
 			if (!email) {
 				throw new Error(
-					'This PumpYourSound gate requires an email. Set HYPEDDIT_EMAIL in your .env file.',
+					'This PumpYourSound gate requires an email. Set GATE_EMAIL in your .env file.',
 				);
 			}
 			await page.evaluate((value) => {

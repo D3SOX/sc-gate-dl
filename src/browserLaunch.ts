@@ -1,6 +1,6 @@
 import { launch, launchPersistentContext } from 'cloakbrowser/puppeteer';
 import type { Browser } from 'puppeteer';
-import type { BrowserMode, HypedditConfig } from './types';
+import type { BrowserMode, GateConfig } from './types';
 
 export type AppBrowserLaunchOptions = {
 	headless?: boolean;
@@ -67,9 +67,7 @@ export function isXvfbSupported(
 	return platform === 'linux' && which('Xvfb') !== null;
 }
 
-export function launchConfiguredBrowser(
-	config: HypedditConfig,
-): Promise<Browser> {
+export function launchConfiguredBrowser(config: GateConfig): Promise<Browser> {
 	return launchAppBrowser({
 		...browserModeToLaunchOptions(config.browserMode),
 		userDataDir: config.userDataDir ?? './browser-data',
@@ -336,7 +334,7 @@ export class CancellableBrowserLaunch {
 		}
 	}
 
-	async launchConfigured(config: HypedditConfig): Promise<Browser> {
+	async launchConfigured(config: GateConfig): Promise<Browser> {
 		return this.launch({
 			...browserModeToLaunchOptions(config.browserMode),
 			userDataDir: config.userDataDir ?? './browser-data',

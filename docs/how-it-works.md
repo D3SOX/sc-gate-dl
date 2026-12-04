@@ -28,7 +28,7 @@ Supported gate sites combine the same kinds of steps. In the browser, sc-gate-dl
 
 | Step type | What sc-gate-dl does | Sites that use it |
 | --- | --- | --- |
-| Email | Enters `HYPEDDIT_EMAIL` (and `HYPEDDIT_NAME` when asked). | Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit |
+| Email | Enters `GATE_EMAIL` (and `GATE_NAME` when asked). | Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit |
 | Unchecked social visits | Skips the step when allowed, or opens and confirms honor-system links for Instagram, TikTok, YouTube, Facebook, Twitter/X, websites, and visit-only Spotify steps. StillHype's enhanced follow checks also submit your configured social handle. | All gate sites |
 | SoundCloud OAuth and actions | Connects your SoundCloud account, posts `SC_COMMENT`, and completes follows, likes, or reposts. Hypeddit skips unchecked SoundCloud steps and only uses OAuth on legacy gates. | Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Hypeddit |
 | Spotify OAuth | Authorizes Spotify access with `spotify-cookies.json` so the gate can follow artists or save tracks, albums and playlists. | Hypeddit, DownloadGater, PumpYourSound, MyPressKit, Fangate |

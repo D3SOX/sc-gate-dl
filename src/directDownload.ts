@@ -13,8 +13,8 @@ import {
 	withContentTypeExtension,
 	withHeaderTimeout,
 } from './downloadStream';
-import type { ProgressCallback } from './hypeddit';
 import { safeFetch } from './safeOutboundUrl';
+import type { ProgressCallback } from './types';
 import {
 	safeDecodeURIComponent,
 	sanitizeFilenamePart,

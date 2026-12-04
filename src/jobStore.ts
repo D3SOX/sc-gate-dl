@@ -34,7 +34,7 @@ class JobStore {
 		const job: Job = {
 			id,
 			soundcloudUrl,
-			hypedditUrl: null,
+			gateUrl: null,
 			bandcampAlbumTracks: null,
 			browserMode:
 				process.env.BROWSER_HEADLESS === 'false' ? 'headed' : 'headless',
