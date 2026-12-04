@@ -23,18 +23,17 @@ Hypeddit only checks most of its gates in the browser: email, and the follow, li
 
 ## 🚪 Gates in the browser
 
-In the browser, sc-gate-dl handles each Hypeddit step:
+Supported gate sites combine the same kinds of steps. In the browser, sc-gate-dl handles each type like this:
 
-| Gate | What sc-gate-dl does |
-| --- | --- |
-| Email | Enters your name and email. |
-| SoundCloud | Skips the follow, like, comment and repost steps, because Hypeddit doesn't check them. Falls back to the old OAuth connect flow when needed. |
-| Facebook | Clicks next. No action needed. |
-| Instagram, TikTok, YouTube | Skips the follow or subscribe step, because it isn't checked. |
-| Spotify | Authorizes Spotify access. |
-| Download | Starts the download. |
+| Step type | What sc-gate-dl does | Sites that use it |
+| --- | --- | --- |
+| Email | Enters your name and email. | Hypeddit, Droploud, GateRush, DownloadGater, MyPressKit |
+| Unchecked social visits | Skips the step when allowed, or opens and confirms honor-system links for Instagram, TikTok, YouTube, Facebook, Twitter/X, websites, and visit-only Spotify steps. StillHype's enhanced follow checks also submit your configured social handle. | All gate sites |
+| SoundCloud OAuth and actions | Connects your SoundCloud account, posts `SC_COMMENT`, and completes follows, likes, or reposts. Hypeddit skips unchecked SoundCloud steps and only uses OAuth on legacy gates. | Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Hypeddit |
+| Spotify OAuth | Authorizes Spotify access with `spotify-cookies.json` so the gate can follow artists or save tracks and albums. | Hypeddit, DownloadGater, PumpYourSound, MyPressKit, Fangate |
+| Download | Downloads the unlocked file through the browser or from the returned direct link. | All gate sites |
 
-The other sites have their own downloaders with similar email and social steps. StillHype, PumpYourSound, MyPressKit and Fangate check SoundCloud follows, likes, reposts and comments on their server, so they need a real SoundCloud OAuth connection. Fangate runs through the site's session API: sc-gate-dl skips visit steps that can be skipped, runs SoundCloud OAuth in the browser, has Fangate post `SC_COMMENT` for a SoundCloud comment step, and stops with the step's name at any other step.
+Fangate drives its session through its JSON API and only opens the browser for SoundCloud and Spotify OAuth. If a gate asks for an unsupported step, or a mandatory step like a non-skippable Bandcamp follow needs manual input, sc-gate-dl stops with the step name or asks for attention in the headed browser.
 
 After a browser gate, sc-gate-dl can undo the follows, likes, comments and reposts on your SoundCloud account (`cleanupSoundCloudAccount` in [`config.json`](configuration.md#-configjson) for the CLI).
 
