@@ -56,6 +56,29 @@ function safeDownloadFilename(raw: string | null): string | null {
 	return cleaned || null;
 }
 
+export interface DirectDownloadOptions {
+	cookie?: string;
+	referer?: string;
+	/** Origin permitted to receive `cookie` and `referer`; defaults to the initial URL's origin. */
+	origin?: string;
+}
+
+export function directRequestHeaders(
+	currentUrl: string,
+	allowedOrigin: string,
+	options?: Pick<DirectDownloadOptions, 'cookie' | 'referer'>,
+): Record<string, string> {
+	const headers: Record<string, string> = {
+		'user-agent': USER_AGENT,
+		accept: '*/*',
+	};
+	if (new URL(currentUrl).origin === allowedOrigin) {
+		if (options?.cookie) headers.cookie = options.cookie;
+		if (options?.referer) headers.referer = options.referer;
+	}
+	return headers;
+}
+
 export class DirectDownloader {
 	private progressCallback: ProgressCallback | null = null;
 	private abortController = new AbortController();
@@ -64,8 +87,12 @@ export class DirectDownloader {
 		this.progressCallback = callback;
 	}
 
-	async downloadAudio(url: string): Promise<string> {
+	async downloadAudio(
+		url: string,
+		options?: DirectDownloadOptions,
+	): Promise<string> {
 		const downloadUrl = normalizeDirectDownloadUrl(url);
+		const allowedOrigin = options?.origin ?? new URL(downloadUrl).origin;
 		console.log(`Downloading direct file: ${downloadUrl}`);
 		this.progressCallback?.('downloading', 'Downloading direct file...', 0, {
 			browserless: true,
@@ -78,16 +105,14 @@ export class DirectDownloader {
 		let finalUrl = current;
 
 		for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
+			const headers = directRequestHeaders(current, allowedOrigin, options);
 			const result = await withHeaderTimeout(
 				this.abortController.signal,
 				FETCH_TIMEOUT_MS,
 				(signal) =>
 					safeFetch(current, {
 						signal,
-						headers: {
-							'user-agent': USER_AGENT,
-							accept: '*/*',
-						},
+						headers,
 					}),
 			);
 			finalUrl = result.url;

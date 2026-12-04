@@ -161,6 +161,26 @@ describe('Fangate store links', () => {
 	});
 });
 
+describe('Backyard Mix store links', () => {
+	test('recognizes gate.backyardmix.club/g/{slug}', () => {
+		expect(
+			storeServiceForUrl('https://gate.backyardmix.club/g/we-rock-the-body'),
+		).toBe('backyardmix');
+	});
+
+	test('rejects other pages and lookalike hosts', () => {
+		expect(storeServiceForUrl('https://gate.backyardmix.club/')).toBeNull();
+		expect(
+			storeServiceForUrl('https://backyardmix.club/g/we-rock-the-body'),
+		).toBeNull();
+		expect(
+			storeServiceForUrl(
+				'https://gate.backyardmix.club.example.com/g/we-rock-the-body',
+			),
+		).toBeNull();
+	});
+});
+
 describe('Web UI preferences', () => {
 	test('normalizes HTTP(S) server addresses', () => {
 		expect(normalizeWebuiBase(' http://192.168.178.57:4321/ ')).toBe(

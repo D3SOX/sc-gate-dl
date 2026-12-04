@@ -28,13 +28,13 @@ Supported gate sites combine the same kinds of steps. In the browser, sc-gate-dl
 
 | Step type | What sc-gate-dl does | Sites that use it |
 | --- | --- | --- |
-| Email | Enters `GATE_EMAIL` (and `GATE_NAME` when asked). | Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit |
+| Email | Enters `GATE_EMAIL` (and `GATE_NAME` when asked). | Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Backyard Mix |
 | Unchecked social visits | Skips the step when allowed, or opens and confirms honor-system links for Instagram, TikTok, YouTube, Facebook, Twitter/X, websites, and visit-only Spotify steps. StillHype's enhanced follow checks also submit your configured social handle. | All gate sites |
-| SoundCloud OAuth and actions | Connects your SoundCloud account, posts `SC_COMMENT`, and completes follows, likes, or reposts. Hypeddit skips unchecked SoundCloud steps and only uses OAuth on legacy gates. | Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Hypeddit |
+| SoundCloud OAuth and actions | Connects your SoundCloud account, posts `SC_COMMENT`, and completes follows, likes, or reposts. Hypeddit skips unchecked SoundCloud steps and only uses OAuth on legacy gates. | Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Hypeddit |
 | Spotify OAuth | Authorizes Spotify access with `spotify-cookies.json` so the gate can follow artists or save tracks, albums and playlists. | Hypeddit, DownloadGater, PumpYourSound, MyPressKit, Fangate |
 | Download | Downloads the unlocked file through the browser, from a returned direct link, or from an unlocked [Bandcamp](#-bandcamp) page. | All gate sites |
 
-Fangate drives its session through its JSON API, uses the browser only for SoundCloud and Spotify OAuth, and downloads the returned file link directly. If a gate asks for an unsupported step, or a mandatory step like a non-skippable Bandcamp follow needs manual input, sc-gate-dl stops with the step name or asks for attention in the headed browser.
+Fangate and Backyard Mix drive their sessions through their JSON APIs, use the browser only for OAuth (SoundCloud and Spotify on Fangate; SoundCloud on Backyard Mix), and download the returned file link directly. If a gate asks for an unsupported step, or a mandatory step like a non-skippable Bandcamp follow needs manual input, sc-gate-dl stops with the step name or asks for attention in the headed browser.
 
 After a browser gate, sc-gate-dl can undo the follows, likes, comments and reposts on your SoundCloud account (`cleanupSoundCloudAccount` in [`config.json`](configuration.md#-configjson) for the CLI).
 

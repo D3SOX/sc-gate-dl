@@ -23,6 +23,7 @@ const MAX_ARTWORK_BYTES = 20 * 1024 * 1024;
 const GATE_PROVIDER_LABELS: Record<GateProvider, string> = {
 	droploud: 'Droploud',
 	fangate: 'Fangate',
+	backyardmix: 'Backyard Mix',
 	gaterush: 'GateRush',
 	downloadgater: 'DownloadGater',
 	stillhype: 'StillHype',
