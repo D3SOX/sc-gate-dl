@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AccessibleNode } from './atspi';
 import {
 	findCaptcha,
+	findPageRetryButton,
 	findRepostButton,
 	firefoxProxyPrefs,
 } from './firefoxRepost';
@@ -87,6 +88,29 @@ describe('findCaptcha', () => {
 
 	test('is null without a challenge', () => {
 		expect(findCaptcha(trackButtons)).toBe(null);
+	});
+});
+
+describe('findPageRetryButton', () => {
+	test('finds Retry on SoundCloud error screen in the same document', () => {
+		expect(
+			findPageRetryButton([
+				node('heading', 'Sorry, something went wrong.', [590, 295, 260, 24], 1),
+				node('button', 'Retry', [675, 340, 56, 38], 1),
+			]),
+		).toEqual({ x: 703, y: 359 });
+	});
+
+	test('ignores Retry without the SoundCloud error message, in other docs, or hidden', () => {
+		expect(
+			findPageRetryButton([
+				node('button', 'Retry', [583, 415, 274, 40], 1),
+				node('heading', 'Sorry, something went wrong.', [590, 295, 260, 24], 2),
+				node('button', 'Retry', [-1, -1, 0, 0], 2),
+				node('button', 'Retry', [10, 10, 40, 20], 0),
+			]),
+		).toBe(null);
+		expect(findPageRetryButton(trackButtons)).toBe(null);
 	});
 });
 

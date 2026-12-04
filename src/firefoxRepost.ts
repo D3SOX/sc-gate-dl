@@ -1,6 +1,11 @@
 import { rm } from 'node:fs/promises';
 import type { CookieData } from 'puppeteer';
-import { type AccessibleNode, accessibleNodes, atspiAvailable } from './atspi';
+import {
+	type AccessibleNode,
+	accessibleNodes,
+	atspiAvailable,
+	processTree,
+} from './atspi';
 import {
 	createFirefoxProfile,
 	findFirefox,
@@ -98,6 +103,42 @@ export function findCaptcha(nodes: AccessibleNode[]): Captcha | null {
 	}
 	return captcha;
 }
+
+/**
+ * SoundCloud's "Sorry, something went wrong." screen shows a Retry button in
+ * the same document, outside any DataDome challenge frame.
+ */
+export function findPageRetryButton(nodes: AccessibleNode[]): Point | null {
+	const errorDocs = new Set(
+		nodes
+			.filter(
+				(node) =>
+					node.doc > 0 &&
+					visible(node) &&
+					/sorry,\s*something went wrong/i.test(node.name),
+			)
+			.map((node) => node.doc),
+	);
+	if (errorDocs.size === 0) return null;
+	const retry = nodes.find(
+		(node) =>
+			errorDocs.has(node.doc) &&
+			node.role === 'button' &&
+			visible(node) &&
+			/^retry$/i.test(node.name.trim()),
+	);
+	return retry ? center(retry) : null;
+}
+
+const XK_CONTROL_L = 0xffe3;
+const XK_SHIFT_L = 0xffe1;
+const XK_L = 0x006c;
+const XK_R = 0x0072;
+const XK_RETURN = 0xff0d;
+const PAGE_RETRY_COOLDOWN_MS = 10_000;
+const MAX_PAGE_RETRIES = 2;
+const STUCK_RELOAD_MS = 45_000;
+const MAX_RELOADS = 3;
 
 /** SoundCloud turned the browser or network away instead of asking for a slide. */
 export class SoundcloudBlockedError extends Error {}
@@ -224,11 +265,16 @@ export async function repostInFirefox(
 		let lastApiCheck = Date.now();
 		let repostedSince = 0;
 		let captchaSince = 0;
+		let pageRetries = 0;
+		let lastPageRetry = 0;
+		let reloads = 0;
+		let stuckSince = 0;
 		while (running() && Date.now() < deadline) {
 			const nodes = accessibleNodes(pid);
 			const captcha = findCaptcha(nodes);
 			if (captcha) {
 				repostedSince = 0;
+				stuckSince = 0;
 				captchaSince ||= Date.now();
 				if (captcha.retry) {
 					log('Firefox: DataDome wants another try.');
@@ -249,8 +295,73 @@ export async function repostInFirefox(
 			captchaSince = 0;
 
 			const current = findRepostButton(nodes);
+			if (current) {
+				stuckSince = 0;
+				pageRetries = 0;
+			} else if (
+				nodes.some((node) => node.role === 'document web' && visible(node))
+			) {
+				stuckSince ||= Date.now();
+				const retryButton = findPageRetryButton(nodes);
+				if (
+					retryButton &&
+					pageRetries < MAX_PAGE_RETRIES &&
+					Date.now() - lastPageRetry > PAGE_RETRY_COOLDOWN_MS
+				) {
+					log('Firefox: SoundCloud showed a Retry button; clicking it.');
+					await input.click(retryButton);
+					pageRetries++;
+					lastPageRetry = Date.now();
+					stuckSince = Date.now();
+					await timeout(2_000);
+					continue;
+				}
+				const retryExhausted =
+					retryButton !== null &&
+					pageRetries >= MAX_PAGE_RETRIES &&
+					Date.now() - lastPageRetry > PAGE_RETRY_COOLDOWN_MS;
+				if (
+					reloads < MAX_RELOADS &&
+					(retryExhausted || Date.now() - stuckSince >= STUCK_RELOAD_MS)
+				) {
+					if (
+						(ready || clicks > 0) &&
+						(await isReposted().catch(() => false))
+					) {
+						log('Firefox: SoundCloud repost saved.');
+						return;
+					}
+					if (input.focusWindow(processTree(pid))) {
+						reloads++;
+						pageRetries = 0;
+						stuckSince = 0;
+						ready = false;
+						await timeout(150);
+						if (reloads === 1 && !trackUrl.includes('#')) {
+							log('Firefox: SoundCloud track page stuck; re-navigating URL.');
+							await input.pressKeys([XK_CONTROL_L, XK_L]);
+							await timeout(200);
+							await input.pressKeys([XK_RETURN]);
+						} else {
+							log('Firefox: SoundCloud track page stuck; hard-reloading page.');
+							await input.pressKeys([XK_CONTROL_L, XK_SHIFT_L, XK_R]);
+						}
+						await timeout(3_000);
+						continue;
+					}
+				}
+			} else {
+				stuckSince = 0;
+			}
 			if (!ready) {
 				if (!current) {
+					if (clicks > 0 && Date.now() - lastApiCheck > 10_000) {
+						lastApiCheck = Date.now();
+						if (await isReposted().catch(() => false)) {
+							log('Firefox: SoundCloud repost saved.');
+							return;
+						}
+					}
 					await timeout(1_000);
 					continue;
 				}
@@ -297,7 +408,7 @@ export async function repostInFirefox(
 		throw new Error(
 			!running()
 				? 'Firefox closed before the repost finished.'
-				: ready
+				: ready || clicks > 0
 					? 'Timed out reposting the track in Firefox.'
 					: 'The SoundCloud track never showed its Repost button in Firefox.',
 		);

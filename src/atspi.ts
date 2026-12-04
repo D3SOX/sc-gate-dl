@@ -126,7 +126,7 @@ function extents(
 }
 
 /** `pid` and its descendants, so a launcher that forks still matches. */
-function processTree(pid: number): Set<number> {
+export function processTree(pid: number): Set<number> {
 	const pids = new Set([pid]);
 	const pending = [pid];
 	while (pending.length > 0) {
