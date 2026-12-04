@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sc-gate-dl
 // @namespace    https://github.com/D3SOX/sc-gate-dl
-// @version      1.14.1
+// @version      1.14.2
 // @description  Add sc-gate-dl download controls and remember your position in the SoundCloud feed
 // @author       D3SOX
 // @match        https://soundcloud.com/*
@@ -1855,7 +1855,6 @@
 #${PANEL_ID}[hidden] { display: none !important; }
 #${PANEL_ID} .sc-gate-dl-toolbar {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
@@ -1882,6 +1881,14 @@
 	margin-left: auto;
 }
 #${PANEL_ID} .sc-gate-dl-format,
+#${PANEL_ID} .sc-gate-dl-browser-mode,
+#${PANEL_ID} .sc-gate-dl-server,
+#${PANEL_ID} .sc-gate-dl-toolbar button.sc-gate-dl-close {
+	box-sizing: border-box;
+	height: 28px;
+	margin: 0;
+}
+#${PANEL_ID} .sc-gate-dl-format,
 #${PANEL_ID} .sc-gate-dl-browser-mode {
 	appearance: none;
 	background: #0f0f12;
@@ -1889,20 +1896,28 @@
 	border: 1px solid rgba(255,255,255,0.14);
 	border-radius: 6px;
 	font: 500 11px/1.2 Interstate, "Lucida Grande", Arial, sans-serif;
-	padding: 4px 6px;
+	padding: 0 6px;
 	cursor: pointer;
 	max-width: 118px;
 }
 #${PANEL_ID} .sc-gate-dl-browser-mode { max-width: 92px; }
-#${PANEL_ID} .sc-gate-dl-title svg {
-	margin-right: 6px;
-	vertical-align: -4px;
+#${PANEL_ID} .sc-gate-dl-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+#${PANEL_ID} .sc-gate-dl-title svg { flex-shrink: 0; }
+#${PANEL_ID} .sc-gate-dl-title-text {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 #${PANEL_ID} .sc-gate-dl-server {
 	display: inline-grid;
 	place-items: center;
 	width: 28px;
-	height: 28px;
 	padding: 0;
 	border: 1px solid rgba(255,255,255,0.14);
 	border-radius: 6px;
@@ -1918,13 +1933,16 @@
 }
 #${PANEL_ID} .sc-gate-dl-toolbar button.sc-gate-dl-close {
 	appearance: none;
+	display: inline-grid;
+	place-items: center;
+	width: 28px;
 	border: 0;
 	background: transparent;
 	color: #ccc;
 	font-size: 18px;
 	line-height: 1;
 	cursor: pointer;
-	padding: 2px 6px;
+	padding: 0;
 }
 #${PANEL_ID} .sc-gate-dl-toolbar button.sc-gate-dl-close:hover { color: #fff; }
 #${PANEL_ID} iframe {
@@ -2982,7 +3000,7 @@ a[${STORE_SERVICE_ATTR}] > button::after {
 			const browserMode = getBrowserMode();
 			panel.innerHTML = `
 				<div class="sc-gate-dl-toolbar">
-					<span class="sc-gate-dl-title">${LOGO_ICON}sc-gate-dl · <a class="sc-gate-dl-open-tab" href="#" target="_blank" rel="noopener">open in tab</a></span>
+					<span class="sc-gate-dl-title">${LOGO_ICON}<span class="sc-gate-dl-title-text">sc-gate-dl · <a class="sc-gate-dl-open-tab" href="#" target="_blank" rel="noopener">open in tab</a></span></span>
 					<span class="sc-gate-dl-actions">
 						<button type="button" class="sc-gate-dl-server" aria-label="Configure server" title="Configure server">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94a7.8 7.8 0 0 0 .05-.94 7.8 7.8 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.3 7.3 0 0 0-1.62-.94L14.39 2.8a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.52a7.3 7.3 0 0 0-1.62.94L5.18 5.3a.5.5 0 0 0-.61.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.8 7.8 0 0 0-.05.94c0 .32.02.63.05.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .61.22l2.39-.96c.5.39 1.04.7 1.62.94l.36 2.52a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.52a7.3 7.3 0 0 0 1.62-.94l2.39.96a.5.5 0 0 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8a3.5 3.5 0 0 1 0 7.5Z"/></svg>
