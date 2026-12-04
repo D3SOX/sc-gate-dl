@@ -324,7 +324,10 @@ export async function repostInFirefox(
 					reloads < MAX_RELOADS &&
 					(retryExhausted || Date.now() - stuckSince >= STUCK_RELOAD_MS)
 				) {
-					if (ready && (await isReposted().catch(() => false))) {
+					if (
+						(ready || clicks > 0) &&
+						(await isReposted().catch(() => false))
+					) {
 						log('Firefox: SoundCloud repost saved.');
 						return;
 					}
@@ -347,9 +350,18 @@ export async function repostInFirefox(
 						continue;
 					}
 				}
+			} else {
+				stuckSince = 0;
 			}
 			if (!ready) {
 				if (!current) {
+					if (clicks > 0 && Date.now() - lastApiCheck > 10_000) {
+						lastApiCheck = Date.now();
+						if (await isReposted().catch(() => false)) {
+							log('Firefox: SoundCloud repost saved.');
+							return;
+						}
+					}
 					await timeout(1_000);
 					continue;
 				}
@@ -396,7 +408,7 @@ export async function repostInFirefox(
 		throw new Error(
 			!running()
 				? 'Firefox closed before the repost finished.'
-				: ready
+				: ready || clicks > 0
 					? 'Timed out reposting the track in Firefox.'
 					: 'The SoundCloud track never showed its Repost button in Firefox.',
 		);
