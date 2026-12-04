@@ -131,7 +131,10 @@ export function findPageRetryButton(nodes: AccessibleNode[]): Point | null {
 }
 
 const XK_CONTROL_L = 0xffe3;
+const XK_SHIFT_L = 0xffe1;
+const XK_L = 0x006c;
 const XK_R = 0x0072;
+const XK_RETURN = 0xff0d;
 const PAGE_RETRY_COOLDOWN_MS = 10_000;
 const MAX_PAGE_RETRIES = 2;
 const STUCK_RELOAD_MS = 45_000;
@@ -330,9 +333,16 @@ export async function repostInFirefox(
 						pageRetries = 0;
 						stuckSince = 0;
 						ready = false;
-						log('Firefox: SoundCloud track page stuck; reloading page.');
 						await timeout(150);
-						await input.pressKeys([XK_CONTROL_L, XK_R]);
+						if (reloads === 1 && !trackUrl.includes('#')) {
+							log('Firefox: SoundCloud track page stuck; re-navigating URL.');
+							await input.pressKeys([XK_CONTROL_L, XK_L]);
+							await timeout(200);
+							await input.pressKeys([XK_RETURN]);
+						} else {
+							log('Firefox: SoundCloud track page stuck; hard-reloading page.');
+							await input.pressKeys([XK_CONTROL_L, XK_SHIFT_L, XK_R]);
+						}
 						await timeout(3_000);
 						continue;
 					}
