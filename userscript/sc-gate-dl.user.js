@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sc-gate-dl
 // @namespace    https://github.com/D3SOX/sc-gate-dl
-// @version      1.14.0
+// @version      1.14.1
 // @description  Add sc-gate-dl download controls and remember your position in the SoundCloud feed
 // @author       D3SOX
 // @match        https://soundcloud.com/*
@@ -61,6 +61,7 @@
 	const MIN_PANEL_H = 240;
 	const FEED_CARD_SELECTOR = '.sound, .soundList__item, .userStreamItem';
 	const FEED_LOAD_TIMEOUT_MS = 15_000;
+	const FEED_SKIP_NOTICE = 'Not saved:';
 
 	const DEFAULT_GEOM = {
 		width: 400,
@@ -762,6 +763,7 @@
 			savedAt: Date.now(),
 		};
 		let changed = false;
+		let advanced = false;
 		for (const direction of ['newer', 'older']) {
 			const saved = checkpoints[direction];
 			if (
@@ -769,6 +771,7 @@
 			) {
 				continue;
 			}
+			advanced = true;
 			if (saved?.url === url) {
 				if (saved.label !== label) {
 					checkpoints[direction] = { ...saved, label };
@@ -778,6 +781,22 @@
 				checkpoints[direction] = candidate;
 				changed = true;
 			}
+		}
+		const status = document.querySelector(
+			`#${FEED_NAV_ID} .sc-gate-dl-feed-status`,
+		);
+		if (
+			!advanced &&
+			timestamp != null &&
+			checkpoints.newer?.feedTimestamp != null &&
+			checkpoints.older?.feedTimestamp != null
+		) {
+			// Only plays above "up" or below "down" move a position.
+			setFeedStatus(
+				`${FEED_SKIP_NOTICE} “${label}” is between your up and down positions. Reset one to save from here.`,
+			);
+		} else if (advanced && status?.textContent?.startsWith(FEED_SKIP_NOTICE)) {
+			setFeedStatus('');
 		}
 		if (changed) {
 			persistFeedCheckpoints(checkpoints);
