@@ -20,7 +20,7 @@
 You also need accounts:
 
 - ☁️ **SoundCloud.** Use a throwaway account. Nobody has reported a ban so far, but I can't guarantee it, and most gates make you repost, like or follow, which you may not want on your main account.
-- 💚 **Spotify** (optional). Only needed for Hypeddit posts with a Spotify gate that can't be skipped. Use a throwaway account here too, because these gates save playlists and songs to your library or follow artists.
+- 💚 **Spotify** (optional). Only needed for gates that require Spotify authorization (such as Hypeddit, DownloadGater, PumpYourSound, MyPressKit and Fangate). Use a throwaway account here too, because these gates follow artists or save tracks, albums and playlists to your library.
 
 ## 📥 Install
 
@@ -40,9 +40,9 @@ cp .env.example .env
 
 The comments in `.env.example` explain each variable, and [Configuration](configuration.md) lists them all. Before the first run, only the gate values need a look:
 
-- `HYPEDDIT_NAME` and `HYPEDDIT_EMAIL` fill in Hypeddit, GateRush and Droploud forms that ask for them. Any name works. The email has to look valid, so a temporary one from a service like [temp-mail.org](https://temp-mail.org) is fine.
-- `SC_COMMENT` is the text sc-gate-dl posts for comment gates. Anything works, but Droploud needs at least two characters.
-- `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE` and `YOUTUBE_HANDLE` are optional. Some StillHype follow steps ask for your handle. If you leave one unset, the remote browser asks you instead.
+- `HYPEDDIT_NAME` and `HYPEDDIT_EMAIL` fill in name and email forms on any gate that asks for them (every supported gate except Fangate can have an email step). Both are optional until you hit a gate that needs them. Any name works, and the email just has to look valid, so a temporary one from a service like [temp-mail.org](https://temp-mail.org) is fine.
+- `SC_COMMENT` is the text sc-gate-dl posts for SoundCloud comment gates. It is required and must be at least two characters long.
+- `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE` and `YOUTUBE_HANDLE` are optional. Some StillHype follow steps ask for your handle. If you leave one unset, the headed browser pauses and asks you for it instead.
 
 The login step below fills in the SoundCloud values.
 
@@ -52,7 +52,7 @@ The login step below fills in the SoundCloud values.
 bun start --login
 ```
 
-Sign in to SoundCloud and Spotify in the windows that open. In the Web UI, **Initialize logins** in the menu next to the title does the same.
+Sign in to SoundCloud and Spotify in the windows that open. Once the server is running, **Initialize logins** in the Web UI menu refreshes the gate browser's SoundCloud session without stopping the server (it does not write `.env` or create `spotify-cookies.json`).
 
 You sign in to SoundCloud once, in a Firefox window with a fresh temporary profile. On a server, that window opens on the server's display, which the [remote browser view](server.md#-remote-headed-browser-with-novnc) shows. The gate browser then takes over this session to get a login of its own, because it must not share one with the API. Without Firefox, sc-gate-dl warns and you sign in in a CloakBrowser window instead. A gate that hits SoundCloud's sign-in page in a visible browser runs the same flow.
 

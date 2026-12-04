@@ -28,7 +28,7 @@ Start the Web UI with:
 bun webui
 ```
 
-Once Astro is up, it prints its address, usually [`http://localhost:4321`](http://localhost:4321). On the first run, choose **Initialize logins** from the menu next to the title. `bun webui` runs Astro's dev server. For a production build, which you want on a server, use `bun run serve` as described in [Running on a server](server.md).
+Once Astro is up, it prints its address, usually [`http://localhost:4321`](http://localhost:4321). If the gate browser's SoundCloud session expires later, choose **Initialize logins** from the menu next to the title to refresh it without restarting. `bun webui` runs Astro's dev server. For a production build, which you want on a server, use `bun run serve` as described in [Running on a server](server.md).
 
 You can paste a SoundCloud URL or type search terms to search SoundCloud with your account. In the results, a **Free download** badge marks a track the creator made downloadable on SoundCloud, and a **Gate** badge marks a track whose listing links a supported gate. Tracks without a badge can still hide a gate behind a short link, which sc-gate-dl checks when the job starts. When it finds no gate, you can paste a gate or direct file link, or download the SoundCloud stream with yt-dlp.
 
@@ -44,7 +44,7 @@ The Web UI also listens on your local network. To open it from other devices or 
 
 ## 🧩 Userscript
 
-The userscript adds a download icon next to the store and buy links on SoundCloud's feed and track pages. Clicking it opens the Web UI in a floating panel that you can move and resize, while the page behind stays usable.
+The userscript adds a download icon next to the store and buy links on SoundCloud's feed and track pages. Clicking it opens the Web UI in a floating panel that you can move and resize, while the page behind stays usable. Clicking another track's download icon while a download is running adds it to a queue that starts automatically once the current download finishes.
 
 [![Install userscript](https://img.shields.io/badge/Install%20userscript-Violentmonkey-3b3b3b?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js)
 

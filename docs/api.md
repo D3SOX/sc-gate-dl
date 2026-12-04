@@ -26,11 +26,11 @@ Create a job with `POST /api/job`:
 | `destination` | `library` or `client`, for jobs that run without the Web UI. See below. |
 | `browserMode` | `headless`, `xvfb` or `headed`, as listed by `GET /api/capabilities`. Without it, the server's `BROWSER_HEADLESS` default applies. A headed browser can be watched through `BROWSER_VIEW_URL`. |
 | `reviewTags` | `true` stops the job for a [tag review](#-reviewing-tags). Needs a `destination`. |
-| `skipAutomaticHypedditFetch` | `true` skips the gate lookup, so the job waits for a gate link. |
+| `skipAutomaticHypedditFetch` | `true` skips the gate lookup (when no creator-enabled SoundCloud download is available), so the job waits for a gate link. |
 
-The response has the `jobId`, the track, the gate it found (`hypedditUrl`), and `needsHypedditUrl` when there is none. `GET /api/job/:id` returns the job, and `GET /api/job/:id/events` streams its progress as server-sent events.
+The response has the `jobId`, the track, the gate it found (`hypedditUrl`), and `needsHypedditUrl` when there is none. The `hypeddit*` field names and `/api/job/:id/hypeddit` route keep their original names for client compatibility, but accept any supported gate, Bandcamp link, direct file URL, or SoundCloud URL. `GET /api/job/:id` returns the job, and `GET /api/job/:id/events` streams its progress as server-sent events.
 
-A job created with `"destination": "library"` starts as soon as sc-gate-dl knows the source. It tags the file with SoundCloud's metadata and artwork and moves it to `SC_GATE_DL_LIBRARY_DIR` as `Artist - Title`. It never replaces a file and names a second copy `Artist - Title (2)`. A job with `"destination": "client"` runs the same way but keeps the file for `GET /api/job/:id/file`. A job without a `destination`, like the ones the Web UI creates, waits for `POST /api/job/:id/start`.
+A job created with `"destination": "library"` starts as soon as sc-gate-dl knows the source (if `needsHypedditUrl` is `true`, send `POST /api/job/:id/hypeddit` and then `POST /api/job/:id/start`). It tags the file with SoundCloud's metadata and artwork and moves it to `SC_GATE_DL_LIBRARY_DIR` as `Artist - Title`. It never replaces a file and names a second copy `Artist - Title (2)`. A job with `"destination": "client"` runs the same way but keeps the file for `GET /api/job/:id/file`. A job without a `destination`, like the ones the Web UI creates, waits for `POST /api/job/:id/start`.
 
 ## 🔖 Reviewing tags
 
@@ -83,7 +83,7 @@ Finish the job with `POST /api/job/:id/metadata`:
 | `GET /api/job/:id/file` | Download the finished file |
 | `POST /api/job/:id/cancel` | Cancel the job and close its browser |
 | `POST /api/soundcloud/cleanup` | Undo the gate actions on the SoundCloud account |
-| `POST /api/logins/initialize` | Start the guided sign-in, as **Initialize logins** in the Web UI does |
+| `POST /api/logins/initialize` | Refresh the gate browser's SoundCloud session (and load existing `spotify-cookies.json`), as **Initialize logins** in the Web UI does |
 
 ---
 

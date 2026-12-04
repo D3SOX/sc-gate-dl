@@ -15,7 +15,7 @@ The API rejects `POST` requests from browser pages on other origins with a 403, 
 
 ## 👀 Remote headed browser with noVNC
 
-With this setup, a server without a screen runs Chromium in headed mode on a virtual display, and you watch and control it from the Web UI. You need it for **Initialize logins**, OAuth consent and captchas.
+With this setup, a server without a screen runs the gate browser (and Firefox for SoundCloud sign-in and Droploud reposts) in headed mode on a virtual display, and you watch and control it from the Web UI. You need it for **Initialize logins**, OAuth consent, captchas, and manual gate steps such as Bandcamp email forms or missing social handles.
 
 ### ⚡ Install script
 
@@ -42,8 +42,10 @@ Running it again updates sc-gate-dl and restarts the stack. It keeps `.env` and 
 On Arch Linux and Arch Linux ARM:
 
 ```bash
-sudo pacman -S --needed xorg-server-xvfb xorg-xauth x11vnc python
+sudo pacman -S --needed xorg-server-xvfb xorg-xauth x11vnc python at-spi2-core libxtst
 ```
+
+`at-spi2-core` and `libxtst` are only needed for Droploud's Firefox repost on X11.
 
 Install [noVNC](https://github.com/novnc/noVNC) from your distribution, or clone a release into your user account, and set the VNC password:
 

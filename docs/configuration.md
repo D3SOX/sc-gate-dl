@@ -12,9 +12,9 @@ All settings go in `.env`, which you create from [`.env.example`](../.env.exampl
 
 | Variable | Meaning |
 | --- | --- |
-| `HYPEDDIT_NAME`, `HYPEDDIT_EMAIL` | Name and email for Hypeddit, GateRush and Droploud forms that ask for them. The email has to look valid. |
-| `SC_COMMENT` | Text for SoundCloud comment gates. Droploud needs at least two characters. |
-| `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE`, `YOUTUBE_HANDLE` | Your handles for StillHype follow steps that ask for them. Unset ones are asked for in the remote browser. |
+| `HYPEDDIT_NAME`, `HYPEDDIT_EMAIL` | Name and email for any gate with a name or email step (optional until a gate asks for them). The email has to look valid. |
+| `SC_COMMENT` | Text for SoundCloud comment gates. Required, at least two characters. |
+| `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE`, `YOUTUBE_HANDLE` | Your handles for StillHype follow steps that ask for them. Unset ones are asked for in the headed browser. |
 | `SC_CLIENT_ID`, `SC_REFRESH_TOKEN`, `SC_OAUTH_TOKEN` | The SoundCloud login. `bun start --login` fills them in. See [Installation](installation.md#-2-log-in). |
 | `MANAGED_SC_CLIENT_ID`, `MANAGED_SC_OAUTH_TOKEN` | A separate account for [`bun manage-acc`](usage.md#-exporting-a-second-account). The downloader doesn't use it. |
 

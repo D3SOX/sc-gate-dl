@@ -6,14 +6,14 @@ Supported sources: Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpY
 
 ## ✨ Features
 
-- 🎵 Unlocks Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit and Fangate gates, and downloads Bandcamp releases and direct file links such as Dropbox `dl=1` links.
-- 🔄 Finds the gate in the track description, the purchase link, or behind SoundCloud's Free download box.
+- 🎵 Unlocks Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit and Fangate gates, and downloads Bandcamp releases and direct file links such as Dropbox and Google Drive links.
+- 🔄 Uses creator-enabled SoundCloud downloads directly, or finds the gate in the purchase link, track description, or SoundCloud's Free download box.
 - ⚡ Skips the browser for gates that are only checked in the browser, which covers most Hypeddit gates and makes them much faster.
 - 🎧 Unpacks ZIP downloads, prefers the lossless file, and converts it to MP3, M4A/AAC or FLAC.
 - 🏷️ Tags MP3, M4A and FLAC files with SoundCloud's metadata and artwork, and lets you correct the tags before saving.
 - 🧹 Can undo the gate actions on your SoundCloud account afterwards (unfollow, unlike, delete comments and reposts).
 - 🔎 Web UI with SoundCloud search.
-- 🧩 Userscript that opens the Web UI in a panel next to SoundCloud's buy links.
+- 🧩 Userscript that adds a download button next to SoundCloud's buy links and opens the Web UI in a floating panel.
 - 🔌 HTTP API for other clients, such as [Nevumi](https://github.com/D3SOX/Nevumi).
 
 ## 🚀 Getting started
