@@ -21,6 +21,15 @@ const SOUNDCLOUD_OAUTH: FangateStep = {
 	completed: false,
 };
 
+// Fangate lists this after the OAuth step when the gate asks for a comment.
+const SOUNDCLOUD_COMMENT: FangateStep = {
+	key: 'soundcloud_comment',
+	type: 'comment',
+	platform: 'soundcloud',
+	skippable: false,
+	completed: false,
+};
+
 describe('gateSlugFromUrl', () => {
 	test('reads the slug from bare, app and www track URLs', () => {
 		for (const host of ['fangate.eu', 'app.fangate.eu', 'www.fangate.eu']) {
@@ -47,10 +56,17 @@ describe('fangateStepAction', () => {
 		expect(session.steps.map(fangateStepAction)).toEqual(['skip', 'oauth']);
 	});
 
+	test('lets Fangate post a SoundCloud comment', () => {
+		expect(fangateStepAction(SOUNDCLOUD_COMMENT)).toBe('comment');
+	});
+
 	test('an unsupported step fails naming the step', () => {
 		expect(() =>
 			fangateStepAction({ ...SOUNDCLOUD_OAUTH, platform: 'spotify' }),
 		).toThrow('spotify');
+		expect(() =>
+			fangateStepAction({ ...SOUNDCLOUD_COMMENT, platform: 'youtube' }),
+		).toThrow('youtube');
 		expect(() =>
 			fangateStepAction({
 				key: 'quiz',
@@ -64,10 +80,16 @@ describe('fangateStepAction', () => {
 });
 
 function fakeApi(
-	options: { completeOnOauth?: string[]; addAfterOauth?: FangateStep[] } = {},
+	options: {
+		completeOnOauth?: string[];
+		addAfterOauth?: FangateStep[];
+		steps?: FangateStep[];
+		completeOnComment?: boolean;
+	} = {},
 ) {
 	const calls: string[] = [];
 	let current: FangateSession = structuredClone(session);
+	if (options.steps) current.steps = structuredClone(options.steps);
 	const complete = (key: string) => {
 		current = {
 			...current,
@@ -85,6 +107,10 @@ function fakeApi(
 		logAction: async (_uid, key) => {
 			calls.push(`log:${key}`);
 			complete(key);
+		},
+		comment: async (_uid, comment) => {
+			calls.push(`comment:${comment}`);
+			if (options.completeOnComment ?? true) complete('soundcloud_comment');
 		},
 		downloadLink: async () => {
 			calls.push('link');
@@ -110,7 +136,7 @@ describe('runFangateSession', () => {
 		const url = await runFangateSession(
 			fake.api,
 			'user-2628-we-found-love-trance-edit',
-			{ oauth: fake.oauth },
+			{ oauth: fake.oauth, comment: 'nice' },
 		);
 		expect(url).toBe('https://files.example/song.mp3');
 		expect(fake.calls).toEqual([
@@ -121,10 +147,49 @@ describe('runFangateSession', () => {
 		]);
 	});
 
+	test('posts the comment once SoundCloud is connected', async () => {
+		const fake = fakeApi({
+			steps: [...session.steps, SOUNDCLOUD_COMMENT],
+		});
+		await runFangateSession(fake.api, 'slug', {
+			oauth: fake.oauth,
+			comment: '  fire  ',
+		});
+		expect(fake.calls.slice(-3)).toEqual([
+			'oauth:fixture-session',
+			'comment:fire',
+			'link',
+		]);
+	});
+
+	test('fails when the comment does not complete its step, or is empty', async () => {
+		const steps = [...session.steps, SOUNDCLOUD_COMMENT];
+		const unconfirmed = fakeApi({ steps, completeOnComment: false });
+		await expect(
+			runFangateSession(unconfirmed.api, 'slug', {
+				oauth: unconfirmed.oauth,
+				comment: 'nice',
+			}),
+		).rejects.toThrow('"soundcloud_comment" did not complete');
+		expect(unconfirmed.calls).not.toContain('link');
+
+		const empty = fakeApi({ steps });
+		await expect(
+			runFangateSession(empty.api, 'slug', {
+				oauth: empty.oauth,
+				comment: ' ',
+			}),
+		).rejects.toThrow('SC_COMMENT');
+		expect(empty.calls.some((call) => call.startsWith('comment:'))).toBe(false);
+	});
+
 	test('fails when OAuth does not complete its step, and never asks for the link', async () => {
 		const fake = fakeApi({ completeOnOauth: [] });
 		await expect(
-			runFangateSession(fake.api, 'slug', { oauth: fake.oauth }),
+			runFangateSession(fake.api, 'slug', {
+				oauth: fake.oauth,
+				comment: 'nice',
+			}),
 		).rejects.toThrow('soundcloud_oauth');
 		expect(fake.calls).not.toContain('link');
 	});
@@ -141,7 +206,10 @@ describe('runFangateSession', () => {
 				},
 			],
 		});
-		await runFangateSession(fake.api, 'slug', { oauth: fake.oauth });
+		await runFangateSession(fake.api, 'slug', {
+			oauth: fake.oauth,
+			comment: 'nice',
+		});
 		expect(fake.calls.slice(-2)).toEqual(['log:spotify_visit:1', 'link']);
 	});
 
@@ -152,7 +220,10 @@ describe('runFangateSession', () => {
 			],
 		});
 		await expect(
-			runFangateSession(fake.api, 'slug', { oauth: fake.oauth }),
+			runFangateSession(fake.api, 'slug', {
+				oauth: fake.oauth,
+				comment: 'nice',
+			}),
 		).rejects.toThrow('spotify_oauth');
 		expect(fake.calls).not.toContain('link');
 	});
@@ -162,7 +233,10 @@ describe('runFangateSession', () => {
 		fake.api.logAction = async (_uid, key) => {
 			fake.calls.push(`log:${key}`);
 		};
-		await runFangateSession(fake.api, 'slug', { oauth: fake.oauth });
+		await runFangateSession(fake.api, 'slug', {
+			oauth: fake.oauth,
+			comment: 'nice',
+		});
 		expect(fake.calls.filter((call) => call.startsWith('log:')).length).toBe(1);
 		expect(fake.calls.at(-1)).toBe('link');
 	});
@@ -191,12 +265,18 @@ describe('runFangateSession', () => {
 		};
 
 		const twenty = withSteps(visits(20));
-		await runFangateSession(twenty.api, 'slug', { oauth: twenty.oauth });
+		await runFangateSession(twenty.api, 'slug', {
+			oauth: twenty.oauth,
+			comment: 'nice',
+		});
 		expect(twenty.calls.at(-1)).toBe('link');
 
 		const more = withSteps(visits(21));
 		await expect(
-			runFangateSession(more.api, 'slug', { oauth: more.oauth }),
+			runFangateSession(more.api, 'slug', {
+				oauth: more.oauth,
+				comment: 'nice',
+			}),
 		).rejects.toThrow('open steps');
 		expect(more.calls).not.toContain('link');
 	});
@@ -230,14 +310,17 @@ describe('createFangateApi', () => {
 		const api = createFangateApi();
 		await api.createSession('slug');
 		await api.logAction('uid', 'instagram_visit:28827');
+		await api.comment('uid', 'fire');
 		expect(await api.downloadLink('uid')).toBe('https://files.example/a.wav');
 		expect(requests.map(({ url, method }) => `${method} ${url}`)).toEqual([
 			'POST https://api.fangate.eu/api/download_sessions/',
 			'POST https://api.fangate.eu/api/download_sessions/uid/log_action/',
+			'POST https://api.fangate.eu/api/download_sessions/uid/soundcloud_comment/',
 			'GET https://api.fangate.eu/api/download_sessions/uid/download_link/',
 		]);
 		expect(requests[0]?.body).toMatchObject({ download_gate_slug: 'slug' });
 		expect(requests[1]?.body).toEqual({ action: 'instagram_visit:28827' });
+		expect(requests[2]?.body).toEqual({ comment: 'fire' });
 	});
 
 	test('an error answer names the endpoint and status', async () => {

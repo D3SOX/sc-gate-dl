@@ -30,10 +30,12 @@ export interface FangateApi {
 	createSession(slug: string): Promise<FangateSession>;
 	getSession(uid: string): Promise<FangateSession>;
 	logAction(uid: string, stepKey: string): Promise<void>;
+	/** Fangate posts `comment` on the track from the connected SoundCloud account. */
+	comment(uid: string, comment: string): Promise<void>;
 	downloadLink(uid: string): Promise<string>;
 }
 
-export type FangateStepAction = 'skip' | 'oauth';
+export type FangateStepAction = 'skip' | 'oauth' | 'comment';
 
 const API = 'https://api.fangate.eu/api';
 const USER_AGENT =
@@ -60,12 +62,15 @@ export function gateSlugFromUrl(value: string): string | null {
 
 /**
  * A visit step the gate lets us skip is skipped; SoundCloud OAuth runs in the
- * browser. Anything else stops the download with the step named, so no step is
+ * browser, and Fangate posts a SoundCloud comment itself. Anything else stops the download with the step named, so no step is
  * passed over silently.
  */
 export function fangateStepAction(step: FangateStep): FangateStepAction {
 	if (step.type === 'visit' && step.skippable) return 'skip';
 	if (step.type === 'oauth' && step.platform === 'soundcloud') return 'oauth';
+	if (step.type === 'comment' && step.platform === 'soundcloud') {
+		return 'comment';
+	}
 	throw new Error(
 		`Fangate step "${step.key}" (${step.type} on ${step.platform}) is not supported yet.`,
 	);
@@ -81,6 +86,7 @@ export async function runFangateSession(
 	slug: string,
 	handlers: {
 		oauth: (uid: string) => Promise<void>;
+		comment: string;
 		onStep?: (step: FangateStep, action: FangateStepAction) => void;
 	},
 ): Promise<string> {
@@ -102,17 +108,27 @@ export async function runFangateSession(
 		handlers.onStep?.(step, action);
 		if (action === 'skip') {
 			await api.logAction(session.uid, step.key);
-		} else {
+		} else if (action === 'oauth') {
 			await handlers.oauth(session.uid);
+		} else {
+			const comment = handlers.comment.trim();
+			if (!comment) {
+				throw new Error(
+					'This Fangate gate requires SC_COMMENT before commenting on SoundCloud.',
+				);
+			}
+			await api.comment(session.uid, comment);
 		}
 
 		session = await api.getSession(session.uid);
 		if (
-			action === 'oauth' &&
+			action !== 'skip' &&
 			!session.steps.find((s) => s.key === step.key)?.completed
 		) {
 			throw new Error(
-				`Fangate step "${step.key}" did not complete after the SoundCloud login.`,
+				action === 'oauth'
+					? `Fangate step "${step.key}" did not complete after the SoundCloud login.`
+					: `Fangate step "${step.key}" did not complete after posting the comment.`,
 			);
 		}
 	}
@@ -155,6 +171,9 @@ export function createFangateApi(signal?: AbortSignal): FangateApi {
 		getSession: (uid) => request(session(uid)),
 		logAction: async (uid, stepKey) => {
 			await request(`${session(uid)}log_action/`, { action: stepKey });
+		},
+		comment: async (uid, comment) => {
+			await request(`${session(uid)}soundcloud_comment/`, { comment });
 		},
 		downloadLink: async (uid) => {
 			const { url } = await request<{ url?: unknown }>(
@@ -222,15 +241,25 @@ export class FangateDownloader {
 		const api = createFangateApi(this.abortController.signal);
 		const link = await runFangateSession(api, slug, {
 			oauth: (uid) => this.connectSoundcloud(api, uid),
+			comment: this.config.comment,
 			onStep: (step, action) => {
-				if (action !== 'skip') return;
-				console.log(`Fangate: skipping ${step.key}`);
-				this.emitProgress(
-					'handling_gates',
-					`Skipping the ${step.platform} step...`,
-					40,
-					{ currentGate: step.platform },
-				);
+				if (action === 'skip') {
+					console.log(`Fangate: skipping ${step.key}`);
+					this.emitProgress(
+						'handling_gates',
+						`Skipping the ${step.platform} step...`,
+						40,
+						{ currentGate: step.platform },
+					);
+				} else if (action === 'comment') {
+					console.log('Fangate: posting the SoundCloud comment');
+					this.emitProgress(
+						'handling_gates',
+						'Posting the SoundCloud comment...',
+						60,
+						{ currentGate: 'soundcloud' },
+					);
+				}
 			},
 		});
 		this.throwIfCancelled();
