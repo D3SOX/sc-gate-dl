@@ -44,7 +44,7 @@
 		"cloakbrowser": "^0.6.5",
 		"find-bin": "^1.1.1",
 		"mmdb-lib": "^3.0.5",
-		"puppeteer": "^25.18.1",
+		"puppeteer": "^25.19.0",
 		"socks-proxy-agent": "^10.1.0",
 		"soundcloud.ts": "^0.7.4"
 	},
