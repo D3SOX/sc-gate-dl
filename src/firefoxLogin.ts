@@ -4,7 +4,9 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CookieData } from 'puppeteer';
+import { processTree } from './atspi';
 import { timeout } from './utils';
+import { X11Input } from './x11Input';
 
 /**
  * A sign-in in the user's own Firefox, with no automation attached, looks to
@@ -277,6 +279,27 @@ export interface FirefoxSignInOptions<T> {
 	pollMs?: number;
 	/** Where the temporary profile goes; see `firefoxProfileRoot`. */
 	profileRoot?: string;
+	/** Defaults to `focusFirefoxWindow`. */
+	focusWindow?: (pid: number) => boolean;
+}
+
+/** How long a new Firefox gets to show its window before focusing stops. */
+const FOCUS_WINDOW_MS = 30_000;
+
+/**
+ * Gives the window of Firefox `pid` the keyboard; false while it has none.
+ * The remote browser's X display has no window manager, so clicking a window
+ * does not focus it, and typing would reach the gate browser behind Firefox.
+ */
+export function focusFirefoxWindow(pid: number): boolean {
+	const input = X11Input.open();
+	// No X display, so nothing to focus.
+	if (!input) return true;
+	try {
+		return input.focusWindow(processTree(pid));
+	} finally {
+		input.close();
+	}
 }
 
 /**
@@ -293,6 +316,7 @@ export async function signInWithFirefox<T>(
 		timeoutMs = 10 * 60_000,
 		pollMs = 1_000,
 		profileRoot = firefoxProfileRoot(),
+		focusWindow = focusFirefoxWindow,
 	}: FirefoxSignInOptions<T>,
 ): Promise<{ result: T; cookies: CookieData[] }> {
 	const profile = await createFirefoxProfile(profileRoot);
@@ -303,8 +327,17 @@ export async function signInWithFirefox<T>(
 			{ stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
 		);
 		const deadline = Date.now() + timeoutMs;
+		const focusUntil = Date.now() + FOCUS_WINDOW_MS;
+		let focused = false;
 		for (;;) {
 			const exited = hasExited(firefoxProcess);
+			if (!focused && !exited && Date.now() < focusUntil) {
+				try {
+					focused = focusWindow(firefoxProcess.pid);
+				} catch {
+					focused = true;
+				}
+			}
 			const cookies = await readFirefoxCookies(profile).catch(() => []);
 			const result = done(cookies);
 			if (result !== null) {
