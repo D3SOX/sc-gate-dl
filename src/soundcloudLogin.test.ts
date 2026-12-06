@@ -222,28 +222,25 @@ describe('Firefox sign-in', () => {
 		{ name: 'datadome', value: 'd', domain: '.soundcloud.com' },
 	];
 
-	/** A gate browser that signs itself in once it holds a sign-in session. */
 	/**
-	 * `sessionChecks`: SoundCloud's answers on whether the handed-over session
-	 * is signed in, given while the sign-in page loads.
+	 * A gate browser that signs itself in once it holds a sign-in session,
+	 * which replaces that session like SoundCloud does. `sessionChecks`:
+	 * SoundCloud's answers on whether the handed-over session is signed in,
+	 * given while the sign-in page loads.
 	 */
 	function gateBrowser(sessionChecks: boolean[] = [true]) {
 		const set: string[] = [];
 		const events: string[] = [];
-		let cookies: Cookie[] = [];
+		const jar = new Map<string, Cookie>();
+		const put = (cookie: CookieData) =>
+			jar.set(cookie.name, { ...cookie } as Cookie);
 		const context = {
-			cookies: async () => cookies,
+			cookies: async () => [...jar.values()],
 			deleteCookie: async () => {},
 			setCookie: async (...added: CookieData[]) => {
 				set.push(...added.map((cookie) => cookie.name));
 				events.push(`set ${added.map((cookie) => cookie.name).join(',')}`);
-				cookies = [
-					{
-						name: 'oauth_token',
-						value: 'gate',
-						domain: 'soundcloud.com',
-					} as Cookie,
-				];
+				for (const cookie of added) put(cookie);
 			},
 		};
 		const onResponse: ((response: unknown) => void)[] = [];
@@ -254,6 +251,11 @@ describe('Firefox sign-in', () => {
 			setViewport: async () => {},
 			goto: async (url: string) => {
 				if (!url.endsWith('/signin')) return null;
+				const handed = jar.get('_soundcloud_session');
+				if (handed) {
+					put({ name: 'oauth_token', value: 'gate', domain: 'soundcloud.com' });
+					put({ ...handed, value: 'rotated' });
+				}
 				for (const session of sessionChecks) {
 					for (const handler of onResponse) {
 						handler({
@@ -329,6 +331,11 @@ describe('Firefox sign-in', () => {
 				'set _soundcloud_session',
 				'save',
 			]);
+			const saved = save.mock.calls[0]?.[0] ?? [];
+			expect(saved.find((c) => c.name === '_soundcloud_session')?.value).toBe(
+				's',
+			);
+			expect(saved.find((c) => c.name === 'oauth_token')?.value).toBe('gate');
 		} finally {
 			save.mockRestore();
 		}
@@ -349,6 +356,10 @@ describe('Firefox sign-in', () => {
 				log: () => {},
 			});
 			expect(events.slice(0, 2)).toEqual(['set _soundcloud_session', 'save']);
+			const saved = save.mock.calls[0]?.[0] ?? [];
+			expect(saved.find((c) => c.name === '_soundcloud_session')?.value).toBe(
+				'rotated',
+			);
 		} finally {
 			save.mockRestore();
 		}
