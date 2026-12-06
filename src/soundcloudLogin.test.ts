@@ -225,12 +225,14 @@ describe('Firefox sign-in', () => {
 	/** A gate browser that signs itself in once it holds a sign-in session. */
 	function gateBrowser() {
 		const set: string[] = [];
+		const events: string[] = [];
 		let cookies: Cookie[] = [];
 		const context = {
 			cookies: async () => cookies,
 			deleteCookie: async () => {},
 			setCookie: async (...added: CookieData[]) => {
 				set.push(...added.map((cookie) => cookie.name));
+				events.push(`set ${added.map((cookie) => cookie.name).join(',')}`);
 				cookies = [
 					{
 						name: 'oauth_token',
@@ -249,13 +251,15 @@ describe('Firefox sign-in', () => {
 			evaluate: async () => '',
 			url: () => 'https://soundcloud.com/you/library',
 			frames: () => [],
-			close: async () => {},
+			close: async () => {
+				events.push('close page');
+			},
 		};
 		const browser = {
 			defaultBrowserContext: () => context,
 			newPage: async () => page,
 		} as unknown as Browser;
-		return { browser, set };
+		return { browser, set, events };
 	}
 
 	test('Initialize logins signs in in Firefox and hands over only the session', async () => {
@@ -270,9 +274,36 @@ describe('Firefox sign-in', () => {
 				firefoxSignIn: async () => firefoxCookies,
 				log: (line) => logs.push(line),
 			});
-			expect(set).toEqual(['_soundcloud_session']);
+			// Handed over, then put back after the browser's own sign-in replaced it.
+			expect(set).toEqual(['_soundcloud_session', '_soundcloud_session']);
 			expect(logs.join('\n')).toContain('with that session');
 			expect(save).toHaveBeenCalled();
+		} finally {
+			save.mockRestore();
+		}
+	});
+
+	test('Initialize logins saves the authorize session from the sign-in', async () => {
+		const { browser, events } = gateBrowser();
+		const save = spyOn(utils, 'writeBrowserCookies').mockImplementation(
+			async () => {
+				events.push('save');
+			},
+		);
+		try {
+			await signInToSoundcloud(browser, {
+				signInCookies: [
+					firefoxCookies[2] as CookieData,
+					{ name: 'connect_session', value: 'c', domain: '.soundcloud.com' },
+				],
+				log: () => {},
+			});
+			expect(events.slice(0, 4)).toEqual([
+				'set _soundcloud_session,connect_session',
+				'close page',
+				'set _soundcloud_session',
+				'save',
+			]);
 		} finally {
 			save.mockRestore();
 		}

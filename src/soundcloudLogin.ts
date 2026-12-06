@@ -345,6 +345,18 @@ export async function signInToSoundcloud(
 		await page.goto('https://soundcloud.com/you/library', {
 			waitUntil: 'domcontentloaded',
 		});
+		// Signing this browser in to soundcloud.com replaces the authorize
+		// session with one SoundCloud sometimes no longer accepts on
+		// secure.soundcloud.com, where gates connect; the next gate then asks
+		// to sign in again. The session from the sign-in stays valid there, so
+		// put it back, after closing the page so its requests cannot replace it.
+		const authorizeSession = session.filter(
+			(cookie) => cookie.domain === 'api-auth.soundcloud.com',
+		);
+		if (authorizeSession.length > 0) {
+			await page.close();
+			await context.setCookie(...authorizeSession);
+		}
 		await saveSoundcloudLogin(context);
 	} finally {
 		await page.close().catch(() => {});
