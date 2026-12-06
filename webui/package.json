@@ -12,7 +12,7 @@
 	"dependencies": {
 		"@astrojs/react": "^7.1.9",
 		"@novnc/novnc": "1.7.0",
-		"@types/react": "^19.3.0",
+		"@types/react": "^19.3.3",
 		"@types/react-dom": "^19.3.0",
 		"astro": "^7.4.13",
 		"lucide-react": "^1.84.0",
