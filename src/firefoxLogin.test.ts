@@ -170,6 +170,7 @@ setInterval(() => {}, 1000);
 					cookies.find((cookie) => cookie.name === 'oauth_refresh_token')
 						?.value ?? null,
 				pollMs: 50,
+				focusWindow: () => true,
 			},
 		);
 		expect(result).toBe('r');
@@ -180,6 +181,23 @@ setInterval(() => {}, 1000);
 		expect(() => process.kill(pid, 0)).toThrow();
 	});
 
+	test('focuses the Firefox window once it shows up', async () => {
+		const focusCalls: number[] = [];
+		await signInWithFirefox(await fakeFirefox('sign in'), {
+			url: 'https://soundcloud.com/signin',
+			what: 'the test sign-in',
+			// Finishes only after the second look, however fast the sign-in is.
+			done: (cookies) =>
+				cookies.length > 0 && focusCalls.length >= 2 ? true : null,
+			timeoutMs: 5_000,
+			pollMs: 50,
+			// The window shows up on the second look.
+			focusWindow: (pid) => focusCalls.push(pid) === 2,
+		});
+		const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
+		expect(focusCalls).toEqual([pid, pid]);
+	});
+
 	test("creates a missing profile folder, such as Snap's before its first launch", async () => {
 		const profileRoot = join(dir, 'snap', 'firefox', 'common');
 		await signInWithFirefox(await fakeFirefox('sign in'), {
@@ -188,6 +206,7 @@ setInterval(() => {}, 1000);
 			done: (cookies) => (cookies.length > 0 ? true : null),
 			pollMs: 50,
 			profileRoot,
+			focusWindow: () => true,
 		});
 		const profile = await readFile(join(dir, 'profile'), 'utf8');
 		expect(profile.startsWith(join(profileRoot, 'sc-gate-dl-firefox-'))).toBe(
@@ -205,6 +224,7 @@ setInterval(() => {}, 1000);
 				what: 'the test sign-in',
 				done: () => null,
 				pollMs: 50,
+				focusWindow: () => true,
 			}),
 		).rejects.toThrow('Firefox closed before the test sign-in finished.');
 	});
@@ -217,6 +237,7 @@ setInterval(() => {}, 1000);
 				done: () => null,
 				timeoutMs: 2_000,
 				pollMs: 50,
+				focusWindow: () => true,
 			}),
 		).rejects.toThrow('Firefox closed before the test sign-in finished.');
 	});

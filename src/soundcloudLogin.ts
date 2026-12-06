@@ -217,6 +217,9 @@ export async function isSoundcloudLoginPage(page: Page): Promise<boolean> {
 		: false;
 }
 
+const SOUNDCLOUD_SESSION_CHECK_URL =
+	'https://api-auth.soundcloud.com/oauth/session';
+
 type SoundcloudLoginWaitOptions = FirefoxSignInOptions & {
 	interactive: boolean;
 	onWaiting: () => void;
@@ -309,6 +312,22 @@ export async function signInToSoundcloud(
 	if (session.length > 0) await context.setCookie(...session);
 
 	const page = await browser.newPage();
+	// SoundCloud's first answer on whether the handed-over session is signed
+	// in. When it is not, the person signs in in the window instead.
+	let sessionAccepted: Promise<boolean> | null = null;
+	page.on('response', (response) => {
+		if (
+			sessionAccepted ||
+			!response.url().startsWith(SOUNDCLOUD_SESSION_CHECK_URL) ||
+			response.request().method() !== 'GET'
+		) {
+			return;
+		}
+		sessionAccepted = response
+			.json()
+			.then((body: { session?: unknown }) => body?.session === true)
+			.catch(() => false);
+	});
 	try {
 		await page.setViewport({ width: 1920, height: 1080 });
 		await page.goto('https://soundcloud.com/signin', {
@@ -345,6 +364,20 @@ export async function signInToSoundcloud(
 		await page.goto('https://soundcloud.com/you/library', {
 			waitUntil: 'domcontentloaded',
 		});
+		// Signing this browser in to soundcloud.com replaces the authorize
+		// session with one SoundCloud sometimes no longer accepts on
+		// secure.soundcloud.com, where gates connect; the next gate then asks
+		// to sign in again. The session from the sign-in stays valid there, so
+		// put it back, after closing the page so its requests cannot replace it.
+		// Not after a sign-in in the window, which may even be another account.
+		const authorizeSession = session.filter(
+			(cookie) =>
+				(cookie.domain ?? '').replace(/^\./, '') === 'api-auth.soundcloud.com',
+		);
+		if (authorizeSession.length > 0 && (await sessionAccepted)) {
+			await page.close();
+			await context.setCookie(...authorizeSession);
+		}
 		await saveSoundcloudLogin(context);
 	} finally {
 		await page.close().catch(() => {});
