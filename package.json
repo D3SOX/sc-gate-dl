@@ -33,7 +33,7 @@
 		"test:live": "LIVE_TESTS=1 bun test live.test"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.8",
+		"@biomejs/biome": "^2.6.9",
 		"@types/bun": "^1.4.5",
 		"@types/cli-progress": "^3.11.6",
 		"typescript": "^7.0.2"
