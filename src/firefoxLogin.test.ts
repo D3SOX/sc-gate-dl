@@ -186,7 +186,10 @@ setInterval(() => {}, 1000);
 		await signInWithFirefox(await fakeFirefox('sign in'), {
 			url: 'https://soundcloud.com/signin',
 			what: 'the test sign-in',
-			done: (cookies) => (cookies.length > 0 ? true : null),
+			// Finishes only after the second look, however fast the sign-in is.
+			done: (cookies) =>
+				cookies.length > 0 && focusCalls.length >= 2 ? true : null,
+			timeoutMs: 5_000,
 			pollMs: 50,
 			// The window shows up on the second look.
 			focusWindow: (pid) => focusCalls.push(pid) === 2,

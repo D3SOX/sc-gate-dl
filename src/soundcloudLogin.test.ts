@@ -223,7 +223,11 @@ describe('Firefox sign-in', () => {
 	];
 
 	/** A gate browser that signs itself in once it holds a sign-in session. */
-	function gateBrowser() {
+	/**
+	 * `sessionChecks`: SoundCloud's answers on whether the handed-over session
+	 * is signed in, given while the sign-in page loads.
+	 */
+	function gateBrowser(sessionChecks: boolean[] = [true]) {
 		const set: string[] = [];
 		const events: string[] = [];
 		let cookies: Cookie[] = [];
@@ -242,9 +246,26 @@ describe('Firefox sign-in', () => {
 				];
 			},
 		};
+		const onResponse: ((response: unknown) => void)[] = [];
 		const page = {
+			on: (_event: string, handler: (response: unknown) => void) => {
+				onResponse.push(handler);
+			},
 			setViewport: async () => {},
-			goto: async () => null,
+			goto: async (url: string) => {
+				if (!url.endsWith('/signin')) return null;
+				for (const session of sessionChecks) {
+					for (const handler of onResponse) {
+						handler({
+							url: () =>
+								'https://api-auth.soundcloud.com/oauth/session?client_id=c',
+							request: () => ({ method: () => 'GET' }),
+							json: async () => ({ session }),
+						});
+					}
+				}
+				return null;
+			},
 			waitForSelector: async () => {
 				throw new Error('no captcha');
 			},
@@ -293,7 +314,11 @@ describe('Firefox sign-in', () => {
 		try {
 			await signInToSoundcloud(browser, {
 				signInCookies: [
-					firefoxCookies[2] as CookieData,
+					{
+						name: '_soundcloud_session',
+						value: 's',
+						domain: '.api-auth.soundcloud.com',
+					},
 					{ name: 'connect_session', value: 'c', domain: '.soundcloud.com' },
 				],
 				log: () => {},
@@ -304,6 +329,26 @@ describe('Firefox sign-in', () => {
 				'set _soundcloud_session',
 				'save',
 			]);
+		} finally {
+			save.mockRestore();
+		}
+	});
+
+	test('a sign-in in the window keeps its own authorize session', async () => {
+		// SoundCloud turned the handed-over session down; whatever it says after
+		// the person signed in in the window is about that sign-in.
+		const { browser, events } = gateBrowser([false, true]);
+		const save = spyOn(utils, 'writeBrowserCookies').mockImplementation(
+			async () => {
+				events.push('save');
+			},
+		);
+		try {
+			await signInToSoundcloud(browser, {
+				signInCookies: [firefoxCookies[2] as CookieData],
+				log: () => {},
+			});
+			expect(events.slice(0, 2)).toEqual(['set _soundcloud_session', 'save']);
 		} finally {
 			save.mockRestore();
 		}
