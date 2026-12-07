@@ -468,15 +468,13 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			resolveOnly: true,
 		},
 		{
-			name: 'fanlink.tv to Droploud',
-			url: 'https://fanlink.tv/nueqemptyspace',
+			name: 'Linktree to Droploud',
+			url: 'https://linktr.ee/noahfenceaudio',
 			provider: 'droploud',
 			covers: 'gate URL in smart-link HTML',
 			resolvesTo:
-				'https://droploud.com/track/7abcfbd5-fa3d-4fa4-bf10-fc0ae10d743d',
+				'https://droploud.com/track/3e9df456-6867-4995-9309-b82ac3560be5',
 			resolveOnly: true,
-			soundcloud:
-				'https://soundcloud.com/sinfulmaze/nueq-empty-space-feat-tali',
 		},
 		{
 			name: 'lnk.to to Bandcamp album',
