@@ -36,8 +36,9 @@ async function deleteTemporaryFile(path: string): Promise<void> {
 		throw error;
 	}
 }
-// Work around Bandcamp's client challenge: https://github.com/yt-dlp/yt-dlp/issues/17356
-const BANDCAMP_IMPERSONATION_ARGS = ['--impersonate', 'chrome'];
+// Work around Bandcamp's client challenge, which also blocks newer Chrome
+// targets (chrome-152): https://github.com/yt-dlp/yt-dlp/issues/17618
+const BANDCAMP_IMPERSONATION_ARGS = ['--impersonate', 'firefox'];
 
 type FlatEntry = {
 	id?: string;
