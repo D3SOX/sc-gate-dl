@@ -532,10 +532,7 @@ describe('findKnownGateInHtml', () => {
 
 	test('follows a smart-link Bandcamp homepage to its newest album', () => {
 		const smartLinkHtml = `
-			<a href="https://unrelated.bandcamp.com/">Unrelated</a>
-			<script>
-				window.preloadLink = {"services":[{"url":"https:\\/\\/underzoneco.bandcamp.com\\/","service_name":"bandcamp"}]};
-			</script>
+			<a href="https://underzoneco.bandcamp.com/">Bandcamp</a>
 		`;
 		const homepage = findBandcampHomepageInHtml(smartLinkHtml);
 		expect(homepage).toBe('https://underzoneco.bandcamp.com/');

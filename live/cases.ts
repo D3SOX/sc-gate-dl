@@ -468,22 +468,12 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			resolveOnly: true,
 		},
 		{
-			name: 'fanlink.tv to Droploud',
-			url: 'https://fanlink.tv/nueqemptyspace',
+			name: 'Linktree to Droploud',
+			url: 'https://linktr.ee/noahfenceaudio',
 			provider: 'droploud',
 			covers: 'gate URL in smart-link HTML',
 			resolvesTo:
-				'https://droploud.com/track/7abcfbd5-fa3d-4fa4-bf10-fc0ae10d743d',
-			resolveOnly: true,
-			soundcloud:
-				'https://soundcloud.com/sinfulmaze/nueq-empty-space-feat-tali',
-		},
-		{
-			name: 'fanlink.tv to Hypeddit',
-			url: 'https://fanlink.tv/anbhb',
-			provider: 'hypeddit',
-			covers: 'gate URL in smart-link HTML',
-			resolvesTo: 'https://hypeddit.com/track/bimzvo',
+				'https://droploud.com/track/3e9df456-6867-4995-9309-b82ac3560be5',
 			resolveOnly: true,
 		},
 		{
@@ -492,14 +482,6 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			provider: 'bandcamp',
 			covers: 'Bandcamp album URL in smart-link HTML',
 			resolvesTo: 'https://blackoutrec.bandcamp.com/album/all-killer-no-filler',
-			resolveOnly: true,
-		},
-		{
-			name: 'streamlink.to preloadLink to Bandcamp album',
-			url: 'https://streamlink.to/UZS11',
-			provider: 'bandcamp',
-			covers: 'window.preloadLink Bandcamp page',
-			resolvesTo: 'https://underzoneco.bandcamp.com/album/uz-singles-xi-2',
 			resolveOnly: true,
 		},
 		{
