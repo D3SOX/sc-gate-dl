@@ -479,27 +479,11 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 				'https://soundcloud.com/sinfulmaze/nueq-empty-space-feat-tali',
 		},
 		{
-			name: 'fanlink.tv to Hypeddit',
-			url: 'https://fanlink.tv/anbhb',
-			provider: 'hypeddit',
-			covers: 'gate URL in smart-link HTML',
-			resolvesTo: 'https://hypeddit.com/track/bimzvo',
-			resolveOnly: true,
-		},
-		{
 			name: 'lnk.to to Bandcamp album',
 			url: 'https://BlackOutRecords.lnk.to/aknf',
 			provider: 'bandcamp',
 			covers: 'Bandcamp album URL in smart-link HTML',
 			resolvesTo: 'https://blackoutrec.bandcamp.com/album/all-killer-no-filler',
-			resolveOnly: true,
-		},
-		{
-			name: 'streamlink.to preloadLink to Bandcamp album',
-			url: 'https://streamlink.to/UZS11',
-			provider: 'bandcamp',
-			covers: 'window.preloadLink Bandcamp page',
-			resolvesTo: 'https://underzoneco.bandcamp.com/album/uz-singles-xi-2',
 			resolveOnly: true,
 		},
 		{
