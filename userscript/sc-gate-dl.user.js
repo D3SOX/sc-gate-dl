@@ -3155,7 +3155,10 @@ a[${STORE_SERVICE_ATTR}] > button::after {
 	function injectClassic(el) {
 		if (isOurNode(el)) return;
 		if (isPlaylistOrAlbumContext(el)) return;
+		// Playlist/album pages keep an empty purchase container in their
+		// engagement row, outside any marked playlist context.
 		const trackUrl = resolveTrackUrl(el);
+		if (!trackUrl) return;
 		// Insert as sibling AFTER the cart cluster inside .soundActions.
 		// Do not append inside the cart wrapper — it is ~16px tall and clips the icon.
 		const anchorPoint = classicAnchorPoint(el);
@@ -3190,8 +3193,9 @@ a[${STORE_SERVICE_ATTR}] > button::after {
 		if (!isMuiBuyAnchor(buyAnchor)) return;
 		if (isPlaylistOrAlbumContext(buyAnchor)) return;
 		if (alreadyInjectedNear(buyAnchor)) return;
-		const templateBtn = buyAnchor.querySelector('button.MuiIconButton-root');
 		const trackUrl = resolveTrackUrl(buyAnchor);
+		if (!trackUrl) return;
+		const templateBtn = buyAnchor.querySelector('button.MuiIconButton-root');
 		buyAnchor.insertAdjacentElement(
 			'afterend',
 			makeMuiControl(trackUrl, templateBtn),
@@ -3251,9 +3255,12 @@ a[${STORE_SERVICE_ATTR}] > button::after {
 		const scope =
 			root instanceof Element || root === document ? root : document;
 
-		// Drop buttons that landed on playlist/album cards (e.g. before class hydrated)
+		// Drop buttons that landed on playlist/album cards (e.g. before class
+		// hydrated) or lost their track (SPA navigation to a playlist page).
 		for (const wrap of scope.querySelectorAll?.(`[${WRAP_ATTR}]`) || []) {
-			if (isPlaylistOrAlbumContext(wrap)) wrap.remove();
+			if (isPlaylistOrAlbumContext(wrap) || !resolveTrackUrl(wrap)) {
+				wrap.remove();
+			}
 		}
 
 		// Brand supported purchase links without loading third-party icon assets.
