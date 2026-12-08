@@ -168,3 +168,50 @@ export class SoundcloudTokenRefresher {
 		}
 	}
 }
+
+/**
+ * Shared so every user in this process rotates the same `.env` login. A new
+ * login (`bun start --login`) changes the seed and gets a new refresher.
+ */
+let envRefresher: { key: string; refresher: SoundcloudTokenRefresher } | null =
+	null;
+
+export function envSoundcloudTokenRefresher(
+	clientId: string,
+	refreshToken: string,
+	accessToken?: string,
+): SoundcloudTokenRefresher {
+	const key = `${clientId}\n${refreshToken}`;
+	if (envRefresher?.key !== key) {
+		envRefresher = {
+			key,
+			refresher: new SoundcloudTokenRefresher({
+				clientId,
+				refreshToken,
+				accessToken,
+			}),
+		};
+	}
+	return envRefresher.refresher;
+}
+
+/**
+ * The current access token of the `.env` login, renewed when needed. JWT
+ * access tokens expire after a day, so the `oauth_token` saved in
+ * soundcloud-cookies.json goes stale long before the cookie does.
+ */
+export async function envSoundcloudAccessToken(): Promise<string | undefined> {
+	const clientId = process.env.SC_CLIENT_ID;
+	const refreshToken = process.env.SC_REFRESH_TOKEN?.trim();
+	const oauthToken = process.env.SC_OAUTH_TOKEN || undefined;
+	if (!clientId || !refreshToken) return oauthToken;
+	try {
+		return await envSoundcloudTokenRefresher(
+			clientId,
+			refreshToken,
+			oauthToken,
+		).accessToken();
+	} catch {
+		return oauthToken;
+	}
+}

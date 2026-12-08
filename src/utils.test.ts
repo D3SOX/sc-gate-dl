@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { planAudioOutput } from './outputFormat';
@@ -633,6 +633,35 @@ describe('writeSoundcloudNetscapeCookies', () => {
 				'utf8',
 			);
 			expect(await writeSoundcloudNetscapeCookies(jsonPath)).toBeNull();
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('replaces a stale oauth_token with the given token', async () => {
+		const dir = await mkdtemp(join(tmpdir(), 'sc-gate-dl-test-'));
+		const jsonPath = join(dir, 'cookies.json');
+		const outPath = join(dir, 'cookies.txt');
+		try {
+			await writeFile(
+				jsonPath,
+				JSON.stringify([
+					{ name: 'oauth_token', value: 'stale', domain: 'soundcloud.com' },
+					{ name: 'datadome', value: 'dd', domain: '.soundcloud.com' },
+				]),
+				'utf8',
+			);
+			await writeSoundcloudNetscapeCookies(jsonPath, outPath, 'fresh');
+			const text = await readFile(outPath, 'utf8');
+			expect(text).toContain('\toauth_token\tfresh');
+			expect(text).toContain('\tdatadome\tdd');
+			expect(text).not.toContain('stale');
+
+			await rm(jsonPath);
+			await writeSoundcloudNetscapeCookies(jsonPath, outPath, 'only');
+			expect(await readFile(outPath, 'utf8')).toContain(
+				'.soundcloud.com\tTRUE\t/\tTRUE\t0\toauth_token\tonly',
+			);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}
