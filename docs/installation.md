@@ -101,7 +101,7 @@ Install a cookie export extension: [EditThisCookie2](https://addons.mozilla.org/
 2. Click the extension's export button.
 3. Save the copied text as `soundcloud-cookies.json` (or `spotify-cookies.json`) in the project root.
 
-The gate browser uses the SoundCloud cookies, and yt-dlp uses them to fetch a downloadable track's original upload instead of the 128 kbps stream. An empty file or `[]` counts as no cookies.
+The gate browser uses the SoundCloud cookies, and yt-dlp uses them with the current login token to fetch a downloadable track's original upload instead of the stream. An empty file or `[]` counts as no cookies.
 
 </details>
 

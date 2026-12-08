@@ -7,8 +7,9 @@ import Soundcloud, {
 } from 'soundcloud.ts';
 import { chromeCurl } from './chromeCurl';
 import {
+	envSoundcloudTokenRefresher,
 	SoundcloudTokenRefreshError,
-	SoundcloudTokenRefresher,
+	type SoundcloudTokenRefresher,
 } from './soundcloudAuth';
 import { SoundcloudReadQueue } from './soundcloudReadQueue';
 import {
@@ -54,14 +55,6 @@ interface ManagedAccountExport {
 	repostedPlaylists: SoundcloudPlaylist[];
 }
 
-/**
- * Shared so every client in this process uses the same rotating login. A new
- * login (`bun start --login`) changes the seed and gets a new refresher.
- */
-let envTokenRefresher:
-	| { key: string; refresher: SoundcloudTokenRefresher }
-	| undefined;
-
 export type SoundcloudLoginState =
 	| 'valid'
 	| 'missing'
@@ -100,18 +93,11 @@ export class SoundcloudClient {
 		this.clientId = clientId;
 		this.soundcloud = new Soundcloud(clientId, oauthToken);
 		if (refreshToken) {
-			const key = `${clientId}\n${refreshToken}`;
-			if (envTokenRefresher?.key !== key) {
-				envTokenRefresher = {
-					key,
-					refresher: new SoundcloudTokenRefresher({
-						clientId,
-						refreshToken,
-						accessToken: oauthToken,
-					}),
-				};
-			}
-			this.tokenRefresher = envTokenRefresher.refresher;
+			this.tokenRefresher = envSoundcloudTokenRefresher(
+				clientId,
+				refreshToken,
+				oauthToken,
+			);
 		}
 	}
 

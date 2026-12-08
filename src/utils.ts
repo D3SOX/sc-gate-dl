@@ -209,20 +209,38 @@ function isValidLocalCookie(entry: unknown): entry is LocalCookieData {
 	);
 }
 
-/** Write `soundcloud-cookies.json` as a Netscape cookie file for yt-dlp. */
+/**
+ * Write `soundcloud-cookies.json` as a Netscape cookie file for yt-dlp. A
+ * given `oauthToken` replaces the saved `oauth_token` cookie, which expires a
+ * day after the login, and is enough on its own when there is no cookie file.
+ */
 export async function writeSoundcloudNetscapeCookies(
 	jsonPath = 'soundcloud-cookies.json',
 	outPath?: string,
+	oauthToken?: string,
 ): Promise<string | null> {
 	const file = Bun.file(jsonPath);
-	if (!(await file.exists())) {
-		return null;
+	let parsed: unknown = [];
+	if (await file.exists()) {
+		try {
+			parsed = JSON.parse(await file.text());
+		} catch {
+			parsed = null;
+		}
 	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(await file.text());
-	} catch {
-		return null;
+	if (oauthToken) {
+		parsed = [
+			...(Array.isArray(parsed) ? parsed : []).filter(
+				(cookie) => cookie?.name !== 'oauth_token',
+			),
+			{
+				name: 'oauth_token',
+				value: oauthToken,
+				domain: '.soundcloud.com',
+				path: '/',
+				secure: true,
+			},
+		];
 	}
 	const netscape = cookiesToNetscape(parsed);
 	if (!netscape) {

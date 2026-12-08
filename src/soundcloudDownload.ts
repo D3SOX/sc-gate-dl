@@ -9,7 +9,7 @@ export function isSoundcloudDownloadEnabled(
 }
 
 export const CREATOR_DOWNLOAD_WARNING =
-	'This track has a creator-enabled SoundCloud download, but yt-dlp could not access it. Add or refresh soundcloud-cookies.json to use the original download; continuing with the gate instead.';
+	'This track has a creator-enabled SoundCloud download, but yt-dlp could not access it. Log in to SoundCloud again (Initialize Logins or `bun start --login`) to use the original download; continuing with the gate instead.';
 
 /**
  * A creator-enabled SoundCloud download is the preferred source: it bypasses

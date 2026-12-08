@@ -2,6 +2,7 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { lookpath } from 'find-bin';
 import { reserveDownloadFilename } from './downloadRename';
+import { envSoundcloudAccessToken } from './soundcloudAuth';
 import type { BandcampAlbumTrackChoice, ProgressCallback } from './types';
 import {
 	isBandcampAlbumUrl,
@@ -167,7 +168,11 @@ export async function canAccessSoundcloudOriginalDownload(
 	url: string,
 	cookiesJsonPath = 'soundcloud-cookies.json',
 ): Promise<boolean> {
-	const cookiesPath = await writeSoundcloudNetscapeCookies(cookiesJsonPath);
+	const cookiesPath = await writeSoundcloudNetscapeCookies(
+		cookiesJsonPath,
+		undefined,
+		await envSoundcloudAccessToken(),
+	);
 	if (!cookiesPath) return false;
 
 	try {
@@ -254,8 +259,8 @@ export function titleMatchScore(candidate: string, wanted: string): number {
  * Downloads audio via yt-dlp into ./downloads (Bandcamp, SoundCloud, …).
  * Browserless — no gate browser / SoundCloud session automation.
  *
- * SoundCloud: when `soundcloud-cookies.json` is present, cookies are passed to
- * yt-dlp so downloadable tracks can fetch the original upload (not just 128k).
+ * SoundCloud: the login (current access token plus `soundcloud-cookies.json`)
+ * is passed to yt-dlp so downloadable tracks can fetch the original upload.
  *
  * Bandcamp album URLs: when `matchTitle` is set, resolves the best-matching
  * track on the album and downloads only that entry (avoids grabbing the whole
@@ -386,15 +391,19 @@ export class YtDlpDownloader {
 
 			let cookiesPath: string | null = null;
 			if (soundcloud) {
-				cookiesPath = await writeSoundcloudNetscapeCookies();
+				cookiesPath = await writeSoundcloudNetscapeCookies(
+					undefined,
+					undefined,
+					await envSoundcloudAccessToken(),
+				);
 				if (cookiesPath) {
 					args.push('--cookies', cookiesPath);
 					console.log(
-						`${this.sourceLabel}: using soundcloud-cookies.json for yt-dlp (original download if available)`,
+						`${this.sourceLabel}: using the SoundCloud login for yt-dlp (original download if available)`,
 					);
 				} else {
 					console.warn(
-						`${this.sourceLabel}: no soundcloud-cookies.json — original SoundCloud downloads may be unavailable`,
+						`${this.sourceLabel}: no SoundCloud login — original SoundCloud downloads may be unavailable`,
 					);
 				}
 			}
