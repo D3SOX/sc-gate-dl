@@ -204,7 +204,11 @@ export async function envSoundcloudAccessToken(): Promise<string | undefined> {
 	const clientId = process.env.SC_CLIENT_ID;
 	const refreshToken = process.env.SC_REFRESH_TOKEN?.trim();
 	const oauthToken = process.env.SC_OAUTH_TOKEN || undefined;
-	if (!clientId || !refreshToken) return oauthToken;
+	// An expired token must not replace a cookie that may still work.
+	const expiresAt = oauthToken ? tokenExpiresAt(oauthToken) : null;
+	const fallback =
+		expiresAt !== null && expiresAt <= Date.now() ? undefined : oauthToken;
+	if (!clientId || !refreshToken) return fallback;
 	try {
 		return await envSoundcloudTokenRefresher(
 			clientId,
@@ -212,6 +216,6 @@ export async function envSoundcloudAccessToken(): Promise<string | undefined> {
 			oauthToken,
 		).accessToken();
 	} catch {
-		return oauthToken;
+		return fallback;
 	}
 }
