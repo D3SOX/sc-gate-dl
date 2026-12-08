@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sc-gate-dl
 // @namespace    https://github.com/D3SOX/sc-gate-dl
-// @version      1.15.0
+// @version      1.15.1
 // @description  Add sc-gate-dl download controls and remember your position in the SoundCloud feed
 // @author       D3SOX
 // @match        https://soundcloud.com/*
@@ -115,24 +115,21 @@
 		'following',
 	]);
 
-	const DOWNLOAD_ICON_16 = `
-<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="16" height="16">
-  <path fill="currentColor" d="M8 1.25a.75.75 0 0 1 .75.75v7.19l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 0 1 1.06-1.06l2.22 2.22V2A.75.75 0 0 1 8 1.25Z"/>
-  <path fill="currentColor" d="M2.5 11.25a.75.75 0 0 1 .75.75v1.25h9.5V12a.75.75 0 0 1 1.5 0v1.5A1.25 1.25 0 0 1 13 14.75H3A1.25 1.25 0 0 1 1.75 13.5V12a.75.75 0 0 1 .75-.75Z"/>
-</svg>`;
-
-	const DOWNLOAD_ICON_24 = `
-<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="24" height="24">
-  <path fill="currentColor" d="M12 3.25a.75.75 0 0 1 .75.75v9.19l3.22-3.22a.75.75 0 1 1 1.06 1.06l-4.5 4.5a.75.75 0 0 1-1.06 0l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.22 3.22V4A.75.75 0 0 1 12 3.25Z"/>
-  <path fill="currentColor" d="M4.5 15.25a.75.75 0 0 1 .75.75v2.25h13.5V16a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 18.5 20.25h-13A1.75 1.75 0 0 1 3.75 18.5V16a.75.75 0 0 1 .75-.75Z"/>
-</svg>`;
+	const LOGO_PADLOCK = (shackle) => `
+  <path d="M22 30V19a10 10 0 0 1 20 0v-1" fill="none" stroke="${shackle}" stroke-width="5" stroke-linecap="round"/>
+  <rect x="12" y="28" width="40" height="29" rx="6" fill="#ff6b35"/>
+  <path d="M32 34v14m-5.5-5.5 5.5 5.5 5.5-5.5" fill="none" stroke="#0a0a0f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`;
 
 	const LOGO_ICON = `
 <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="16" height="16">
-  <rect width="64" height="64" rx="14" fill="#0a0a0f"/>
-  <path d="M22 30V19a10 10 0 0 1 20 0v-1" fill="none" stroke="#f0f0f5" stroke-width="5" stroke-linecap="round"/>
-  <rect x="12" y="28" width="40" height="29" rx="6" fill="#ff6b35"/>
-  <path d="M32 34v14m-5.5-5.5 5.5 5.5 5.5-5.5" fill="none" stroke="#0a0a0f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="64" height="64" rx="14" fill="#0a0a0f"/>${LOGO_PADLOCK('#f0f0f5')}
+</svg>`;
+
+	// The logo's padlock without its tile, cropped to the glyph, for the injected
+	// download buttons: it says the button is ours, like the store favicons beside
+	// it, and the shackle follows SoundCloud's icon color in light and dark themes.
+	const BUTTON_ICON = `
+<svg viewBox="6 6 52 52" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${LOGO_PADLOCK('currentColor')}
 </svg>`;
 
 	const STORE_SERVICE_ATTR = 'data-sc-gate-dl-store-service';
@@ -3105,7 +3102,7 @@ a[${STORE_SERVICE_ATTR}] > button::after {
 			'soundActions__purchaseLink sc-button sc-button-tertiary sc-button-responsive';
 		btn.setAttribute('aria-label', TOOLTIP_LABEL);
 		btn.setAttribute('aria-describedby', TOOLTIP_ID);
-		btn.innerHTML = `<span class="sc-button-label"><div>${DOWNLOAD_ICON_16}</div></span>`;
+		btn.innerHTML = `<span class="sc-button-label"><div>${BUTTON_ICON}</div></span>`;
 		bindClick(btn, trackUrl);
 		wrap.appendChild(btn);
 		bindTooltip(wrap);
@@ -3125,7 +3122,7 @@ a[${STORE_SERVICE_ATTR}] > button::after {
 		btn.className =
 			templateBtn?.className ||
 			'MuiButtonBase-root MuiIconButton-root MuiIconButton-colorContrast MuiIconButton-sizeMedium';
-		btn.innerHTML = DOWNLOAD_ICON_24;
+		btn.innerHTML = BUTTON_ICON;
 		bindClick(btn, trackUrl);
 		wrap.appendChild(btn);
 		bindTooltip(wrap);
