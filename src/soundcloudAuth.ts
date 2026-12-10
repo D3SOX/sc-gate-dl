@@ -242,8 +242,11 @@ export function authorizeSessionToken(value: string): string {
 	return Buffer.from(sealed, 'base64').toString();
 }
 
-/** A `Set-Cookie` header as a cookie of `host`; null for a deletion. */
-function parseSetCookie(header: string, host: string): CookieData | null {
+/** A `Set-Cookie` header as a cookie of `host`; `deleted` for `Max-Age=0`. */
+function parseSetCookie(
+	header: string,
+	host: string,
+): { cookie: CookieData; deleted: boolean } | null {
 	const [pair = '', ...attributes] = header.split(';');
 	const eq = pair.indexOf('=');
 	if (eq <= 0) return null;
@@ -253,6 +256,7 @@ function parseSetCookie(header: string, host: string): CookieData | null {
 		domain: host,
 		path: '/',
 	};
+	let deleted = false;
 	for (const attribute of attributes) {
 		const [key = '', value = ''] = attribute
 			.split('=', 2)
@@ -265,7 +269,7 @@ function parseSetCookie(header: string, host: string): CookieData | null {
 				cookie.path = value;
 				break;
 			case 'max-age':
-				if (Number(value) <= 0) return null;
+				deleted = Number(value) <= 0;
 				cookie.expires = Date.now() / 1000 + Number(value);
 				break;
 			case 'secure':
@@ -276,7 +280,7 @@ function parseSetCookie(header: string, host: string): CookieData | null {
 				break;
 		}
 	}
-	return cookie;
+	return { cookie, deleted };
 }
 
 export interface LoadSoundcloudCookiesOptions {
@@ -340,14 +344,18 @@ export async function loadSoundcloudCookies(
 			},
 		);
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-		const renewed = response.headers
+		const answer = response.headers
 			.getSetCookie()
 			.map((header) => parseSetCookie(header, AUTHORIZE_HOST))
-			.filter((cookie) => cookie !== null);
+			.filter((parsed) => parsed !== null);
+		const renewed = answer
+			.filter(({ deleted }) => !deleted)
+			.map(({ cookie }) => cookie);
 		if (!renewed.some((cookie) => cookie.name === AUTHORIZE_SESSION_COOKIE)) {
 			throw new Error('no session cookie in the answer');
 		}
-		const replaced = new Set(renewed.map(cookieKey));
+		// Set and deleted cookies both replace their saved copies.
+		const replaced = new Set(answer.map(({ cookie }) => cookieKey(cookie)));
 		return [
 			...cookies.filter((cookie) => !replaced.has(cookieKey(cookie))),
 			...renewed,

@@ -220,6 +220,12 @@ describe('loadSoundcloudCookies', () => {
 			JSON.stringify([
 				{ name: 'oauth_token', value: 'old', domain: 'soundcloud.com' },
 				{
+					name: '_session_auth_key',
+					value: 'old',
+					domain: 'api-auth.soundcloud.com',
+					path: '/connect/',
+				},
+				{
 					name: '_soundcloud_session',
 					value: sealed(jwt(sessionExpiresAt, account)),
 					domain: options.domain ?? 'api-auth.soundcloud.com',
