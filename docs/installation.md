@@ -73,7 +73,7 @@ Every `bun start` checks the logins first and offers to log in again when the So
 
 ### 🔁 How the SoundCloud login stays valid
 
-SoundCloud's access tokens expire after 24 hours. sc-gate-dl renews them with `SC_REFRESH_TOKEN` and keeps the current ones in `soundcloud-token.json`. Each renewal also replaces the refresh token, so two places that use the same login log each other out. If you run sc-gate-dl in several places, log in separately for each one. When you put a new `SC_REFRESH_TOKEN` in `.env`, sc-gate-dl drops the saved tokens and starts from the new one.
+SoundCloud's access tokens expire after 24 hours. sc-gate-dl renews them with `SC_REFRESH_TOKEN` and keeps the current ones in `soundcloud-token.json`. The gate browser's SoundCloud session also ends with its token, so before a gate runs, sc-gate-dl renews that session with the current token of the same account. Each renewal also replaces the refresh token, so two places that use the same login log each other out. If you run sc-gate-dl in several places, log in separately for each one. When you put a new `SC_REFRESH_TOKEN` in `.env`, sc-gate-dl drops the saved tokens and starts from the new one.
 
 ### 🧾 Logging in manually
 

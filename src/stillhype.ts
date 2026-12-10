@@ -21,10 +21,10 @@ import {
 import { safeFetch } from './safeOutboundUrl';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
 import type { GateConfig, ProgressCallback } from './types';
 import {
-	loadCookies,
 	resolveGateUrlOrFollow,
 	safeDecodeURIComponent,
 	sanitizeFilenamePart,
@@ -129,7 +129,7 @@ export class StillhypeDownloader {
 		this.browser = await this.browserLaunch.launchConfigured(this.config);
 
 		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await browserContext.setCookie(...soundCloudCookies);
 	}
 

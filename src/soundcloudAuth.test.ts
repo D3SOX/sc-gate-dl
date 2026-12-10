@@ -2,14 +2,19 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SoundcloudTokenRefresher, tokenExpiresAt } from './soundcloudAuth';
+import {
+	authorizeSessionToken,
+	loadSoundcloudCookies,
+	SoundcloudTokenRefresher,
+	tokenExpiresAt,
+} from './soundcloudAuth';
 
 const NOW = 1_800_000_000_000;
 const HOUR = 60 * 60_000;
 
-function jwt(expiresAt: number): string {
+function jwt(expiresAt: number, claims: Record<string, unknown> = {}): string {
 	const payload = Buffer.from(
-		JSON.stringify({ exp: expiresAt / 1000 }),
+		JSON.stringify({ exp: expiresAt / 1000, ...claims }),
 	).toString('base64url');
 	return `eyJhbGciOiJSUzI1NiJ9.${payload}.signature`;
 }
@@ -196,5 +201,115 @@ describe('tokenExpiresAt', () => {
 	test('reads JWT expiry and ignores classic tokens', () => {
 		expect(tokenExpiresAt(jwt(NOW))).toBe(NOW);
 		expect(tokenExpiresAt('2-123456-789-abcdef')).toBeNull();
+	});
+});
+
+describe('loadSoundcloudCookies', () => {
+	const account = { sub: 'soundcloud:users:1', client_id: 'web' };
+	const sealed = (token: string) =>
+		`"${Buffer.from(token).toString('base64')}--c2lnbmF0dXJl"`;
+	let calls: { url: string; init: RequestInit }[];
+
+	async function load(
+		sessionExpiresAt: number,
+		options: { token?: string; status?: number; domain?: string } = {},
+	) {
+		const cookiesFile = join(dir, 'soundcloud-cookies.json');
+		await writeFile(
+			cookiesFile,
+			JSON.stringify([
+				{ name: 'oauth_token', value: 'old', domain: 'soundcloud.com' },
+				{
+					name: '_session_auth_key',
+					value: 'old',
+					domain: 'api-auth.soundcloud.com',
+					path: '/connect/',
+				},
+				{
+					name: '_soundcloud_session',
+					value: sealed(jwt(sessionExpiresAt, account)),
+					domain: options.domain ?? 'api-auth.soundcloud.com',
+					httpOnly: true,
+					secure: true,
+				},
+			]),
+		);
+		calls = [];
+		const cookies = await loadSoundcloudCookies(cookiesFile, {
+			accessToken: async () => options.token ?? jwt(NOW + 24 * HOUR, account),
+			now: () => NOW,
+			log: () => {},
+			fetch: async (url, init) => {
+				calls.push({ url, init });
+				const headers = new Headers();
+				headers.append(
+					'Set-Cookie',
+					`_soundcloud_session=${sealed(options.token ?? jwt(NOW + 24 * HOUR, account))}; Max-Age=604800; Path=/; Secure; HTTPOnly`,
+				);
+				headers.append(
+					'Set-Cookie',
+					'_session_auth_key=; Max-Age=0; Path=/connect/; Secure; HTTPOnly',
+				);
+				headers.append(
+					'Set-Cookie',
+					'connect_session=1; Path=/; Domain=.soundcloud.com; Secure',
+				);
+				return new Response('{}', { status: options.status ?? 200, headers });
+			},
+		});
+		const session = cookies.find((c) => c.name === '_soundcloud_session');
+		return {
+			cookies,
+			sessionExpiresAt: tokenExpiresAt(
+				authorizeSessionToken(session?.value ?? ''),
+			),
+		};
+	}
+
+	test('re-seals an expired gate session with the current token', async () => {
+		const { cookies, sessionExpiresAt } = await load(NOW - HOUR);
+
+		expect(sessionExpiresAt).toBe(NOW + 24 * HOUR);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe(
+			'https://api-auth.soundcloud.com/connect/session?client_id=web',
+		);
+		expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+			session: { access_token: jwt(NOW + 24 * HOUR, account) },
+		});
+		expect(cookies.map((c) => `${c.name}@${c.domain}`).sort()).toEqual([
+			'_soundcloud_session@api-auth.soundcloud.com',
+			'connect_session@.soundcloud.com',
+			'oauth_token@soundcloud.com',
+		]);
+	});
+
+	test('re-seals a session saved with a leading-dot domain', async () => {
+		const { cookies, sessionExpiresAt } = await load(NOW - HOUR, {
+			domain: '.api-auth.soundcloud.com',
+		});
+		expect(sessionExpiresAt).toBe(NOW + 24 * HOUR);
+		expect(
+			cookies.filter((c) => c.name === '_soundcloud_session'),
+		).toHaveLength(1);
+	});
+
+	test('keeps a session that is still fresh', async () => {
+		const { sessionExpiresAt } = await load(NOW + 2 * HOUR);
+		expect(sessionExpiresAt).toBe(NOW + 2 * HOUR);
+		expect(calls).toHaveLength(0);
+	});
+
+	test("does not swap in another account's session", async () => {
+		const { sessionExpiresAt } = await load(NOW - HOUR, {
+			token: jwt(NOW + 24 * HOUR, { ...account, sub: 'soundcloud:users:2' }),
+		});
+		expect(sessionExpiresAt).toBe(NOW - HOUR);
+		expect(calls).toHaveLength(0);
+	});
+
+	test('keeps the saved cookies when SoundCloud refuses', async () => {
+		const { sessionExpiresAt } = await load(NOW - HOUR, { status: 401 });
+		expect(sessionExpiresAt).toBe(NOW - HOUR);
 	});
 });

@@ -2,13 +2,14 @@ import type { Browser, CookieData, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
 import Selectors from './selectors';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import {
 	saveSoundcloudLogin,
 	signInToSoundcloud,
 	waitForSoundcloudLogin,
 } from './soundcloudLogin';
 import type { GateConfig, ProgressCallback } from './types';
-import { loadCookies, timeout } from './utils';
+import { timeout } from './utils';
 
 export interface BackyardmixStep {
 	key: string;
@@ -359,7 +360,7 @@ export class BackyardmixDownloader {
 
 	async initialize() {
 		this.browser = await this.browserLaunch.launchConfigured(this.config);
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await this.browser.defaultBrowserContext().setCookie(...soundCloudCookies);
 	}
 

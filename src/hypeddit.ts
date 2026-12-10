@@ -12,6 +12,7 @@ import { DirectDownloader } from './directDownload';
 import { inspectHypedditPage } from './hypedditLinks';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
 import type {
 	GateConfig,
@@ -176,7 +177,7 @@ export class HypedditDownloader {
 
 		// Load and set cookies at browser context level to make them available to all pages
 		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await browserContext.setCookie(...soundCloudCookies);
 		this.spotifyCookiesExists = await Bun.file('spotify-cookies.json').exists();
 		if (this.spotifyCookiesExists) {

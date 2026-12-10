@@ -11,6 +11,7 @@ import { DirectDownloader } from './directDownload';
 import { urlLooksLikeDirectDownload } from './directLinkRules';
 import { safeFetch } from './safeOutboundUrl';
 import Selectors from './selectors';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
 import {
 	completeSpotifyAuthorization,
@@ -18,7 +19,7 @@ import {
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
 import type { GateConfig, ProgressCallback } from './types';
-import { isBandcampUrl, loadCookies, timeout, trimExtractedUrl } from './utils';
+import { isBandcampUrl, timeout, trimExtractedUrl } from './utils';
 
 const SC_AUTHORIZE_RE = /secure\.soundcloud\.com\/authorize/i;
 const SPOTIFY_FOLLOW_LINK = 'a[href*="/auth/spotify-follow/"]';
@@ -227,7 +228,7 @@ export class PumpyoursoundDownloader {
 		});
 
 		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await browserContext.setCookie(...soundCloudCookies);
 		this.spotifyCookiesLoaded = await injectSpotifyCookies(this.browser);
 	}
