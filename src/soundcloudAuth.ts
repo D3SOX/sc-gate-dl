@@ -229,6 +229,9 @@ export async function envSoundcloudAccessToken(): Promise<string | undefined> {
 
 const AUTHORIZE_HOST = 'api-auth.soundcloud.com';
 const AUTHORIZE_SESSION_COOKIE = '_soundcloud_session';
+/** Name and domain, with or without the leading dot browsers may save. */
+const cookieKey = (cookie: CookieData) =>
+	`${cookie.name}@${(cookie.domain ?? '').replace(/^\./, '')}`;
 
 /**
  * The access token inside api-auth's session cookie, a signed
@@ -302,8 +305,7 @@ export async function loadSoundcloudCookies(
 	const cookies = await loadCookies(file);
 	const session = cookies.find(
 		(cookie) =>
-			cookie.name === AUTHORIZE_SESSION_COOKIE &&
-			cookie.domain === AUTHORIZE_HOST,
+			cookieKey(cookie) === `${AUTHORIZE_SESSION_COOKIE}@${AUTHORIZE_HOST}`,
 	);
 	if (!session) return cookies;
 	const sealed = authorizeSessionToken(session.value);
@@ -345,13 +347,9 @@ export async function loadSoundcloudCookies(
 		if (!renewed.some((cookie) => cookie.name === AUTHORIZE_SESSION_COOKIE)) {
 			throw new Error('no session cookie in the answer');
 		}
-		const replaced = new Set(
-			renewed.map((cookie) => `${cookie.name}@${cookie.domain}`),
-		);
+		const replaced = new Set(renewed.map(cookieKey));
 		return [
-			...cookies.filter(
-				(cookie) => !replaced.has(`${cookie.name}@${cookie.domain}`),
-			),
+			...cookies.filter((cookie) => !replaced.has(cookieKey(cookie))),
 			...renewed,
 		];
 	} catch (error) {

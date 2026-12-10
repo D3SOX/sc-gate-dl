@@ -212,7 +212,7 @@ describe('loadSoundcloudCookies', () => {
 
 	async function load(
 		sessionExpiresAt: number,
-		options: { token?: string; status?: number } = {},
+		options: { token?: string; status?: number; domain?: string } = {},
 	) {
 		const cookiesFile = join(dir, 'soundcloud-cookies.json');
 		await writeFile(
@@ -222,7 +222,7 @@ describe('loadSoundcloudCookies', () => {
 				{
 					name: '_soundcloud_session',
 					value: sealed(jwt(sessionExpiresAt, account)),
-					domain: 'api-auth.soundcloud.com',
+					domain: options.domain ?? 'api-auth.soundcloud.com',
 					httpOnly: true,
 					secure: true,
 				},
@@ -276,6 +276,16 @@ describe('loadSoundcloudCookies', () => {
 			'connect_session@.soundcloud.com',
 			'oauth_token@soundcloud.com',
 		]);
+	});
+
+	test('re-seals a session saved with a leading-dot domain', async () => {
+		const { cookies, sessionExpiresAt } = await load(NOW - HOUR, {
+			domain: '.api-auth.soundcloud.com',
+		});
+		expect(sessionExpiresAt).toBe(NOW + 24 * HOUR);
+		expect(
+			cookies.filter((c) => c.name === '_soundcloud_session'),
+		).toHaveLength(1);
 	});
 
 	test('keeps a session that is still fresh', async () => {
