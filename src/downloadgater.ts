@@ -2,6 +2,7 @@ import { Presets, SingleBar } from 'cli-progress';
 import type { Browser, CookieData, Frame, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import Selectors from './selectors';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
 import {
 	completeSpotifyAuthorization,
@@ -9,7 +10,7 @@ import {
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
 import type { GateConfig, ProgressCallback } from './types';
-import { loadCookies, timeout } from './utils';
+import { timeout } from './utils';
 
 const DG_EMAIL_INPUT =
 	'section.gate-flow .email-capture-row input[type="email"]';
@@ -56,7 +57,7 @@ export class DownloadgaterDownloader {
 		this.browser = await this.browserLaunch.launchConfigured(this.config);
 
 		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await browserContext.setCookie(...soundCloudCookies);
 		this.hasSpotifyCookies = await injectSpotifyCookies(this.browser);
 	}

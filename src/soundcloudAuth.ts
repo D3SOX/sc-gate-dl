@@ -1,4 +1,6 @@
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import type { CookieData } from 'puppeteer';
+import { loadCookies } from './utils';
 
 const TOKEN_URL = 'https://secure.soundcloud.com/oauth/token';
 export const SOUNDCLOUD_TOKEN_FILE = 'soundcloud-token.json';
@@ -31,16 +33,21 @@ export class SoundcloudTokenRefreshError extends Error {
 	}
 }
 
-/** Expiry of a JWT access token in ms, or null for classic `2-…` tokens. */
-export function tokenExpiresAt(token: string): number | null {
+function tokenClaims(token: string): Record<string, unknown> | null {
 	const payload = token.split('.')[1];
 	if (!payload) return null;
 	try {
-		const { exp } = JSON.parse(Buffer.from(payload, 'base64url').toString());
-		return typeof exp === 'number' ? exp * 1000 : null;
+		const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
+		return claims && typeof claims === 'object' ? claims : null;
 	} catch {
 		return null;
 	}
+}
+
+/** Expiry of a JWT access token in ms, or null for classic `2-…` tokens. */
+export function tokenExpiresAt(token: string): number | null {
+	const exp = tokenClaims(token)?.exp;
+	return typeof exp === 'number' ? exp * 1000 : null;
 }
 
 /**
@@ -217,5 +224,140 @@ export async function envSoundcloudAccessToken(): Promise<string | undefined> {
 		).accessToken();
 	} catch {
 		return fallback;
+	}
+}
+
+const AUTHORIZE_HOST = 'api-auth.soundcloud.com';
+const AUTHORIZE_SESSION_COOKIE = '_soundcloud_session';
+
+/**
+ * The access token inside api-auth's session cookie, a signed
+ * `base64(token)--signature` value.
+ */
+export function authorizeSessionToken(value: string): string {
+	const sealed = value.replace(/^"|"$/g, '').split('--')[0] ?? '';
+	return Buffer.from(sealed, 'base64').toString();
+}
+
+/** A `Set-Cookie` header as a cookie of `host`; null for a deletion. */
+function parseSetCookie(header: string, host: string): CookieData | null {
+	const [pair = '', ...attributes] = header.split(';');
+	const eq = pair.indexOf('=');
+	if (eq <= 0) return null;
+	const cookie: CookieData = {
+		name: pair.slice(0, eq).trim(),
+		value: pair.slice(eq + 1).trim(),
+		domain: host,
+		path: '/',
+	};
+	for (const attribute of attributes) {
+		const [key = '', value = ''] = attribute
+			.split('=', 2)
+			.map((part) => part.trim());
+		switch (key.toLowerCase()) {
+			case 'domain':
+				cookie.domain = `.${value.replace(/^\./, '')}`;
+				break;
+			case 'path':
+				cookie.path = value;
+				break;
+			case 'max-age':
+				if (Number(value) <= 0) return null;
+				cookie.expires = Date.now() / 1000 + Number(value);
+				break;
+			case 'secure':
+				cookie.secure = true;
+				break;
+			case 'httponly':
+				cookie.httpOnly = true;
+				break;
+		}
+	}
+	return cookie;
+}
+
+export interface LoadSoundcloudCookiesOptions {
+	accessToken?: () => Promise<string | undefined>;
+	fetch?: (input: string, init: RequestInit) => Promise<Response>;
+	now?: () => number;
+	log?: (line: string) => void;
+}
+
+/**
+ * soundcloud-cookies.json for a gate browser. Gates connect SoundCloud through
+ * api-auth.soundcloud.com, whose session cookie only wraps an access token, so
+ * it stops working a day after the sign-in although the cookie lasts a week.
+ * SoundCloud's web app re-seals it with every new token; this does the same
+ * with the `.env` login's current token, if it is the same account.
+ */
+export async function loadSoundcloudCookies(
+	file = 'soundcloud-cookies.json',
+	{
+		accessToken = envSoundcloudAccessToken,
+		fetch: request = fetch,
+		now = Date.now,
+		log = console.log,
+	}: LoadSoundcloudCookiesOptions = {},
+): Promise<CookieData[]> {
+	const cookies = await loadCookies(file);
+	const session = cookies.find(
+		(cookie) =>
+			cookie.name === AUTHORIZE_SESSION_COOKIE &&
+			cookie.domain === AUTHORIZE_HOST,
+	);
+	if (!session) return cookies;
+	const sealed = authorizeSessionToken(session.value);
+	const expiresAt = tokenExpiresAt(sealed);
+	if (expiresAt === null || expiresAt - now() > REFRESH_MARGIN_MS) {
+		return cookies;
+	}
+
+	const token = await accessToken();
+	const claims = token ? tokenClaims(token) : null;
+	if (
+		!token ||
+		!claims ||
+		claims.sub !== tokenClaims(sealed)?.sub ||
+		typeof claims.client_id !== 'string'
+	) {
+		return cookies;
+	}
+	try {
+		const response = await request(
+			`https://${AUTHORIZE_HOST}/connect/session?client_id=${encodeURIComponent(claims.client_id)}`,
+			{
+				method: 'POST',
+				headers: {
+					Accept: 'application/json',
+					'Content-Type': 'application/json',
+					Origin: 'https://soundcloud.com',
+					Referer: 'https://soundcloud.com/',
+				},
+				body: JSON.stringify({ session: { access_token: token } }),
+				signal: AbortSignal.timeout(15_000),
+			},
+		);
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const renewed = response.headers
+			.getSetCookie()
+			.map((header) => parseSetCookie(header, AUTHORIZE_HOST))
+			.filter((cookie) => cookie !== null);
+		if (!renewed.some((cookie) => cookie.name === AUTHORIZE_SESSION_COOKIE)) {
+			throw new Error('no session cookie in the answer');
+		}
+		const replaced = new Set(
+			renewed.map((cookie) => `${cookie.name}@${cookie.domain}`),
+		);
+		return [
+			...cookies.filter(
+				(cookie) => !replaced.has(`${cookie.name}@${cookie.domain}`),
+			),
+			...renewed,
+		];
+	} catch (error) {
+		log(
+			`Could not renew the SoundCloud gate session (${error instanceof Error ? error.message : String(error)}); a gate may ask to sign in.`,
+		);
+		return cookies;
 	}
 }

@@ -8,9 +8,10 @@ import {
 } from './firefoxRepost';
 import Selectors from './selectors';
 import { hasSoundcloudLogin, SoundcloudClient } from './soundcloud';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
 import type { GateConfig, ProgressCallback } from './types';
-import { loadCookies, timeout } from './utils';
+import { timeout } from './utils';
 
 type PaneKind =
 	| 'reveal'
@@ -55,7 +56,7 @@ export class DroploudDownloader {
 		this.browser = await this.browserLaunch.launchConfigured(this.config);
 
 		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await browserContext.setCookie(...soundCloudCookies);
 	}
 

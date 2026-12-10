@@ -2,6 +2,7 @@ import type { Browser, CookieData, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
 import Selectors from './selectors';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import {
 	saveSoundcloudLogin,
 	signInToSoundcloud,
@@ -14,7 +15,7 @@ import {
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
 import type { GateConfig, ProgressCallback } from './types';
-import { loadCookies, timeout } from './utils';
+import { timeout } from './utils';
 
 export interface FangateStep {
 	key: string;
@@ -231,7 +232,7 @@ export class FangateDownloader {
 
 	async initialize() {
 		this.browser = await this.browserLaunch.launchConfigured(this.config);
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await this.browser.defaultBrowserContext().setCookie(...soundCloudCookies);
 		this.spotifyCookiesLoaded = await injectSpotifyCookies(this.browser);
 	}

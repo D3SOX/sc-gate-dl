@@ -14,6 +14,7 @@ import {
 	withHeaderTimeout,
 } from './downloadStream';
 import { safeFetch } from './safeOutboundUrl';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
 import {
 	completeSpotifyAuthorization,
@@ -22,12 +23,7 @@ import {
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
 import type { GateConfig, ProgressCallback } from './types';
-import {
-	loadCookies,
-	safeDecodeURIComponent,
-	sanitizeFilenamePart,
-	timeout,
-} from './utils';
+import { safeDecodeURIComponent, sanitizeFilenamePart, timeout } from './utils';
 
 const SC_AUTHORIZE_RE = /secure\.soundcloud\.com\/authorize/i;
 const USER_AGENT =
@@ -90,7 +86,7 @@ export class MypresskitDownloader {
 		});
 
 		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await browserContext.setCookie(...soundCloudCookies);
 		this.spotifyCookiesLoaded = await injectSpotifyCookies(this.browser);
 	}

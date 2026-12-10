@@ -14,6 +14,7 @@ import { CancellableBrowserLaunch } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
+import { loadSoundcloudCookies } from './soundcloudAuth';
 import {
 	isSoundcloudLoginPage,
 	saveSoundcloudLogin,
@@ -21,12 +22,7 @@ import {
 	waitForSoundcloudLogin,
 } from './soundcloudLogin';
 import type { GateConfig, ProgressCallback } from './types';
-import {
-	isBandcampUrl,
-	loadCookies,
-	resolveGateUrlOrFollow,
-	timeout,
-} from './utils';
+import { isBandcampUrl, resolveGateUrlOrFollow, timeout } from './utils';
 
 /** Spotify follow step: honor-system open + confirm, like Instagram. */
 const GATERUSH_SPOTIFY_BUTTON =
@@ -81,7 +77,7 @@ export class GaterushDownloader {
 		this.browser = await this.browserLaunch.launchConfigured(this.config);
 
 		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadCookies('soundcloud-cookies.json');
+		const soundCloudCookies = await loadSoundcloudCookies();
 		await browserContext.setCookie(...soundCloudCookies);
 	}
 
