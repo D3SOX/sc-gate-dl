@@ -161,29 +161,38 @@ export async function writeFirefoxCookies(
 			 (originAttributes, name, value, host, path, expiry, lastAccessed, creationTime, isSecure, isHttpOnly, sameSite, schemeMap)
 			 VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		);
-		db.transaction(() => {
-			for (const cookie of cookies) {
-				// Session cookies get a day, enough for one run.
-				const expires =
-					cookie.expires && cookie.expires > 0
-						? cookie.expires * 1_000
-						: Date.now() + 24 * 60 * 60_000;
-				insert.run(
-					cookie.name,
-					cookie.value,
-					cookie.domain ?? '',
-					cookie.path ?? '/',
-					Math.round(expires),
-					now,
-					now,
-					cookie.secure ? 1 : 0,
-					cookie.httpOnly ? 1 : 0,
-					cookie.sameSite === 'Strict' ? 2 : cookie.sameSite === 'Lax' ? 1 : 0,
-					// Set over HTTPS.
-					2,
-				);
-			}
-		})();
+		try {
+			db.transaction(() => {
+				for (const cookie of cookies) {
+					// Session cookies get a day, enough for one run.
+					const expires =
+						cookie.expires && cookie.expires > 0
+							? cookie.expires * 1_000
+							: Date.now() + 24 * 60 * 60_000;
+					insert.run(
+						cookie.name,
+						cookie.value,
+						cookie.domain ?? '',
+						cookie.path ?? '/',
+						Math.round(expires),
+						now,
+						now,
+						cookie.secure ? 1 : 0,
+						cookie.httpOnly ? 1 : 0,
+						cookie.sameSite === 'Strict'
+							? 2
+							: cookie.sameSite === 'Lax'
+								? 1
+								: 0,
+						// Set over HTTPS.
+						2,
+					);
+				}
+			})();
+		} finally {
+			// A statement left open keeps the file locked on Windows.
+			insert.finalize();
+		}
 	} finally {
 		db.close();
 	}

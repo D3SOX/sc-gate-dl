@@ -1,5 +1,13 @@
 import { Database } from 'bun:sqlite';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	test,
+} from 'bun:test';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,7 +34,10 @@ let dir: string;
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), 'sc-gate-firefox-'));
 });
-afterEach(() => rm(dir, { recursive: true, force: true }));
+// Windows can hold a closed browser's files for a moment.
+afterEach(() =>
+	rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
+);
 
 describe('readFirefoxCookies', () => {
 	test('reads cookies Firefox still holds in its write-ahead log', async () => {
@@ -73,6 +84,7 @@ describe('readFirefoxCookies', () => {
 				0,
 				0,
 			);
+			insert.finalize();
 
 			expect(await readFirefoxCookies(dir)).toEqual([
 				{
@@ -165,29 +177,60 @@ test('installedWindowsFirefox only looks on Windows', () => {
 
 describe('signInWithFirefox', () => {
 	/** A stand-in for Firefox that writes a sign-in cookie into its profile. */
-	async function fakeFirefox(
-		behaviour: 'sign in' | 'quit' | 'crash',
-	): Promise<string> {
-		const path = join(dir, 'firefox');
-		await writeFile(
-			path,
-			`#!${process.execPath}
-import { Database } from 'bun:sqlite';
+	const FAKE_FIREFOX = `import { Database } from 'bun:sqlite';
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+// The test leaves its settings next to this script or compiled executable.
+const self = basename(process.execPath).startsWith('firefox')
+	? process.execPath
+	: process.argv[1] ?? '';
+const { dir, behaviour } = JSON.parse(
+	await Bun.file(join(dirname(self), 'fake-firefox.json')).text(),
+);
 const profile = process.argv[process.argv.indexOf('--profile') + 1];
-writeFileSync(${JSON.stringify(join(dir, 'pid'))}, String(process.pid));
-writeFileSync(${JSON.stringify(join(dir, 'profile'))}, profile);
-if (${JSON.stringify(behaviour)} === 'quit') process.exit(0);
-if (${JSON.stringify(behaviour)} === 'crash') process.kill(process.pid, 'SIGKILL');
+writeFileSync(join(dir, 'pid'), String(process.pid));
+writeFileSync(join(dir, 'profile'), profile);
+if (behaviour === 'quit') process.exit(0);
+if (behaviour === 'crash') process.kill(process.pid, 'SIGKILL');
 await Bun.sleep(200);
 const db = new Database(join(profile, 'cookies.sqlite'));
 db.run(${JSON.stringify(MOZ_COOKIES)});
 db.run("INSERT INTO moz_cookies (name, value, host, path, expiry, isSecure, isHttpOnly) VALUES ('oauth_refresh_token', 'r', 'soundcloud.com', '/', 1900000000, 1, 0)");
 db.close();
 setInterval(() => {}, 1000);
-`,
+`;
+
+	// Windows runs no #! scripts, so there the stand-in is compiled once.
+	let compiledDir: string | undefined;
+	beforeAll(async () => {
+		if (process.platform !== 'win32') return;
+		compiledDir = await mkdtemp(join(tmpdir(), 'sc-gate-fake-firefox-'));
+		await writeFile(join(compiledDir, 'firefox.ts'), FAKE_FIREFOX);
+		const build = Bun.spawnSync([
+			process.execPath,
+			'build',
+			'--compile',
+			join(compiledDir, 'firefox.ts'),
+			'--outfile',
+			join(compiledDir, 'firefox.exe'),
+		]);
+		if (build.exitCode !== 0) throw new Error(build.stderr.toString());
+	}, 60_000);
+	afterAll(async () => {
+		if (compiledDir) await rm(compiledDir, { recursive: true, force: true });
+	});
+
+	async function fakeFirefox(
+		behaviour: 'sign in' | 'quit' | 'crash',
+	): Promise<string> {
+		const home = compiledDir ?? dir;
+		await writeFile(
+			join(home, 'fake-firefox.json'),
+			JSON.stringify({ dir, behaviour }),
 		);
+		if (compiledDir) return join(compiledDir, 'firefox.exe');
+		const path = join(dir, 'firefox');
+		await writeFile(path, `#!${process.execPath}\n${FAKE_FIREFOX}`);
 		await chmod(path, 0o755);
 		return path;
 	}
@@ -276,7 +319,7 @@ setInterval(() => {}, 1000);
 });
 
 test('the profile goes where Snap Firefox can read it, also before its first launch', () => {
-	const snapFolder = '/home/u/snap/firefox/common';
+	const snapFolder = join('/home/u', 'snap', 'firefox', 'common');
 	// Installed but never run: only the snap launcher exists.
 	expect(
 		firefoxProfileRoot('/home/u', (path) => path === '/snap/bin/firefox'),

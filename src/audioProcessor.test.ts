@@ -254,7 +254,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 					sourceUrl,
 				},
 			);
-			expect(output).toBe('downloads/song.m4a');
+			expect(output).toBe(join('downloads', 'song.m4a'));
 			const { tags, covers, codec, kbps } = await probe(output);
 			expect(codec).toBe('aac');
 			expect(kbps).toBeLessThanOrEqual(200);
@@ -281,7 +281,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 				{ title: 'Song' },
 				{ artwork: null, losslessHandling: 'always', sourceUrl },
 			);
-			expect(output).toBe('downloads/song.m4a');
+			expect(output).toBe(join('downloads', 'song.m4a'));
 			const { tags, codec } = await probe(output);
 			expect(codec).toBe('aac');
 			expect(tags.title).toBe('Song');
@@ -314,7 +314,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 				{},
 				{ artwork: null, losslessHandling: 'never', sourceUrl },
 			);
-			expect(output).toBe('downloads/song.m4a');
+			expect(output).toBe(join('downloads', 'song.m4a'));
 			expect(await Bun.file(output).arrayBuffer()).toEqual(before);
 			expect((await probe(output)).covers).toBe(1);
 		}));
@@ -334,7 +334,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 				{},
 				{ artwork: null, losslessHandling: 'never' },
 			);
-			expect(output).toBe('downloads/song.m4a');
+			expect(output).toBe(join('downloads', 'song.m4a'));
 			expect(await readdir('downloads')).toEqual(['song.m4a']);
 		}));
 
@@ -353,7 +353,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 				{ title: 'Song' },
 				{ artwork: null, losslessHandling: 'never' },
 			);
-			expect(output).toBe('downloads/song.m4a');
+			expect(output).toBe(join('downloads', 'song.m4a'));
 			expect((await probe(output)).tags.title).toBe('Song');
 			expect(await readdir('downloads')).toEqual(['song.m4a']);
 		}));
@@ -373,7 +373,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 				{ title: 'Song' },
 				{ artwork: null, losslessHandling: 'always' },
 			);
-			expect(output).toBe('downloads/song.mp3');
+			expect(output).toBe(join('downloads', 'song.mp3'));
 			expect((await probe(output)).codec).toBe('mp3');
 		}));
 
@@ -402,7 +402,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 				{ title: 'Song' },
 				{ artwork: null, outputFormat: 'm4a-aac', losslessHandling: 'always' },
 			);
-			expect(replaced).toBe('downloads/song.m4a');
+			expect(replaced).toBe(join('downloads', 'song.m4a'));
 			expect((await probe(replaced)).codec).toBe('aac');
 			expect(await readdir('downloads')).toEqual(['song.m4a']);
 		}));
