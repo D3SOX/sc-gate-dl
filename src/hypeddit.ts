@@ -16,6 +16,7 @@ import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
+import { completeSpotifyAuthorization } from './spotifyAuth';
 import type {
 	GateConfig,
 	JobProgress,
@@ -919,17 +920,15 @@ export class HypedditDownloader {
 		if (spotifyWindow) {
 			await spotifyWindow.bringToFront();
 			await spotifyWindow.setViewport({ width: 1920, height: 1080 });
-			await spotifyWindow.waitForNetworkIdle({ timeout: 15_000 });
+			// Clicks Agree again when the first click misses the shifting button.
+			await completeSpotifyAuthorization(this.browser);
 
-			await spotifyWindow.waitForSelector(Selectors.SP_AUTH_ACCEPT_BUTTON, {
-				visible: true,
-			});
-
-			// then we need to click the login button in the new window
-			await spotifyWindow.click(Selectors.SP_AUTH_ACCEPT_BUTTON);
-
-			// wait for window to close
+			// Hypeddit's callback closes the popup once it recorded the step.
+			const closeDeadline = Date.now() + 30_000;
 			while (!spotifyWindow.isClosed()) {
+				if (Date.now() > closeDeadline) {
+					throw new Error('Hypeddit Spotify popup did not close after Agree.');
+				}
 				await timeout(100);
 			}
 		}

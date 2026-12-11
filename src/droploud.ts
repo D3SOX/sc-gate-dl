@@ -2292,6 +2292,31 @@ export class DroploudDownloader {
 			}
 		};
 
+		// The unlock API refuses with a JSON error, e.g. the daily download limit
+		// ("Daily download limit reached for this track. Try again tomorrow.").
+		const onDownloadResponse = async (response: HTTPResponse) => {
+			if (
+				response.request().method() !== 'POST' ||
+				!/\/api\/gate\/[^/]+\/download$/.test(
+					new URL(response.url()).pathname,
+				) ||
+				response.ok()
+			) {
+				return;
+			}
+			const body = (await response.json().catch(() => null)) as {
+				error?: unknown;
+			} | null;
+			const reason =
+				typeof body?.error === 'string'
+					? body.error
+					: `HTTP ${response.status()}`;
+			downloadCompleteReject(
+				new Error(`Droploud refused the download: ${reason}`),
+			);
+		};
+		page.on('response', onDownloadResponse);
+
 		const retryTimer = setTimeout(async () => {
 			if (!downloadGuid) {
 				console.log(
@@ -2311,6 +2336,7 @@ export class DroploudDownloader {
 			if (this.cancelPendingDownloadWait === cancelPendingDownloadWait) {
 				this.cancelPendingDownloadWait = null;
 			}
+			page.off('response', onDownloadResponse);
 			clearTimeout(downloadTimer);
 			clearTimeout(retryTimer);
 			pBar.stop();

@@ -70,21 +70,27 @@ export async function completeSpotifyAuthorization(
 		authPage.isClosed() || !isSpotifyAuthorizeUrl(authPage.url());
 	const finishDeadline = Date.now() + finishTimeoutMs;
 	let clicked = false;
+	let lastClickAt = 0;
 	while (!finished() && Date.now() < finishDeadline) {
 		if (/\/login/.test(new URL(authPage.url()).pathname)) {
 			throw new Error(
 				`Spotify asked to sign in. Refresh ${SPOTIFY_COOKIES_FILE} with cookies from a logged-in session.`,
 			);
 		}
-		const accept = await authPage
-			.$(Selectors.SP_AUTH_ACCEPT_BUTTON)
-			.catch(() => null);
-		if (accept && !clicked) {
+		// Agree shifts down as the consent page settles, so the first click can
+		// miss it. Click again while the consent page stays open.
+		const accept =
+			Date.now() - lastClickAt >= 2_000
+				? await authPage.$(Selectors.SP_AUTH_ACCEPT_BUTTON).catch(() => null)
+				: null;
+		if (accept) {
 			await authPage.bringToFront().catch(() => {});
-			clicked = await accept.click().then(
+			const ok = await accept.click().then(
 				() => true,
 				() => false,
 			);
+			if (ok) lastClickAt = Date.now();
+			clicked ||= ok;
 		}
 		await timeout(250);
 	}

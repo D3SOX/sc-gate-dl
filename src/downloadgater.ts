@@ -82,8 +82,8 @@ export class DownloadgaterDownloader {
 		const page = await this.browser.newPage();
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
-			// clickFreeDownload waits for the gate to hydrate, which says more than
-			// network idle and never waits on analytics.
+			// clickFreeDownload waits for the gate flow to open, which says more
+			// than network idle and never waits on analytics.
 			await timer.time('page load', async () => {
 				await page.goto(url, { waitUntil: 'domcontentloaded' });
 				await this.clickFreeDownload(page);
@@ -209,43 +209,38 @@ export class DownloadgaterDownloader {
 	}
 
 	private async clickFreeDownload(page: Page) {
-		// GatePage is a lazy SPA chunk — wait for hydration before looking for CTA.
-		await page.waitForFunction(
-			() => {
+		// GatePage renders the CTA before React hydrates it, and a click before
+		// hydration is ignored. Click until the gate flow opens.
+		const deadline = Date.now() + 30_000;
+		while (Date.now() < deadline) {
+			const clicked = await page.evaluate(() => {
 				const byClass = document.querySelector<HTMLButtonElement>(
 					'button.download-button',
 				);
-				if (byClass && !byClass.disabled) return true;
-				return Array.from(document.querySelectorAll('button')).some((btn) =>
-					/free\s*download/i.test((btn.textContent || '').trim()),
+				const button =
+					byClass && !byClass.disabled
+						? byClass
+						: Array.from(document.querySelectorAll('button')).find(
+								(btn) =>
+									/free\s*download/i.test((btn.textContent || '').trim()) &&
+									!btn.disabled,
+							);
+				button?.click();
+				return !!button;
+			});
+			const opened = await page
+				.waitForSelector('section.gate-flow', {
+					timeout: clicked ? 1_500 : 250,
+				})
+				.then(
+					() => true,
+					() => false,
 				);
-			},
-			{ timeout: 30_000 },
-		);
-
-		const clicked = await page.evaluate(() => {
-			const byClass = document.querySelector<HTMLButtonElement>(
-				'button.download-button',
-			);
-			if (byClass && !byClass.disabled) {
-				byClass.click();
-				return 'class';
-			}
-			const free = Array.from(document.querySelectorAll('button')).find(
-				(btn) =>
-					/free\s*download/i.test((btn.textContent || '').trim()) &&
-					!(btn as HTMLButtonElement).disabled,
-			) as HTMLButtonElement | undefined;
-			if (free) {
-				free.click();
-				return 'text';
-			}
-			return null;
-		});
-		if (!clicked) {
-			throw new Error('DownloadGater FREE DOWNLOAD button not found.');
+			if (opened) return;
 		}
-		await timeout(800);
+		throw new Error(
+			'DownloadGater FREE DOWNLOAD button did not open the gate.',
+		);
 	}
 
 	/**

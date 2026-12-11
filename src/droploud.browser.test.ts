@@ -363,6 +363,43 @@ describe('Droploud redesigned gate', () => {
 		// No minutes-long wait for a repost Droploud can never see.
 		expect(Date.now() - started).toBeLessThan(20_000);
 	}, 30_000);
+
+	test('reports the download limit instead of waiting for a download', async () => {
+		const context = await browser.createBrowserContext();
+		const page = await context.newPage();
+		await page.setRequestInterception(true);
+		page.on('request', (request) => {
+			// Live: POST /api/gate/<id>/download answers 429 with this body.
+			const response = request.url().endsWith('/api/gate/fixture/download')
+				? {
+						status: 429,
+						contentType: 'application/json',
+						body: '{"error":"Daily download limit reached for this track. Try again tomorrow."}',
+					}
+				: {
+						status: 200,
+						contentType: 'text/html',
+						body: `<div class="ds-gate-card"><button type="button" class="ds-gate-wide">Download</button></div>
+<script>document.querySelector('button').onclick = () => fetch('/api/gate/fixture/download', { method: 'POST' });</script>`,
+					};
+			void request.respond(response).catch(() => {});
+		});
+		await page.goto('https://droploud.com/track/fixture');
+		const downloader = new DroploudDownloader({
+			browserMode: 'headless',
+			comment: '',
+		}) as unknown as { handleDownload: (page: Page) => Promise<void> };
+		const started = Date.now();
+		try {
+			await expect(downloader.handleDownload(page)).rejects.toThrow(
+				'Droploud refused the download: Daily download limit reached for this track. Try again tomorrow.',
+			);
+			expect(Date.now() - started).toBeLessThan(10_000);
+		} finally {
+			await page.close();
+			await context.close();
+		}
+	}, 30_000);
 });
 
 // Logged-in SoundCloud renders the track UI in a same-origin "webi" iframe
