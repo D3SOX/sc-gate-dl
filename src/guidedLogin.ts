@@ -39,23 +39,6 @@ type CookieLike = Pick<Cookie, 'name' | 'value'> & { domain?: string };
 const isCookieOf = (host: RegExp) => (cookie: CookieLike) =>
 	host.test((cookie.domain ?? '').replace(/^\./, ''));
 
-/** `bun start [--login] [url]`; unknown flags are an error. */
-export function parseCliArgs(args: string[]): {
-	login: boolean;
-	url: string | undefined;
-} {
-	const unknown = args.find((arg) => arg.startsWith('--') && arg !== '--login');
-	if (unknown) {
-		throw new Error(
-			`Unknown option ${unknown}. Usage: bun start [--login] [url]`,
-		);
-	}
-	return {
-		login: args.includes('--login'),
-		url: args.find((arg) => !arg.startsWith('--')),
-	};
-}
-
 export async function checkSoundcloudLogin(): Promise<SoundcloudLoginState> {
 	return hasSoundcloudLogin() ? new SoundcloudClient().checkLogin() : 'missing';
 }

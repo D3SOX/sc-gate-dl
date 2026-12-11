@@ -12,7 +12,6 @@ import {
 	type LoginProvider,
 	loginToSoundcloud,
 	loginToSpotify,
-	parseCliArgs,
 	pickSoundcloudSession,
 	pickSpotifyCookies,
 	prepareCliLogins,
@@ -34,20 +33,6 @@ beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), 'sc-gate-login-'));
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
-
-describe('parseCliArgs', () => {
-	test('reads --login and the URL in any order', () => {
-		expect(parseCliArgs([])).toEqual({ login: false, url: undefined });
-		expect(parseCliArgs(['https://soundcloud.com/a/b', '--login'])).toEqual({
-			login: true,
-			url: 'https://soundcloud.com/a/b',
-		});
-	});
-
-	test('rejects unknown flags', () => {
-		expect(() => parseCliArgs(['--logn'])).toThrow('Unknown option --logn');
-	});
-});
 
 describe('checkSpotifyCookies', () => {
 	const check = async (content?: string) => {
