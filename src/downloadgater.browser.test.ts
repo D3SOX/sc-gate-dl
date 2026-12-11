@@ -39,10 +39,15 @@ const fixture = (steps: string[], rejectEmail: boolean) => `
   function render() {
     if (sessionStorage.getItem(key('downloadRequested')) !== '1') {
       root.innerHTML = '<div class="gate-start-actions"><h2>Free download</h2><button class="download-button" type="button"><svg></svg><span>Free download</span></button></div>';
-      root.querySelector('button').onclick = () => {
-        sessionStorage.setItem(key('downloadRequested'), '1');
-        render();
-      };
+      // Live GatePage renders the button before React hydrates it and ignores
+      // clicks until then.
+      const start = root.querySelector('button');
+      setTimeout(() => {
+        start.onclick = () => {
+          sessionStorage.setItem(key('downloadRequested'), '1');
+          render();
+        };
+      }, 300);
       return;
     }
     const done = read('done');
@@ -126,8 +131,12 @@ const fixture = (steps: string[], rejectEmail: boolean) => `
 const SPOTIFY_CONSENT = `
 <button data-testid="auth-accept">Agree</button>
 <script>
-  document.querySelector('button').onclick = () =>
+  // Live Agree shifts down as the page settles, so the first click can miss.
+  let missed = false;
+  document.querySelector('button').onclick = () => {
+    if (!missed) return (missed = true);
     location.assign('https://downloadgater.com/api/spotify/callback?code=fixture');
+  };
 </script>`;
 
 // Step sections as rendered by live gates (icons stripped).
