@@ -1,17 +1,18 @@
 import { appendFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { EXIT } from './cliErrors';
 import { DEFAULT_RUN_LOG } from './runLog';
 
 /**
- * `bun start` runs the CLI (src/index.ts) in a child process and watches it.
- * When Bun itself crashes, as it can on Windows while it drives a browser,
+ * On Windows, `bun start` runs the CLI (src/index.ts) in a child process and
+ * watches it. When Bun itself crashes, as it can there while it drives a browser,
  * no JavaScript runs to report it, and the crash text can scroll away or
  * vanish with the window. This parent survives the crash, so it can still
  * say how the run ended, on screen and in logs/last-run.log.
  */
 
-/** Exit codes the CLI itself chooses: done, failed, bad arguments, aborted. */
-const CLI_EXIT_CODES = new Set([0, 1, 2, 130]);
+/** Exit codes the CLI itself chooses (see EXIT in cliErrors.ts). */
+const CLI_EXIT_CODES = new Set<number>(Object.values(EXIT));
 
 /** Windows status codes a crashed process ends with. */
 const WINDOWS_STATUS: Record<number, string> = {
@@ -29,7 +30,9 @@ export function describeUnexpectedExit(
 	signalCode: string | null,
 ): string | null {
 	if (signalCode) {
-		return signalCode === 'SIGINT' ? null : `killed by ${signalCode}`;
+		return signalCode === 'SIGINT' || signalCode === 'SIGTERM'
+			? null
+			: `killed by ${signalCode}`;
 	}
 	if (exitCode === null || CLI_EXIT_CODES.has(exitCode)) return null;
 	const status = exitCode >>> 0;
@@ -39,14 +42,16 @@ export function describeUnexpectedExit(
 	return `exit code ${exitCode} (${hex}${meaning ? `, ${meaning}` : ''})`;
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.platform !== 'win32') {
+	await import('./index');
+} else if (import.meta.main) {
 	const entry = resolve(import.meta.dir, 'index.ts');
 	const child = Bun.spawn([process.execPath, entry, ...process.argv.slice(2)], {
 		stdin: 'inherit',
 		stdout: 'inherit',
 		stderr: 'inherit',
 	});
-	// Ctrl+C reaches the CLI too; it decides how to stop.
+	// Ctrl+C in the console reaches the CLI too; it decides how to stop.
 	process.on('SIGINT', () => {});
 	process.on('SIGTERM', () => child.kill('SIGTERM'));
 
