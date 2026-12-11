@@ -8,7 +8,6 @@
         "@inquirer/prompts": "^8.8.1",
         "cli-progress": "^3.12.0",
         "cloakbrowser": "^0.6.5",
-        "find-bin": "^1.1.1",
         "mmdb-lib": "^3.0.5",
         "puppeteer": "^25.19.0",
         "socks-proxy-agent": "^10.1.0",
@@ -480,8 +479,6 @@
     "fast-wrap-ansi": ["fast-wrap-ansi@0.2.0", "", { "dependencies": { "fast-string-width": "^3.0.2" } }, "sha512-rLV8JHxTyhVmFYhBJuMujcrHqOT2cnO5Zxj37qROj23CP39GXubJRBUFF0z8KFK77Uc0SukZUf7JZhsVEQ6n8w=="],
 
     "fdir": ["fdir@6.5.0", "", { "peerDependencies": { "picomatch": "^3 || ^4" }, "optionalPeers": ["picomatch"] }, "sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg=="],
-
-    "find-bin": ["find-bin@1.1.1", "", { "bin": { "lookpath": "bin/lookpath.js" } }, "sha512-Mi3iuXnTJbrP1IBkXFyRg/+UsJae4qrjpEYhs7tS2z265C3G+Qt4mZ7X6UHjVo7MhnN8PjWaUeb49IxdSy8IJw=="],
 
     "flattie": ["flattie@1.1.1", "", {}, "sha512-9UbaD6XdAL97+k/n+N7JwX46K/M6Zc6KcFYskrYL8wbBV/Uyk0CTAMY0VT+qiK5PM7AIc9aTWYtq65U7T+aCNQ=="],
 

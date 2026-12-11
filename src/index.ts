@@ -18,6 +18,7 @@ import { HypedditHttpDownloader } from './hypedditHttp';
 import { moveIntoLibrary } from './libraryDestination';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
+import { type RunLog, startRunLog } from './runLog';
 import { SoundcloudClient } from './soundcloud';
 import { checkCreatorDownload } from './soundcloudDownload';
 import { soundcloudSessionFromFirefox } from './soundcloudLogin';
@@ -33,8 +34,36 @@ import {
 } from './utils';
 import { YtDlpDownloader, type YtDlpDownloadOptions } from './ytdlp';
 
+let runLog: RunLog | null = null;
+
+/**
+ * Ends the run on an error with the message last on screen and the whole
+ * output in logs/last-run.log, which survives a prompt or progress bar
+ * redrawing the terminal and a window that closes on exit.
+ */
+function exitWithError(error: unknown): never {
+	if (error instanceof Error && error.name === 'ExitPromptError') {
+		console.log('\nAborted by user.');
+		process.exit(0);
+	}
+	console.error(
+		`\n✗ ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
+	);
+	if (runLog) console.error(`\nFull log: ${runLog.path}`);
+	process.exit(1);
+}
+
+// Errors outside the awaited flow, such as from a browser event handler,
+// end the run through the same report.
+process.on('uncaughtException', exitWithError);
+process.on('unhandledRejection', exitWithError);
+
 try {
 	const args = parseCliArgs(process.argv.slice(2));
+	runLog = startRunLog(undefined, [
+		`Command: bun start ${process.argv.slice(2).join(' ')}`,
+		`Platform: ${process.platform} ${process.arch}, Bun ${Bun.version}`,
+	]);
 	const ffmpegBin = await getFfmpegBin();
 	const ffprobeBin = await getFfprobeBin();
 
@@ -469,9 +498,5 @@ try {
 		}
 	}
 } catch (error) {
-	if (error instanceof Error && error.name === 'ExitPromptError') {
-		console.log('\nAborted by user.');
-		process.exit(0);
-	}
-	throw error;
+	exitWithError(error);
 }

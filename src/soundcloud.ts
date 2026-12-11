@@ -69,6 +69,11 @@ export function hasSoundcloudLogin(): boolean {
 	);
 }
 
+/** One line for a failed cleanup item, instead of a stack trace dump. */
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 export class SoundcloudClient {
 	private soundcloud: Soundcloud;
 	private readonly clientId: string;
@@ -782,7 +787,7 @@ export class SoundcloudClient {
 			} catch (error) {
 				console.error(
 					`✗ Failed to unfollow ${user.username} (${user.id}):`,
-					error,
+					errorMessage(error),
 				);
 			}
 		}
@@ -808,7 +813,7 @@ export class SoundcloudClient {
 			} catch (error) {
 				console.error(
 					`✗ Failed to unlike ${track.title} (${track.id}):`,
-					error,
+					errorMessage(error),
 				);
 			}
 		}
@@ -833,7 +838,10 @@ export class SoundcloudClient {
 				console.log(`✓ Deleted comment ${comment.id}`);
 				count++;
 			} catch (error) {
-				console.error(`✗ Failed to delete comment ${comment.id}:`, error);
+				console.error(
+					`✗ Failed to delete comment ${comment.id}:`,
+					errorMessage(error),
+				);
 			}
 		}
 		return count;
@@ -857,7 +865,10 @@ export class SoundcloudClient {
 				console.log(`✓ Deleted repost ${repost}`);
 				count++;
 			} catch (error) {
-				console.error(`✗ Failed to delete repost ${repost}:`, error);
+				console.error(
+					`✗ Failed to delete repost ${repost}:`,
+					errorMessage(error),
+				);
 			}
 		}
 		return count;

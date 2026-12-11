@@ -163,10 +163,17 @@ describe('CancellableBrowserLaunch', () => {
 
 describe('getBrowserTempEnv', () => {
 	test('moves Chromium off a TMPDIR too long for its profile socket', () => {
-		expect(getBrowserTempEnv({ TMPDIR: `/home/${'x'.repeat(70)}` })).toEqual({
+		expect(
+			getBrowserTempEnv({ TMPDIR: `/home/${'x'.repeat(70)}` }, 'linux'),
+		).toEqual({
 			TMPDIR: '/tmp',
 		});
-		expect(getBrowserTempEnv({ TMPDIR: '/home/user/tmp' })).toEqual({});
+		expect(getBrowserTempEnv({ TMPDIR: '/home/user/tmp' }, 'linux')).toEqual(
+			{},
+		);
+		expect(
+			getBrowserTempEnv({ TMPDIR: `C:\\${'x'.repeat(120)}` }, 'win32'),
+		).toEqual({});
 		expect(getBrowserTempEnv({})).toEqual({});
 	});
 });
