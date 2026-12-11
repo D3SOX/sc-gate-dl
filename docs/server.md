@@ -118,6 +118,9 @@ PartOf=sc-gate-dl.target
 
 [Service]
 Type=simple
+# Xvfb is Type=simple, so systemd starts x11vnc before display :99 exists.
+# Wait for its socket instead of failing and restarting.
+ExecStartPre=/usr/bin/timeout 10 /bin/sh -c 'until [ -S /tmp/.X11-unix/X99 ]; do sleep 0.1; done'
 ExecStart=/usr/bin/x11vnc -display :99 \
   -auth /home/YOUR_USER/.local/state/sc-gate-dl/xauthority \
   -forever -shared -localhost -usepw -rfbport 5900 -noxdamage -repeat
@@ -135,7 +138,9 @@ SuccessExitStatus=2
 ```ini
 [Unit]
 Description=sc-gate-dl noVNC web gateway
-Requires=sc-gate-x11vnc.service
+# Wants=, not Requires=: a restart of x11vnc would otherwise stop noVNC too.
+# noVNC reconnects to x11vnc for each viewer, so it can keep running.
+Wants=sc-gate-x11vnc.service
 After=sc-gate-x11vnc.service
 PartOf=sc-gate-dl.target
 
@@ -147,6 +152,8 @@ Restart=on-failure
 RestartSec=2
 # novnc_proxy exits with 143 (SIGTERM) when stopped; that is not a failure.
 SuccessExitStatus=143
+# novnc_proxy can ignore SIGTERM while it starts; don't wait the default 90 s.
+TimeoutStopSec=10
 ```
 
 </details>
