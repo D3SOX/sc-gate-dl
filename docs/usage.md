@@ -10,58 +10,62 @@ Set up sc-gate-dl as described in [Installation](installation.md) first.
 ## 💻 CLI
 
 ```bash
-bun start                                   # opens the menu
+bun start                                   # open the interactive menu
 bun start https://soundcloud.com/artist/track
-bun start URL1 URL2 URL3                    # several tracks, one after another
-bun start -i tracks.txt                     # URLs from a file, one per line
-bun start -f flac -o ~/Music URL            # format and folder for this run
-bun start -b headed URL                     # show the gate browser
+bun start URL1 URL2 URL3                    # download several tracks in order
+bun start -i tracks.txt                     # read URLs from a file
+bun start -f flac -o ~/Music URL            # override format and output folder
+bun start -b headed URL                     # show the gate browser window
 bun start --login                           # only log in
 bun start --login https://soundcloud.com/artist/track  # log in first
-bun start --dry-run URL                     # which gate, download nothing
-bun start --json --yes -i - < tracks.txt    # for scripts and agents
-bun start --help                            # all options
+bun start --dry-run URL                     # check gates without downloading
+bun start --json --yes -i - < tracks.txt    # non-interactive JSON run
+bun start --help
 bun start --version
 ```
 
-| Option | What it does |
+| Option | Effect |
 | --- | --- |
-| `-i`, `--input <file>` | Reads track URLs from a file, one per line. Blank lines and lines starting with `#` are skipped. |
-| `-f`, `--format <format>` | `mp3`, `m4a-aac`, `flac` or `original`. Overrides `SC_GATE_DL_CLI_FORMAT` for this run. |
-| `-o`, `--output-dir <dir>` | Moves finished files to this folder. Overrides `SC_GATE_DL_CLI_DIR` for this run. |
-| `-b`, `--browser <mode>` | `headless`, `xvfb` or `headed`. Overrides `SC_GATE_DL_CLI_BROWSER` and `config.json`, and skips the browser questions. |
-| `--fallback <action>` | For a track without a gate: `ytdlp` downloads SoundCloud's stream, `skip` fails it. Without it, the CLI asks (or fails when it cannot ask). |
-| `-y`, `--yes` | Cleans up the SoundCloud account after the gates without asking. |
-| `--dry-run` | Finds each track's gate and downloads nothing. |
-| `--json` | Prints one JSON result on stdout and never asks anything. |
-| `-q`, `--quiet` | Prints only the result and errors. |
-| `--no-input` | Never asks anything; questions take their safe default. `SC_GATE_DL_NO_INPUT=1` and `CI=true` do the same. |
-| `--login` | Logs in to SoundCloud and Spotify first. Without a URL, it only logs in. |
-| `--debug` | Prints the full stack trace when something fails. |
-| `-V`, `--version` | Shows the version. |
-| `-h`, `--help` | Shows the options. |
+| `-i`, `--input <file>` | Reads track URLs from `<file>`, one per line (`-` reads stdin). Skips blank lines, `#` comments, and duplicate URLs. |
+| `-f`, `--format <format>` | Sets the output format (`mp3`, `m4a-aac`, `flac`, or `original`) for this run, overriding `SC_GATE_DL_CLI_FORMAT`. |
+| `-o`, `--output-dir <dir>` | Moves finished files into `<dir>` for this run, overriding `SC_GATE_DL_CLI_DIR`. |
+| `-b`, `--browser <mode>` | Sets the gate browser (`headless`, `xvfb` on Linux, or `headed`). Overrides `SC_GATE_DL_CLI_BROWSER` and `config.json`'s browser mode, and skips the browser mode prompts. |
+| `--fallback <action>` | Handles tracks with no gate: `ytdlp` downloads the SoundCloud stream, `skip` fails the track. Without it, the CLI asks interactively, fails when non-interactive, or reports no gate in `--dry-run`. |
+| `-y`, `--yes` | Runs SoundCloud account cleanup after browser gates without asking, overriding `config.json`. |
+| `--dry-run` | Resolves each track's gate and prints the result without downloading or cleaning up. |
+| `--json` | Writes one JSON object to stdout, sends progress and errors to stderr, and disables prompts. |
+| `-q`, `--quiet` | Hides banners, progress, and next steps. Keeps results, warnings, and errors (full output still goes to `logs/last-run.log`). |
+| `--no-input` | Disables all prompts. Uses defaults where possible and fails when input is required. `SC_GATE_DL_NO_INPUT=1` and `CI=true` do the same. |
+| `--login` | Signs in to any missing or invalid SoundCloud or Spotify account and offers to refresh valid ones. Without a URL, exits after logging in. |
+| `--debug` | Prints full stack traces to stderr on failure (they always go to `logs/last-run.log`). |
+| `-V`, `--version` | Prints the commit hash, Bun version, OS, and architecture. |
+| `-h`, `--help` | Prints usage and options. |
 
-### The menu
+### Interactive menu
 
-`bun start` without a URL opens a menu:
+Running `bun start` without URLs in an interactive terminal opens a menu:
 
-- **Download a track**: paste a SoundCloud link, or type words to search SoundCloud and pick a result. Each result shows its length and a badge: `FREE DL` (the creator allows downloads), `GATE` (it links a download gate) or `NO LINK`.
-- **Download several tracks**: paste links one after another, several per line if you like, and press Enter on an empty line to start them all.
-- **Download from a list file**: the same as `--input`.
-- **Settings**: change the format, the output folder and the gate browser. The CLI offers to keep the change in `.env` for next time.
-- **Open the output folder**, **Log in again**, **Command-line help** and **Exit**.
+- **Download a track.** Paste a SoundCloud URL, or enter search words and pick from the results. Each search result shows its duration and a badge: `FREE DL` (creator-enabled download), `GATE` (supported gate link), or `NO LINK`.
+- **Download several tracks.** Paste one or more URLs per line (separated by spaces or commas), then press Enter on an empty line to start the queue.
+- **Download from a list file.** Prompts for a file path (default `tracks.txt`), reads URLs like `--input`, and confirms the track count before starting.
+- **Settings.** Change the output format, output folder, or gate browser mode, with an option to save the value to `.env`.
+- **Open the output folder**, **Log in again**, **Command-line help**, and **Exit**.
 
-After each download the CLI shows a card with the file, its folder, format and size, and goes back to the menu. Ctrl+C in a question goes back to the menu; in the menu it exits. Colors follow `NO_COLOR` and `FORCE_COLOR`.
+After a download finishes, the CLI prints a result card (for one track) or a summary box (for a queue) and returns to the menu. Exiting after downloading more than one track prints a session summary. Press Ctrl+C at a prompt to return to the menu, or at the main menu to exit. Terminal colors respect `NO_COLOR` and `FORCE_COLOR`.
 
-### Several tracks
+### Multiple tracks and logs
 
-With several URLs, the CLI asks the browser questions once, keeps going when a track fails, and ends with a list of the downloaded files and the failures. It cleans up the SoundCloud account once, after the last track. When more than one track failed, their links go to `logs/failed-urls.txt`, and `bun start -i logs/failed-urls.txt` retries them.
+When you pass multiple URLs or a list file, the CLI removes duplicates, asks browser mode questions at most once if a track needs a browser gate, and continues to the next track if one fails. If any browser gate used your SoundCloud account, cleanup runs once after the last track.
 
-Every error says what to do next on a `Fix:` line, and a finished run ends with the next steps, such as the command that opens the output folder.
+At the end of the run, the CLI prints a summary of downloaded and failed tracks. If two or more tracks fail, it writes their URLs to `logs/failed-urls.txt` so you can retry them with `bun start -i logs/failed-urls.txt`. In a non-quiet terminal run, it also prints suggested next commands, such as opening the output folder or retrying failures.
 
-### Scripts and AI agents
+Errors include a `Fix:` line with the next step. Every CLI run (except `--help` and `--version`) overwrites `logs/last-run.log` with plain-text console output, including stack traces and lines hidden by `--quiet`, and redacts URL tokens and passwords.
 
-Off a terminal (stdout piped or redirected), the CLI asks nothing and keeps stdout for data: progress and errors go to stderr, and stdout gets only the paths of the finished files, one per line. `--json` prints one result object instead:
+### Scripting and JSON output
+
+When stdout is piped or redirected, the CLI disables prompts, sends progress and errors to stderr, and writes only finished file paths to stdout, one per line.
+
+Pass `--json` to write one JSON object to stdout instead:
 
 ```json
 {
@@ -78,7 +82,7 @@ Off a terminal (stdout piped or redirected), the CLI asks nothing and keeps stdo
         "path": "downloads/Artist - Track.mp3",
         "size_bytes": 9123456,
         "format": "mp3",
-        "gate": { "provider": "hypeddit", "url": "https://hypeddit.com/…" },
+        "gate": { "provider": "hypeddit", "url": "https://hypeddit.com/track/example" },
         "error": null
       }
     ]
@@ -87,20 +91,20 @@ Off a terminal (stdout piped or redirected), the CLI asks nothing and keeps stdo
 }
 ```
 
-On failure `status` is `"error"`, and both the run and each failed track carry `error: { code, message, fix, transient }`. `transient: true` means the same command may work later. Fields are only ever added, never renamed.
+Each track `status` is `"downloaded"`, `"planned"` (during `--dry-run`), or `"failed"`. When a track fails, the top-level `status` becomes `"error"` and both the top-level object and each failed track include `error: { code, message, fix, transient }`. If the run fails before processing tracks (for example, bad arguments or a missing login), the JSON contains `status`, `error`, and `warnings` without `data`. `transient: true` means retrying the same command later may succeed. For `bun start --login --json` without URLs, `data` contains `{ "soundcloud_login": "..." }` on success. The CLI only adds new JSON fields and never renames existing ones.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Done (or nothing failed in a dry run) |
-| 1 | A track or the run failed |
-| 2 | Mistake in the command line |
-| 4 | SoundCloud login missing or invalid: run `bun start --login` |
-| 66 | Track, gate, Bandcamp album track or `--input` file not found |
-| 75 | Network error or rate limit: try again later |
-| 78 | Bad setting in `.env` |
+| 0 | Success (all tracks downloaded, dry run completed with no errors, or `--login` succeeded) |
+| 1 | Track or run failure (including multi-track runs with at least one non-transient failure) |
+| 2 | Invalid arguments, URL, or input file (empty `--input`), or a required prompt when non-interactive |
+| 4 | Missing or invalid SoundCloud login (`bun start --login`), or permission denied creating the output folder |
+| 66 | Track, gate, `--input` file, or matching Bandcamp album track not found |
+| 75 | Network error, server error (5xx), or rate limit (safe to retry; also used when all multi-track failures are transient) |
+| 78 | Invalid `.env` setting or unusable output folder |
 | 130 | Cancelled with Ctrl+C |
 
-Exit code 3 is left out on purpose: on Windows it is how a Bun crash ends, and `bun start` reports that as a crash.
+sc-gate-dl leaves exit code 3 unused. On Windows, a Bun runtime crash exits with code 3, and the `bun start` wrapper reports unexpected exits as crashes on stderr and in `logs/last-run.log`.
 
 Share links from the SoundCloud app (`https://on.soundcloud.com/…`) and mobile links (`m.soundcloud.com`) work too, in the CLI, the Web UI, and the API.
 

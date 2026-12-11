@@ -24,9 +24,7 @@ All settings go in `.env`, which you create from [`.env.example`](../.env.exampl
 | --- | --- |
 | `SC_GATE_DL_CLI_FORMAT` | CLI output format: `mp3` (default), `m4a-aac`, `flac`, or `original` (no conversion or tagging). |
 | `SC_GATE_DL_CLI_DIR` | Folder the CLI moves finished files to, for example `~/Music/SoundCloud`. It never replaces a file and names a second copy `Name (2)`. |
-| `SC_GATE_DL_CLI_BROWSER` | CLI gate browser: `headless`, `xvfb`, `headed`, or `ask` (default: `config.json`, else the CLI asks once per run). |
-| `SC_GATE_DL_PYS_FAST` | `false` loads PumpYourSound gate pages in full. By default the gate tab skips pictures, video, fonts and analytics, so each step is ready sooner. |
-| `SC_GATE_DL_NO_INPUT` | `1` makes the CLI ask nothing, like `--no-input`. |
+| `SC_GATE_DL_NO_INPUT` | Disables CLI prompts, like `--no-input`. Any value except `0` or `false` (for example `1`) turns it on. |
 | `SC_GATE_DL_REVIEW_TAGS` | `false` skips the tag review in the CLI and Web UI and uses SoundCloud's tags. |
 | `SC_GATE_DL_BITRATE` | MP3 and AAC bitrate in kbps for lossless sources, 64 to 320 (default 320). Lossy sources keep their own bitrate, up to this value. |
 
@@ -37,6 +35,8 @@ All settings go in `.env`, which you create from [`.env.example`](../.env.exampl
 | `SC_GATE_DL_FIREFOX` | Firefox build for SoundCloud sign-ins and Droploud reposts, as a path or command (for example `librewolf`), or `off` to do both in CloakBrowser. |
 | `SC_API_PROXY`, `CLOAKBROWSER_PROXY`, `PROXY_URL` | Residential proxy for when SoundCloud blocks your IP. The gate browser uses `CLOAKBROWSER_PROXY` (SOCKS5 preferred) or `PROXY_URL`. SoundCloud API requests use the first one set, in this order. SoundCloud only blocks reposts, likes and comments this way, so cleanup works without a proxy. |
 | `CLOAKBROWSER_GEOIP` | `false` stops matching the browser's timezone and locale to the proxy's location. |
+| `SC_GATE_DL_CLI_BROWSER` | CLI gate browser mode: `headless`, `xvfb` (Linux only), `headed`, or `ask`. When unset or `ask`, the CLI uses `config.json`, asks once per run in a terminal, or picks `headless` when non-interactive. |
+| `SC_GATE_DL_PYS_FAST` | Set `false` (or `0`, `no`, `off`) to load PumpYourSound gate pages in full. By default, the gate tab blocks images, audio/video, fonts, and analytics so steps load sooner; popups and Bandcamp still load in full. |
 | `BROWSER_HEADLESS` | Server: `false` makes headed the default browser mode for jobs that don't choose one. |
 | `SC_GATE_DL_DISABLE_GPU` | `true` turns off GPU access for Chromium, for virtual displays without a GPU. |
 | `SC_GATE_DL_DISABLE_DEV_SHM` | `true` keeps Chromium off `/dev/shm`, for containers where it is too small. |
