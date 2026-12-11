@@ -28,6 +28,7 @@ import { HypedditHttpDownloader } from './hypedditHttp';
 import { moveIntoLibrary } from './libraryDestination';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
+import { type RunLog, startRunLog } from './runLog';
 import { SoundcloudClient } from './soundcloud';
 import { checkCreatorDownload } from './soundcloudDownload';
 import { soundcloudSessionFromFirefox } from './soundcloudLogin';
@@ -105,6 +106,33 @@ const isPromptAbort = (error: unknown) =>
 	error instanceof Error && error.name === 'ExitPromptError';
 
 let debug = process.argv.includes('--debug');
+let runLog: RunLog | null = null;
+
+/** The stack goes to the log file always, and to the screen with --debug. */
+function reportStack(error: unknown): void {
+	if (!(error instanceof Error) || !error.stack) return;
+	if (debug) console.error(error.stack);
+	else runLog?.write(error.stack);
+}
+
+/** Ends the run on an error, with the message last on screen. */
+function exitWithError(error: unknown): never {
+	if (isPromptAbort(error)) {
+		console.log('\nAborted by user.');
+		process.exit(130);
+	}
+	console.error(`\n✗ ${errorMessage(error)}`);
+	if (error instanceof CliUsageError) process.exit(2);
+	reportStack(error);
+	if (runLog) console.error(`  Full log: ${runLog.path}`);
+	if (!debug) console.error('  Run with --debug to see where it failed.');
+	process.exit(1);
+}
+
+// Errors outside the awaited flow, such as from a browser event handler,
+// would otherwise end the run with output nobody can scroll back to.
+process.on('uncaughtException', exitWithError);
+process.on('unhandledRejection', exitWithError);
 
 try {
 	const args = parseCliArgs(process.argv.slice(2));
@@ -113,20 +141,16 @@ try {
 		console.log(CLI_USAGE);
 		process.exit(0);
 	}
+	runLog = startRunLog(undefined, [
+		`Command: bun start ${process.argv.slice(2).join(' ')}`,
+		`Platform: ${process.platform} ${process.arch}, Bun ${Bun.version}`,
+	]);
 	process.exitCode = await main(args);
+	if (process.exitCode !== 0 && runLog) {
+		console.error(`  Full log: ${runLog.path}`);
+	}
 } catch (error) {
-	if (isPromptAbort(error)) {
-		console.log('\nAborted by user.');
-		process.exit(130);
-	}
-	console.error(`\n✗ ${errorMessage(error)}`);
-	if (error instanceof CliUsageError) process.exit(2);
-	if (debug && error instanceof Error && error.stack) {
-		console.error(error.stack);
-	} else {
-		console.error('  Run with --debug to see where it failed.');
-	}
-	process.exit(1);
+	exitWithError(error);
 }
 
 async function main(args: CliArgs): Promise<number> {
@@ -209,9 +233,7 @@ async function main(args: CliArgs): Promise<number> {
 		} catch (error) {
 			if (isPromptAbort(error)) throw error;
 			console.error(`✗ ${errorMessage(error)}`);
-			if (debug && error instanceof Error && error.stack) {
-				console.error(error.stack);
-			}
+			reportStack(error);
 			results.push({ url, path: null, error: errorMessage(error) });
 		}
 	}
