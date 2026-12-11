@@ -2,6 +2,7 @@ import { Presets, SingleBar } from 'cli-progress';
 import type { Browser, CookieData, Frame, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { progressBarStream } from './downloadStream';
+import { PhaseTimer } from './phaseTimer';
 import Selectors from './selectors';
 import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
@@ -76,17 +77,17 @@ export class DownloadgaterDownloader {
 			25,
 		);
 
+		const timer = new PhaseTimer('DownloadGater');
+		let outcome = 'stopped';
 		const page = await this.browser.newPage();
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
-			await page.goto(url, { waitUntil: 'domcontentloaded' });
-			try {
-				await page.waitForNetworkIdle({ timeout: 15_000, idleTime: 10 });
-			} catch {
-				// continue
-			}
-
-			await this.clickFreeDownload(page);
+			// clickFreeDownload waits for the gate to hydrate, which says more than
+			// network idle and never waits on analytics.
+			await timer.time('page load', async () => {
+				await page.goto(url, { waitUntil: 'domcontentloaded' });
+				await this.clickFreeDownload(page);
+			});
 
 			let soundcloudAttempted = false;
 			let deadline = Date.now() + 180_000;
@@ -107,7 +108,7 @@ export class DownloadgaterDownloader {
 						30,
 						{ currentGate: 'email' },
 					);
-					await this.handleEmailStep(page);
+					await timer.time('email', () => this.handleEmailStep(page));
 					continue;
 				}
 
@@ -118,7 +119,9 @@ export class DownloadgaterDownloader {
 						45,
 						{ currentGate: 'sp' },
 					);
-					await this.handleSpotifyOauthStep(page);
+					await timer.time('spotify oauth', () =>
+						this.handleSpotifyOauthStep(page),
+					);
 					continue;
 				}
 
@@ -129,7 +132,7 @@ export class DownloadgaterDownloader {
 						50,
 						{ currentGate: 'yt' },
 					);
-					await this.handleYoutubeStep(page);
+					await timer.time('youtube', () => this.handleYoutubeStep(page));
 					continue;
 				}
 
@@ -140,7 +143,7 @@ export class DownloadgaterDownloader {
 						40,
 						{ currentGate: 'ig' },
 					);
-					await this.handleInstagramStep(page);
+					await timer.time('instagram', () => this.handleInstagramStep(page));
 					continue;
 				}
 
@@ -163,7 +166,9 @@ export class DownloadgaterDownloader {
 						55,
 						{ currentGate: 'sc' },
 					);
-					await this.handleSoundcloudConnect(page);
+					await timer.time('soundcloud', () =>
+						this.handleSoundcloudConnect(page),
+					);
 					deadline = Math.max(deadline, Date.now() + 180_000);
 					continue;
 				}
@@ -175,7 +180,7 @@ export class DownloadgaterDownloader {
 						35,
 						{ currentGate: 'sp' },
 					);
-					await this.handleSpotifyStep(page);
+					await timer.time('spotify', () => this.handleSpotifyStep(page));
 					continue;
 				}
 
@@ -188,9 +193,11 @@ export class DownloadgaterDownloader {
 				);
 			}
 
-			await this.handleDownload(page);
+			await timer.time('download', () => this.handleDownload(page));
+			outcome = 'finished';
 			return this.downloadFilename;
 		} finally {
+			console.log(timer.summary(outcome));
 			await page.close().catch(() => {});
 		}
 	}

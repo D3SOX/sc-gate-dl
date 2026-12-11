@@ -13,6 +13,7 @@ import {
 	withContentTypeExtension,
 	withHeaderTimeout,
 } from './downloadStream';
+import { PhaseTimer } from './phaseTimer';
 import { safeFetch } from './safeOutboundUrl';
 import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
@@ -100,18 +101,22 @@ export class MypresskitDownloader {
 		console.log('Navigating to MyPressKit gate...');
 		this.emitProgress('handling_gates', 'Navigating to MyPressKit gate...', 25);
 
+		const timer = new PhaseTimer('MyPressKit');
+		let outcome = 'stopped';
 		const page = await this.browser.newPage();
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
-			await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-			try {
-				await page.waitForNetworkIdle({ timeout: 15_000, idleTime: 10 });
-			} catch {
-				// continue
-			}
-
-			await this.dismissCookies(page);
-			const gate = await this.parseGate(page);
+			// parseGate waits for the gate to render, which says more than
+			// network idle and never waits on the audio preview or analytics.
+			const gate = await timer.time('page load', async () => {
+				await page.goto(url, {
+					waitUntil: 'domcontentloaded',
+					timeout: 60_000,
+				});
+				const gate = await this.parseGate(page);
+				await this.dismissCookies(page);
+				return gate;
+			});
 			if (gate.availability && gate.availability !== 'available') {
 				throw new Error(
 					`MyPressKit gate is ${gate.availability} and does not offer the download right now.`,
@@ -120,32 +125,30 @@ export class MypresskitDownloader {
 			if (!gate.id) {
 				throw new Error('MyPressKit: could not determine gate id from page.');
 			}
+			const id = gate.id;
 			console.log(
-				`MyPressKit gate ${gate.id} (${gate.handle ?? 'unknown'}) — ${gate.steps.length} steps`,
+				`MyPressKit gate ${id} (${gate.handle ?? 'unknown'}) — ${gate.steps.length} steps`,
 			);
+			const download = async (token: string) => {
+				const filename = await timer.time('file download', () =>
+					this.downloadWithToken(page, id, token, url),
+				);
+				outcome = 'finished';
+				return filename;
+			};
 
 			const stepsByIndex = new Map(gate.steps.map((s) => [s.index, s]));
 			for (let round = 0; round < 12; round++) {
-				const verify = await this.readVerify(page, gate.id);
+				const verify = await this.readVerify(page, id);
 				if (verify.downloadToken && verify.unlockState?.unlocked) {
 					console.log('MyPressKit unlocked');
-					return await this.downloadWithToken(
-						page,
-						gate.id,
-						verify.downloadToken,
-						url,
-					);
+					return await download(verify.downloadToken);
 				}
 
 				const remaining = (verify.unlockState?.remaining ?? []).map(Number);
 				if (remaining.length === 0) {
 					if (verify.downloadToken) {
-						return await this.downloadWithToken(
-							page,
-							gate.id,
-							verify.downloadToken,
-							url,
-						);
+						return await download(verify.downloadToken);
 					}
 					break;
 				}
@@ -174,23 +177,21 @@ export class MypresskitDownloader {
 					},
 				);
 
-				await this.runStep(page, gate.id, step);
-				await this.waitForStepProgress(page, gate.id, step.index, verify);
+				await timer.time(`${step.type} step`, async () => {
+					await this.runStep(page, id, step);
+					await this.waitForStepProgress(page, id, step.index, verify);
+				});
 			}
 
-			const finalVerify = await this.readVerify(page, gate.id);
+			const finalVerify = await this.readVerify(page, id);
 			if (finalVerify.downloadToken) {
-				return await this.downloadWithToken(
-					page,
-					gate.id,
-					finalVerify.downloadToken,
-					url,
-				);
+				return await download(finalVerify.downloadToken);
 			}
 			throw new Error(
 				'MyPressKit download never unlocked after completing gate steps.',
 			);
 		} finally {
+			console.log(timer.summary(outcome));
 			if (!page.isClosed()) {
 				await page.close().catch(() => {});
 			}
@@ -570,7 +571,8 @@ export class MypresskitDownloader {
 						console.log(
 							`MyPressKit: SoundCloud Allow clicked (${allowClicks})`,
 						);
-						await timeout(1_500);
+						// The loop polls every 400ms; the 3s guard above keeps a slow
+						// redirect from getting a second Allow click.
 						continue;
 					}
 				}
@@ -578,10 +580,8 @@ export class MypresskitDownloader {
 				continue;
 			}
 
-			if (sawAuthorize || startPage.isClosed()) {
-				await timeout(800);
-				return;
-			}
+			// waitForStepProgress polls the gate until the step counts.
+			if (sawAuthorize || startPage.isClosed()) return;
 			await timeout(400);
 		}
 

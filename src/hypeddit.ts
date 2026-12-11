@@ -11,6 +11,7 @@ import {
 import { DirectDownloader } from './directDownload';
 import { progressBarStream } from './downloadStream';
 import { inspectHypedditPage } from './hypedditLinks';
+import { PhaseTimer } from './phaseTimer';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { loadSoundcloudCookies } from './soundcloudAuth';
@@ -23,6 +24,8 @@ import type {
 } from './types';
 import { isBandcampUrl, loadCookies, REPO_URL, timeout } from './utils';
 
+/** A gate page's Download button, or a smart link's list of platforms. */
+const HYPEDDIT_PAGE_READY = `${Selectors.DOWNLOAD_PROCESS_BUTTON}, .hype-smart-link-list-section`;
 // Steps that selectors.ts does not cover yet; markup from live gates.
 const DN_STEP = '#step_dn';
 // "Skip donation" only advances the slide, like the page's Next buttons.
@@ -307,110 +310,132 @@ export class HypedditDownloader {
 		console.log('Navigating to Hypeddit post...');
 		this.emitProgress('handling_gates', 'Navigating to Hypeddit post...', 25);
 
+		const timer = new PhaseTimer('Hypeddit');
+		let outcome = 'stopped';
 		const page = await this.browser.newPage();
-		await page.setViewport({ width: 1920, height: 1080 });
-		await page.goto(url);
-		// wait for page to be loaded
-		await page.waitForNetworkIdle({ timeout: 30_000, idleTime: 10 });
+		try {
+			await page.setViewport({ width: 1920, height: 1080 });
+			await timer.time('page load', async () => {
+				// The gate or smart link list is in the HTML the server sends, and the
+				// Download button works from DOMContentLoaded, so this skips the images
+				// and analytics that load and network idle would wait for.
+				await page.goto(url, {
+					waitUntil: 'domcontentloaded',
+					timeout: 60_000,
+				});
+				await page.waitForSelector(HYPEDDIT_PAGE_READY);
 
-		// Some Hypeddit URLs resolve to a smart link "selection" page that lists multiple
-		// platforms (Bandcamp, Hypeddit, etc.). In that case we need to follow the
-		// Hypeddit anchor before we can run the gate flow.
-		const visited = new Set([page.url()]);
-		for (let hop = 0; hop < 5; hop++) {
-			const hypedditUrl = inspectHypedditPage(await page.content(), page.url());
-			if (!hypedditUrl) break;
-			if (visited.has(hypedditUrl))
-				throw new Error('Hypeddit smartlink loop detected.');
-			visited.add(hypedditUrl);
-			console.log(
-				`Smart link selection page detected, following Hypeddit URL: ${hypedditUrl}`,
-			);
-			this.emitProgress(
-				'handling_gates',
-				'Following Hypeddit smart link...',
-				27,
-			);
-			await page.goto(hypedditUrl);
-			await page.waitForNetworkIdle({ timeout: 30_000, idleTime: 10 });
-		}
+				// Some Hypeddit URLs resolve to a smart link "selection" page that lists multiple
+				// platforms (Bandcamp, Hypeddit, etc.). In that case we need to follow the
+				// Hypeddit anchor before we can run the gate flow.
+				const visited = new Set([page.url()]);
+				for (let hop = 0; hop < 5; hop++) {
+					const hypedditUrl = inspectHypedditPage(
+						await page.content(),
+						page.url(),
+					);
+					if (!hypedditUrl) break;
+					if (visited.has(hypedditUrl))
+						throw new Error('Hypeddit smartlink loop detected.');
+					visited.add(hypedditUrl);
+					console.log(
+						`Smart link selection page detected, following Hypeddit URL: ${hypedditUrl}`,
+					);
+					this.emitProgress(
+						'handling_gates',
+						'Following Hypeddit smart link...',
+						27,
+					);
+					await page.goto(hypedditUrl, {
+						waitUntil: 'domcontentloaded',
+						timeout: 60_000,
+					});
+					await page.waitForSelector(HYPEDDIT_PAGE_READY);
+				}
 
-		await page.waitForSelector(Selectors.DOWNLOAD_PROCESS_BUTTON);
-		// click the download button
-		await page.click(Selectors.DOWNLOAD_PROCESS_BUTTON);
-		await timeout(500);
-		await page.waitForSelector(Selectors.ALL_STEPS_CONTAINER);
+				await page.waitForSelector(Selectors.DOWNLOAD_PROCESS_BUTTON);
+			});
+			// click the download button
+			await page.click(Selectors.DOWNLOAD_PROCESS_BUTTON);
+			await timeout(500);
+			await page.waitForSelector(Selectors.ALL_STEPS_CONTAINER);
 
-		// fetch gates by getting all divs with their first CSS class inside #all_steps
-		const rawGateNames = await page.evaluate((allStepsDivsSelector) => {
-			return Array.from(
-				document.querySelectorAll<HTMLDivElement>(allStepsDivsSelector),
-			).map((div) => div.classList.item(0));
-		}, Selectors.ALL_STEPS_CHILD_DIVS);
-		console.log('Hypeddit gates found', rawGateNames);
-		// Only an either-or group with Spotify needs to know about its skip.
-		this.spotifySkippable =
-			rawGateNames.some(
-				(name) => name?.includes('|') && name.split('|').includes('sp'),
-			) &&
-			(await page.$(Selectors.SP_SKIPPER_BUTTON).catch(() => null)) !== null;
+			// fetch gates by getting all divs with their first CSS class inside #all_steps
+			const rawGateNames = await page.evaluate((allStepsDivsSelector) => {
+				return Array.from(
+					document.querySelectorAll<HTMLDivElement>(allStepsDivsSelector),
+				).map((div) => div.classList.item(0));
+			}, Selectors.ALL_STEPS_CHILD_DIVS);
+			console.log('Hypeddit gates found', rawGateNames);
+			// Only an either-or group with Spotify needs to know about its skip.
+			this.spotifySkippable =
+				rawGateNames.some(
+					(name) => name?.includes('|') && name.split('|').includes('sp'),
+				) &&
+				(await page.$(Selectors.SP_SKIPPER_BUTTON).catch(() => null)) !== null;
 
-		const normalizedGates = rawGateNames.flatMap((rawGateName) => {
-			if (!rawGateName) {
-				return [];
-			}
-			if (!rawGateName.includes('|')) {
-				return [{ gateName: rawGateName, candidates: [rawGateName] }];
-			}
-			const candidates = rawGateName.split('|').filter(Boolean);
-			const preferredGate = this.pickPreferredGate(candidates);
-			console.log(
-				`Hypeddit OR gate found (${rawGateName}), selected ${preferredGate}`,
-			);
-			return [{ gateName: preferredGate, candidates }];
-		});
-
-		// Calculate progress per gate (from 30% to 80%)
-		const totalGates = normalizedGates.length;
-		const progressPerGate = totalGates > 0 ? 50 / totalGates : 50;
-		let gateIndex = 0;
-
-		// go through all gate names and call the corresponding gate handler
-		for (const { gateName, candidates } of normalizedGates) {
-			const gateDefinition = this.getGateDefinition(gateName);
-			if (!gateDefinition) {
-				throw new Error(
-					`No handler found for gate ${gateName}. Please create an issue about this on ${REPO_URL}/issues`,
+			const normalizedGates = rawGateNames.flatMap((rawGateName) => {
+				if (!rawGateName) {
+					return [];
+				}
+				if (!rawGateName.includes('|')) {
+					return [{ gateName: rawGateName, candidates: [rawGateName] }];
+				}
+				const candidates = rawGateName.split('|').filter(Boolean);
+				const preferredGate = this.pickPreferredGate(candidates);
+				console.log(
+					`Hypeddit OR gate found (${rawGateName}), selected ${preferredGate}`,
 				);
+				return [{ gateName: preferredGate, candidates }];
+			});
+
+			// Calculate progress per gate (from 30% to 80%)
+			const totalGates = normalizedGates.length;
+			const progressPerGate = totalGates > 0 ? 50 / totalGates : 50;
+			let gateIndex = 0;
+
+			// go through all gate names and call the corresponding gate handler
+			for (const { gateName, candidates } of normalizedGates) {
+				const gateDefinition = this.getGateDefinition(gateName);
+				if (!gateDefinition) {
+					throw new Error(
+						`No handler found for gate ${gateName}. Please create an issue about this on ${REPO_URL}/issues`,
+					);
+				}
+
+				if (candidates.length > 1) {
+					await timer.time('either-or choice', () =>
+						this.selectOrGate(page, candidates, gateName),
+					);
+				}
+
+				const { label: gateLabel, handler: gateHandler } = gateDefinition;
+
+				const currentProgress = 30 + gateIndex * progressPerGate;
+
+				console.log(`Now handling ${gateName} gate...`);
+				this.emitProgress(
+					'handling_gates',
+					`Handling ${gateLabel} gate...`,
+					currentProgress,
+					{ currentGate: gateName },
+				);
+
+				await timer.time(`${gateName} gate`, () => gateHandler(page));
+
+				console.log(`✓ ${gateName} gate handled successfully`);
+				gateIndex++;
+				// Let the step carousel's 0.4s slide finish before the next click.
+				await timeout(500);
 			}
 
-			if (candidates.length > 1) {
-				await this.selectOrGate(page, candidates, gateName);
-			}
-
-			const { label: gateLabel, handler: gateHandler } = gateDefinition;
-
-			const currentProgress = 30 + gateIndex * progressPerGate;
-
-			console.log(`Now handling ${gateName} gate...`);
-			this.emitProgress(
-				'handling_gates',
-				`Handling ${gateLabel} gate...`,
-				currentProgress,
-				{ currentGate: gateName },
-			);
-
-			await gateHandler(page);
-
-			console.log(`✓ ${gateName} gate handled successfully`);
-			gateIndex++;
-			await timeout(1_000);
+			outcome = 'finished';
+			return this.downloadFilename;
+		} finally {
+			console.log(timer.summary(outcome));
+			// browser is no longer needed
+			await page.close().catch(() => {});
 		}
-
-		// browser is no longer needed
-		await page.close();
-
-		return this.downloadFilename;
 	}
 
 	async close() {
@@ -555,16 +580,16 @@ export class HypedditDownloader {
 			}
 			await popupWindow.close();
 
-			// wait for the page to update after closing the window
-			// the button should get the done class instead of undone
-			await timeout(1_000);
-
-			// wait for network to be idle to ensure DOM has updated
-			try {
-				await page.waitForNetworkIdle({ timeout: 3_000 });
-			} catch {
-				// ignore timeout
-			}
+			// The button's onclick drops `undone` as it opens the popup.
+			await page
+				.waitForFunction(
+					(element) =>
+						!element.isConnected || !element.classList.contains('undone'),
+					{ timeout: 4_000 },
+					button,
+				)
+				.catch(() => {});
+			await button.dispose();
 		}
 
 		// then we can click next
