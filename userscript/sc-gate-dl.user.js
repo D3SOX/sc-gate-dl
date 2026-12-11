@@ -141,7 +141,7 @@
 			icon: 'https://droploud.com/favicon.ico',
 		},
 		gaterush: {
-			icon: 'https://gaterush.me/icons/logo-icon-large.png',
+			icon: 'https://gaterush.me/icons/logo.svg',
 		},
 		downloadgater: {
 			icon: 'https://downloadgater.com/favicon.png',
