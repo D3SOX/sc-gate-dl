@@ -459,6 +459,11 @@ export interface CliLoginOptions {
 	login?: (providers: LoginProvider[]) => Promise<unknown>;
 	confirm: (message: string, defaultValue: boolean) => Promise<boolean>;
 	log?: (line: string) => void;
+	/** Shows the login states; without it they are logged as one line. */
+	showStatus?: (state: {
+		soundcloud: SoundcloudLoginState;
+		spotify: SpotifyLoginState;
+	}) => void;
 }
 
 /**
@@ -474,13 +479,15 @@ export async function prepareCliLogins({
 	login = (providers) => runGuidedLogin(providers),
 	confirm,
 	log = console.log,
+	showStatus = ({ soundcloud, spotify }) =>
+		log(`SoundCloud login: ${soundcloud} | Spotify login: ${spotify}`),
 }: CliLoginOptions): Promise<SoundcloudLoginState> {
 	const check = async () => {
 		const [soundcloud, spotify] = await Promise.all([
 			checkSoundcloud(),
 			checkSpotify(),
 		]);
-		log(`SoundCloud login: ${soundcloud} | Spotify login: ${spotify}`);
+		showStatus({ soundcloud, spotify });
 		return { soundcloud, spotify };
 	};
 	const before = await check();

@@ -5,6 +5,23 @@ import { CLI_FORMATS } from './cliOutput';
 export const BROWSER_MODES = ['headless', 'xvfb', 'headed'] as const;
 export type CliBrowserMode = (typeof BROWSER_MODES)[number];
 
+/**
+ * `SC_GATE_DL_CLI_BROWSER`: the gate browser mode the CLI uses without
+ * `--browser`. Unset, blank or `ask` means config.json, else the CLI asks.
+ */
+export function browserModeFromEnv(
+	env: Record<string, string | undefined> = process.env,
+): CliBrowserMode | undefined {
+	const value = env.SC_GATE_DL_CLI_BROWSER?.trim().toLowerCase();
+	if (!value || value === 'ask') return undefined;
+	if ((BROWSER_MODES as readonly string[]).includes(value)) {
+		return value as CliBrowserMode;
+	}
+	throw new Error(
+		`SC_GATE_DL_CLI_BROWSER=${value} is not supported. Use ${BROWSER_MODES.join(', ')} or ask.`,
+	);
+}
+
 export interface CliArgs {
 	login: boolean;
 	help: boolean;
@@ -24,7 +41,8 @@ export interface CliArgs {
 export const CLI_USAGE = `Usage: bun start [options] [url ...]
 
 Downloads SoundCloud tracks through their download gates. Without a URL,
-the CLI asks for one.
+the CLI opens a menu: paste a link or search SoundCloud, queue several
+tracks, change the output settings, or log in again.
 
 Options:
   -i, --input <file>       Read track URLs from a file, one per line
@@ -34,7 +52,8 @@ Options:
   -o, --output-dir <dir>   Move finished files to this folder
                            (default: SC_GATE_DL_CLI_DIR, else ./downloads)
   -b, --browser <mode>     Gate browser: ${BROWSER_MODES.join(', ')}
-                           (default: config.json, else the CLI asks)
+                           (default: SC_GATE_DL_CLI_BROWSER, then
+                           config.json, else the CLI asks)
       --login              Log in to SoundCloud and Spotify first; without a
                            URL, only log in
       --debug              Show the full stack trace of errors
@@ -45,6 +64,7 @@ Every run writes its output to logs/last-run.log, so an error stays
 readable after the screen is redrawn or the window closes.
 
 Examples:
+  bun start
   bun start https://soundcloud.com/artist/track
   bun start -f flac -o ~/Music https://soundcloud.com/artist/track
   bun start -b headed -i tracks.txt`;

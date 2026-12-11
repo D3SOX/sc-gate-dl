@@ -10,7 +10,7 @@ Set up sc-gate-dl as described in [Installation](installation.md) first.
 ## 💻 CLI
 
 ```bash
-bun start                                   # asks for the track URL
+bun start                                   # opens the menu
 bun start https://soundcloud.com/artist/track
 bun start URL1 URL2 URL3                    # several tracks, one after another
 bun start -i tracks.txt                     # URLs from a file, one per line
@@ -26,10 +26,24 @@ bun start --help                            # all options
 | `-i`, `--input <file>` | Reads track URLs from a file, one per line. Blank lines and lines starting with `#` are skipped. |
 | `-f`, `--format <format>` | `mp3`, `m4a-aac`, `flac` or `original`. Overrides `SC_GATE_DL_CLI_FORMAT` for this run. |
 | `-o`, `--output-dir <dir>` | Moves finished files to this folder. Overrides `SC_GATE_DL_CLI_DIR` for this run. |
-| `-b`, `--browser <mode>` | `headless`, `xvfb` or `headed`. Overrides `config.json` and skips the browser questions. |
+| `-b`, `--browser <mode>` | `headless`, `xvfb` or `headed`. Overrides `SC_GATE_DL_CLI_BROWSER` and `config.json`, and skips the browser questions. |
 | `--login` | Logs in to SoundCloud and Spotify first. Without a URL, it only logs in. |
 | `--debug` | Prints the full stack trace when something fails. |
 | `-h`, `--help` | Shows the options. |
+
+### The menu
+
+`bun start` without a URL opens a menu:
+
+- **Download a track**: paste a SoundCloud link, or type words to search SoundCloud and pick a result. Each result shows its length and a badge: `FREE DL` (the creator allows downloads), `GATE` (it links a download gate) or `NO LINK`.
+- **Download several tracks**: paste links one after another, several per line if you like, and press Enter on an empty line to start them all.
+- **Download from a list file**: the same as `--input`.
+- **Settings**: change the format, the output folder and the gate browser. The CLI offers to keep the change in `.env` for next time.
+- **Open the output folder**, **Log in again**, **Command-line help** and **Exit**.
+
+After each download the CLI shows a card with the file, its folder, format and size, and goes back to the menu. Ctrl+C in a question goes back to the menu; in the menu it exits. Colors follow `NO_COLOR` and `FORCE_COLOR`.
+
+### Several tracks
 
 With several URLs, the CLI asks the browser questions once, keeps going when a track fails, and ends with a list of the downloaded files and the failures. It cleans up the SoundCloud account once, after the last track. The exit code is 1 when any track failed, and 2 for a mistake in the command line.
 
