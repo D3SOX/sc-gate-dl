@@ -238,7 +238,6 @@ function versionText(): string {
 process.on('uncaughtException', exitWithError);
 process.on('unhandledRejection', exitWithError);
 
-
 const configError = (message: string, fix: string) =>
 	new CliError(message, { code: 'CONFIG_INVALID', exitCode: EXIT.config, fix });
 
