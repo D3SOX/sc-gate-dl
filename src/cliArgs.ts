@@ -38,7 +38,11 @@ Options:
       --login              Log in to SoundCloud and Spotify first; without a
                            URL, only log in
       --debug              Show the full stack trace of errors
+                           (it always goes to logs/last-run.log)
   -h, --help               Show this help
+
+Every run writes its output to logs/last-run.log, so an error stays
+readable after the screen is redrawn or the window closes.
 
 Examples:
   bun start https://soundcloud.com/artist/track
