@@ -12,9 +12,26 @@ Set up sc-gate-dl as described in [Installation](installation.md) first.
 ```bash
 bun start                                   # asks for the track URL
 bun start https://soundcloud.com/artist/track
+bun start URL1 URL2 URL3                    # several tracks, one after another
+bun start -i tracks.txt                     # URLs from a file, one per line
+bun start -f flac -o ~/Music URL            # format and folder for this run
+bun start -b headed URL                     # show the gate browser
 bun start --login                           # only log in
 bun start --login https://soundcloud.com/artist/track  # log in first
+bun start --help                            # all options
 ```
+
+| Option | What it does |
+| --- | --- |
+| `-i`, `--input <file>` | Reads track URLs from a file, one per line. Blank lines and lines starting with `#` are skipped. |
+| `-f`, `--format <format>` | `mp3`, `m4a-aac`, `flac` or `original`. Overrides `SC_GATE_DL_CLI_FORMAT` for this run. |
+| `-o`, `--output-dir <dir>` | Moves finished files to this folder. Overrides `SC_GATE_DL_CLI_DIR` for this run. |
+| `-b`, `--browser <mode>` | `headless`, `xvfb` or `headed`. Overrides `config.json` and skips the browser questions. |
+| `--login` | Logs in to SoundCloud and Spotify first. Without a URL, it only logs in. |
+| `--debug` | Prints the full stack trace when something fails. |
+| `-h`, `--help` | Shows the options. |
+
+With several URLs, the CLI asks the browser questions once, keeps going when a track fails, and ends with a list of the downloaded files and the failures. It cleans up the SoundCloud account once, after the last track. The exit code is 1 when any track failed, and 2 for a mistake in the command line.
 
 Share links from the SoundCloud app (`https://on.soundcloud.com/…`) and mobile links (`m.soundcloud.com`) work too, in the CLI, the Web UI, and the API.
 
