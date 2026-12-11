@@ -16,7 +16,7 @@
 	},
 	"license": "AGPL-3.0-or-later",
 	"scripts": {
-		"start": "bun run .",
+		"start": "bun run ./src/cli.ts",
 		"manage-acc": "bun run ./src/manageAccount.ts",
 		"start:server": "bun run ./src/server.ts",
 		"dev:server": "bun --watch ./src/server.ts",
