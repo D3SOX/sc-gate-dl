@@ -69,6 +69,16 @@ export function hasSoundcloudLogin(): boolean {
 	);
 }
 
+/** One line for a failed cleanup item, instead of a stack trace dump. */
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** soundcloud.ts reports an HTTP error as "Status code <n>". */
+function isNotFound(error: unknown): boolean {
+	return error instanceof Error && /^Status code 404$/.test(error.message);
+}
+
 export class SoundcloudClient {
 	private soundcloud: Soundcloud;
 	private readonly clientId: string;
@@ -765,6 +775,20 @@ export class SoundcloudClient {
 		};
 	}
 
+	/**
+	 * Deletes an account item. A 404 means it is already gone, such as a
+	 * repost of a track its owner removed, which counts as done.
+	 */
+	private async deleteIfPresent(endpoint: string): Promise<string> {
+		try {
+			await this.soundcloud.api.deleteV2(endpoint);
+			return '';
+		} catch (error) {
+			if (isNotFound(error)) return ' (already gone)';
+			throw error;
+		}
+	}
+
 	private async unfollowAllUsers(meId: string): Promise<number> {
 		const following = await this.getAllFollowedUsers(meId);
 		if (!following.length) {
@@ -776,13 +800,13 @@ export class SoundcloudClient {
 		let count = 0;
 		for (const user of following) {
 			try {
-				await this.soundcloud.api.deleteV2(`me/followings/${user.id}`);
-				console.log(`✓ Unfollowed ${user.username} (${user.id})`);
+				const note = await this.deleteIfPresent(`me/followings/${user.id}`);
+				console.log(`✓ Unfollowed ${user.username} (${user.id})${note}`);
 				count++;
 			} catch (error) {
 				console.error(
 					`✗ Failed to unfollow ${user.username} (${user.id}):`,
-					error,
+					errorMessage(error),
 				);
 			}
 		}
@@ -800,15 +824,15 @@ export class SoundcloudClient {
 		let count = 0;
 		for (const track of likes) {
 			try {
-				await this.soundcloud.api.deleteV2(
+				const note = await this.deleteIfPresent(
 					`users/${meId}/track_likes/${track.id}`,
 				);
-				console.log(`✓ Unliked ${track.title} (${track.id})`);
+				console.log(`✓ Unliked ${track.title} (${track.id})${note}`);
 				count++;
 			} catch (error) {
 				console.error(
 					`✗ Failed to unlike ${track.title} (${track.id}):`,
-					error,
+					errorMessage(error),
 				);
 			}
 		}
@@ -829,11 +853,14 @@ export class SoundcloudClient {
 		let count = 0;
 		for (const comment of comments) {
 			try {
-				await this.soundcloud.api.deleteV2(`comments/${comment.id}`);
-				console.log(`✓ Deleted comment ${comment.id}`);
+				const note = await this.deleteIfPresent(`comments/${comment.id}`);
+				console.log(`✓ Deleted comment ${comment.id}${note}`);
 				count++;
 			} catch (error) {
-				console.error(`✗ Failed to delete comment ${comment.id}:`, error);
+				console.error(
+					`✗ Failed to delete comment ${comment.id}:`,
+					errorMessage(error),
+				);
 			}
 		}
 		return count;
@@ -853,11 +880,14 @@ export class SoundcloudClient {
 		let count = 0;
 		for (const repost of reposts) {
 			try {
-				await this.soundcloud.api.deleteV2(`me/track_reposts/${repost}`);
-				console.log(`✓ Deleted repost ${repost}`);
+				const note = await this.deleteIfPresent(`me/track_reposts/${repost}`);
+				console.log(`✓ Deleted repost ${repost}${note}`);
 				count++;
 			} catch (error) {
-				console.error(`✗ Failed to delete repost ${repost}:`, error);
+				console.error(
+					`✗ Failed to delete repost ${repost}:`,
+					errorMessage(error),
+				);
 			}
 		}
 		return count;

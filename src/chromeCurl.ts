@@ -1,7 +1,8 @@
 import { readdir } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 
-const CHROME_CURL = /^curl_chrome(\d+)$/;
+// Windows builds name the binary `curl_chrome150.exe`.
+const CHROME_CURL = /^curl_chrome(\d+)(\.exe)?$/i;
 
 /**
  * Returns the curl-impersonate wrapper for the newest Chrome version on PATH

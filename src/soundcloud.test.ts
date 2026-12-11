@@ -73,6 +73,49 @@ describe('SoundcloudClient.cleanup', () => {
 	});
 });
 
+describe('SoundcloudClient.cleanup errors', () => {
+	test('counts an item that is already gone, and reports a real failure in one line', async () => {
+		const pages: Record<string, Page> = {
+			'users/1/followings': { collection: [] },
+			'users/1/likes': { collection: [] },
+			'users/1/comments': { collection: [] },
+			'me/track_reposts/ids': { collection: [40, 41, 42] },
+		};
+		const api = {
+			getV2: async (endpoint: string) =>
+				endpoint === 'me' ? { id: 1 } : pages[endpoint],
+			getURL: async () => undefined,
+			deleteV2: async (endpoint: string) => {
+				// How soundcloud.ts reports HTTP errors.
+				if (endpoint.endsWith('/41')) throw new Error('Status code 404');
+				if (endpoint.endsWith('/42')) throw new Error('Status code 500');
+				return '';
+			},
+		};
+		const client = new SoundcloudClient({
+			credentials: { clientId: 'id', oauthToken: 'token' },
+		});
+		(client as unknown as { soundcloud: { api: typeof api } }).soundcloud = {
+			api,
+		};
+
+		const lines: string[] = [];
+		const originalLog = console.log;
+		const originalError = console.error;
+		console.log = (...args: unknown[]) => lines.push(args.join(' '));
+		console.error = (...args: unknown[]) => lines.push(args.join(' '));
+		try {
+			expect((await client.cleanup(false))?.deletedReposts).toBe(2);
+		} finally {
+			console.log = originalLog;
+			console.error = originalError;
+		}
+		expect(lines).toContain('✓ Deleted repost 40');
+		expect(lines).toContain('✓ Deleted repost 41 (already gone)');
+		expect(lines).toContain('✗ Failed to delete repost 42: Status code 500');
+	});
+});
+
 describe('SoundcloudClient.searchTracks', () => {
 	test('sends only the client ID, so an expired login cannot break search', async () => {
 		let request: Request | undefined;

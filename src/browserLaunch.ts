@@ -80,11 +80,13 @@ const CHROMIUM_SOCKET_SUFFIX = '/org.chromium.Chromium.XXXXXX/SingletonSocket';
 /** Environment overrides that keep Chromium's profile socket under the Unix path limit. */
 export function getBrowserTempEnv(
 	env: Record<string, string | undefined> = process.env,
+	platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
 	const temp = env.TMPDIR?.trim();
+	// Windows has no Unix socket path limit here, and no /tmp.
 	return temp &&
 		Buffer.byteLength(temp + CHROMIUM_SOCKET_SUFFIX) > 107 &&
-		process.platform !== 'win32'
+		platform !== 'win32'
 		? { TMPDIR: '/tmp' }
 		: {};
 }

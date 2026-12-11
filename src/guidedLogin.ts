@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Cookie, CookieData, Page, Target } from 'puppeteer';
@@ -8,6 +8,7 @@ import {
 	fetchSoundcloudClientId,
 	findFirefox,
 	firefoxDisabled,
+	removeTemporaryProfile,
 } from './firefoxLogin';
 import {
 	hasSoundcloudLogin,
@@ -277,7 +278,7 @@ export async function captureWithCloakBrowser(
 			await browser.close().catch(() => {});
 		}
 	} finally {
-		await rm(profile, { recursive: true, force: true });
+		await removeTemporaryProfile(profile);
 	}
 }
 

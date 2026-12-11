@@ -27,6 +27,20 @@ describe('findNewestChromeCurl', () => {
 		}
 	});
 
+	test('finds the Windows build of the wrapper', async () => {
+		const dir = await mkdtemp(join(tmpdir(), 'chrome-curl-'));
+		try {
+			for (const name of ['curl_chrome131.exe', 'curl_chrome150.bat']) {
+				await writeFile(join(dir, name), '');
+			}
+			expect(await findNewestChromeCurl(dir)).toBe(
+				join(dir, 'curl_chrome131.exe'),
+			);
+		} finally {
+			await rm(dir, { recursive: true });
+		}
+	});
+
 	test('returns undefined without a Chrome wrapper', async () => {
 		expect(await findNewestChromeCurl('')).toBeUndefined();
 	});

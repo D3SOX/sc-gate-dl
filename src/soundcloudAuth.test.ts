@@ -70,7 +70,9 @@ describe('SoundcloudTokenRefresher', () => {
 			refreshToken: 'seed-next',
 			seed: 'seed',
 		});
-		expect((await stat(file)).mode & 0o777).toBe(0o600);
+		// Windows has no Unix permission bits.
+		if (process.platform !== 'win32')
+			expect((await stat(file)).mode & 0o777).toBe(0o600);
 	});
 
 	test('keeps a fresh token without refreshing', async () => {

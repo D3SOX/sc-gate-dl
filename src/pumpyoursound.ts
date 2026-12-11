@@ -263,9 +263,10 @@ export class PumpyoursoundDownloader {
 			await this.dismissOverlays(page);
 			await this.completeGateSteps(page);
 
-			const fileUrl = await resolvePumpyoursoundFileLink(
-				await this.submitAndReadDownloadLink(page),
-				(link) => fetchText(link, this.closeController.signal),
+			const downloadLink = await this.submitAndReadDownloadLink(page);
+			console.log(`PumpYourSound: download link ${downloadLink}`);
+			const fileUrl = await resolvePumpyoursoundFileLink(downloadLink, (link) =>
+				fetchText(link, this.closeController.signal),
 			);
 			// close() can't reach a downloader that doesn't exist yet.
 			if (this.closeController.signal.aborted)
@@ -796,6 +797,7 @@ export class PumpyoursoundDownloader {
 			await timeout(400);
 		}
 
+		console.log('PumpYourSound: submitting the download form...');
 		const navigation = page
 			.waitForNavigation({
 				waitUntil: 'domcontentloaded',
@@ -829,6 +831,9 @@ export class PumpyoursoundDownloader {
 		}
 
 		await navigation;
+		console.log(
+			`PumpYourSound: waiting for the download link on ${page.url()}`,
+		);
 
 		const deadline = Date.now() + 60_000;
 		while (Date.now() < deadline) {

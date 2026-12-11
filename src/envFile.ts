@@ -2,6 +2,16 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** Lines of a dotenv file and the line ending it uses (CRLF from Windows editors). */
+async function readEnvLines(
+	path: string,
+): Promise<{ lines: string[]; eol: string }> {
+	const text = await readFile(path, 'utf8');
+	const lines = text.split(/\r?\n/);
+	if (lines.at(-1) === '') lines.pop();
+	return { lines, eol: text.includes('\r\n') ? '\r\n' : '\n' };
+}
+
 /**
  * Set `KEY=value` lines in a dotenv file. Other lines, comments and blank lines
  * stay as they are, and so does an `export ` prefix. The file is replaced
@@ -19,9 +29,9 @@ export async function setEnvValues(
 	}
 
 	let lines: string[] = [];
+	let eol = '\n';
 	try {
-		lines = (await readFile(path, 'utf8')).split('\n');
-		if (lines.at(-1) === '') lines.pop();
+		({ lines, eol } = await readEnvLines(path));
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 	}
@@ -41,7 +51,7 @@ export async function setEnvValues(
 	const temporary = `${path}.${crypto.randomUUID()}.tmp`;
 	try {
 		// The mode applies on create, which always holds for the unique temp name.
-		await writeFile(temporary, `${next.join('\n')}\n`, { mode: 0o600 });
+		await writeFile(temporary, `${next.join(eol)}${eol}`, { mode: 0o600 });
 		await (ops.rename ?? rename)(temporary, path);
 	} finally {
 		await rm(temporary, { force: true }).catch(() => {});
@@ -76,9 +86,9 @@ export async function migrateEnvKeys(
 	}
 
 	let lines: string[];
+	let eol: string;
 	try {
-		lines = (await readFile(path, 'utf8')).split('\n');
-		if (lines.at(-1) === '') lines.pop();
+		({ lines, eol } = await readEnvLines(path));
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
 		throw error;
@@ -116,7 +126,7 @@ export async function migrateEnvKeys(
 
 	const temporary = `${path}.${crypto.randomUUID()}.tmp`;
 	try {
-		await writeFile(temporary, `${next.join('\n')}\n`, { mode: 0o600 });
+		await writeFile(temporary, `${next.join(eol)}${eol}`, { mode: 0o600 });
 		await (ops.rename ?? rename)(temporary, path);
 	} finally {
 		await rm(temporary, { force: true }).catch(() => {});
