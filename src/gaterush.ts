@@ -177,7 +177,7 @@ export class GaterushDownloader {
 			}
 
 			await timer.time('download', () => this.handleDownload(page));
-			outcome = 'finished';
+			if (this.downloadFilename) outcome = 'finished';
 			return this.downloadFilename;
 		} finally {
 			console.log(timer.summary(outcome));

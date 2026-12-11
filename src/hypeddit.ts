@@ -429,7 +429,7 @@ export class HypedditDownloader {
 				await timeout(500);
 			}
 
-			outcome = 'finished';
+			if (this.downloadFilename) outcome = 'finished';
 			return this.downloadFilename;
 		} finally {
 			console.log(timer.summary(outcome));

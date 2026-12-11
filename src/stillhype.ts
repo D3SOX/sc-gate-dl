@@ -148,7 +148,7 @@ export class StillhypeDownloader {
 		let outcome = 'stopped';
 		const download = async (fn: () => Promise<string | null>) => {
 			const filename = await timer.time('download', fn);
-			outcome = 'finished';
+			if (filename) outcome = 'finished';
 			return filename;
 		};
 		let page = await this.browser.newPage();
