@@ -68,13 +68,17 @@ describe('setEnvValues', () => {
 
 	test('creates the file with mode 600 when it does not exist', async () => {
 		await setEnvValues(file, { A: '1' });
-		expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
+		// Windows has no Unix permission bits.
+		if (process.platform !== 'win32')
+			expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
 	});
 
 	test('tightens a file that was readable by others', async () => {
 		await writeFile(file, 'A=1\n', { mode: 0o644 });
 		await setEnvValues(file, { A: '2' });
-		expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
+		// Windows has no Unix permission bits.
+		if (process.platform !== 'win32')
+			expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
 	});
 
 	test('leaves no temporary file behind', async () => {
@@ -134,7 +138,9 @@ describe('migrateEnvKeys', () => {
 		expect(await readFile(file, 'utf8')).toBe(
 			'# gate identity\nGATE_NAME=DJ Test\nexport GATE_EMAIL=test@example.com\nSC_COMMENT=Fire track!\n',
 		);
-		expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
+		// Windows has no Unix permission bits.
+		if (process.platform !== 'win32')
+			expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
 	});
 
 	test('skips an old key when the new key is already present', async () => {
