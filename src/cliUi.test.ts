@@ -154,10 +154,10 @@ describe('URL input', () => {
 	test('splitUrls keeps a comma inside a link', () => {
 		expect(
 			splitUrls(
-				'https://soundcloud.com/a/b?si=x,y, https://soundcloud.com/c/d',
+				'https://soundcloud.com/a/b?si=x,,y, https://soundcloud.com/c/d',
 			),
 		).toEqual([
-			'https://soundcloud.com/a/b?si=x,y',
+			'https://soundcloud.com/a/b?si=x,,y',
 			'https://soundcloud.com/c/d',
 		]);
 	});

@@ -14,6 +14,7 @@ import { DirectDownloader } from './directDownload';
 import { reserveDownloadFilename } from './downloadRename';
 import {
 	downloadProgressReporter,
+	progressBarStream,
 	saveDownloadStream,
 	withContentTypeExtension,
 	withHeaderTimeout,
@@ -1146,6 +1147,7 @@ export class StillhypeDownloader {
 				format:
 					'{prefix} {bar} {percentage}% | {current_mb}/{total_mb} MB | ETA: {eta_formatted}',
 				hideCursor: true,
+				stream: progressBarStream(),
 			},
 			{
 				barCompleteChar: '█',

@@ -185,15 +185,14 @@ export function splitUrls(text: string): string[] {
 		// link, such as ?si=x,y, stays part of that link.
 		let current = '';
 		for (const part of word.split(',')) {
-			if (!part) continue;
 			if (current && !looksLikeUrl(part)) {
 				current = `${current},${part}`;
 				continue;
 			}
-			if (current) urls.push(current);
+			if (current) urls.push(current.replace(/,+$/, ''));
 			current = part;
 		}
-		if (current) urls.push(current);
+		if (current) urls.push(current.replace(/,+$/, ''));
 	}
 	return urls;
 }

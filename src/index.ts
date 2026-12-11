@@ -373,7 +373,8 @@ function checkLogins(force: boolean) {
 		confirm: (message, defaultValue) =>
 			confirm({ message, default: defaultValue }),
 		showStatus: (state) => console.log(loginStatusLine(state)),
-		log: (line) => console.log(`${c.yellow(symbols.warn)} ${line}`),
+		// Warnings, so --json lists a login that still needs someone at the screen.
+		log: (line) => console.warn(`${c.yellow(symbols.warn)} ${line}`),
 	});
 }
 

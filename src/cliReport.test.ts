@@ -163,8 +163,8 @@ test('openFolderCommand uses the platform file manager', () => {
 });
 
 test('shellCommand quotes parts for the shell that will run them', () => {
-	expect(shellCommand(['explorer', 'C:\\My Music'], 'win32')).toBe(
-		'explorer "C:\\My Music"',
+	expect(shellCommand(['explorer', "C:\\Bob's $Music"], 'win32')).toBe(
+		"explorer 'C:\\Bob''s $Music'",
 	);
 	expect(shellCommand(['xdg-open', '/home/me/Music'], 'linux')).toBe(
 		'xdg-open /home/me/Music',

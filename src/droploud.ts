@@ -1,6 +1,7 @@
 import { Presets, SingleBar } from 'cli-progress';
 import type { Browser, CookieData, Frame, HTTPResponse, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
+import { progressBarStream } from './downloadStream';
 import {
 	firefoxRepostAvailable,
 	repostInFirefox,
@@ -2208,6 +2209,7 @@ export class DroploudDownloader {
 				format:
 					'{prefix} {bar} {percentage}% | {current_mb}/{total_mb} MB | ETA: {eta_formatted}',
 				hideCursor: true,
+				stream: progressBarStream(),
 			},
 			{
 				barCompleteChar: '█',

@@ -139,9 +139,8 @@ export function openFolderCommand(
 }
 
 /**
- * The same command, for a person to copy. POSIX shells get single quotes, so
- * `$` and quotes stay literal; Windows shells get double quotes, which cannot
- * appear in a Windows path.
+ * The same command, for a person to copy into a POSIX shell, or PowerShell
+ * on Windows. Both keep single-quoted text literal, so `$` stays as typed.
  */
 export function shellCommand(
 	parts: string[],
@@ -150,7 +149,7 @@ export function shellCommand(
 	return parts
 		.map((part) => {
 			if (/^[\w./:=@-]+$/.test(part)) return part;
-			if (platform === 'win32') return `"${part}"`;
+			if (platform === 'win32') return `'${part.replaceAll("'", "''")}'`;
 			return `'${part.replaceAll("'", "'\\''")}'`;
 		})
 		.join(' ');
