@@ -22,7 +22,7 @@ const SECRET_PARAM_RE =
 
 /** A private SoundCloud link carries its token as a path segment: /artist/track/s-XyZ. */
 const PRIVATE_LINK_RE =
-	/(soundcloud\.com\/[^\s/?#]+\/[^\s/?#]+\/)s-[A-Za-z0-9]+/gi;
+	/(soundcloud\.com(?::\d+)?\/[^\s/?#]+\/[^\s/?#]+\/)s-[A-Za-z0-9]+/gi;
 
 /** One console call as plain text: no colours, no secrets in URLs. */
 export function formatLogEntry(args: unknown[]): string {

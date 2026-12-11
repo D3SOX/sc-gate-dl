@@ -134,6 +134,45 @@ async function runForText(
 	return stdout;
 }
 
+const BSDTAR_ESCAPES: Record<string, number> = {
+	a: 7,
+	b: 8,
+	f: 12,
+	n: 10,
+	r: 13,
+	t: 9,
+	v: 11,
+	'\\': 92,
+};
+
+/**
+ * A member name as bsdtar lists it: it writes `\t`, `\\` and `\001`-style
+ * escapes for characters it won't print, but matches patterns against the
+ * real name.
+ */
+export function decodeBsdtarName(listed: string): string {
+	if (!listed.includes('\\')) return listed;
+	const bytes: number[] = [];
+	const encoder = new TextEncoder();
+	for (let i = 0; i < listed.length; i++) {
+		const octal = /^[0-7]{3}/.exec(listed.slice(i + 1, i + 4));
+		const escaped = BSDTAR_ESCAPES[listed[i + 1] ?? ''];
+		if (listed[i] === '\\' && octal) {
+			bytes.push(Number.parseInt(octal[0], 8));
+			i += 3;
+		} else if (listed[i] === '\\' && escaped !== undefined) {
+			bytes.push(escaped);
+			i += 1;
+		} else {
+			const codePoint = listed.codePointAt(i) ?? 0;
+			const character = String.fromCodePoint(codePoint);
+			bytes.push(...encoder.encode(character));
+			i += character.length - 1;
+		}
+	}
+	return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
 function listArgs(extractor: ZipExtractor, archivePath: string): string[] {
 	return extractor.kind === 'unzip'
 		? ['-Z1', archivePath]
@@ -230,7 +269,10 @@ export async function resolveDownloadedAudio(
 	}
 
 	const listing = await runForText(extractor, listArgs(extractor, archivePath));
-	const member = selectArchiveAudioMember(listing.split(/\r?\n/));
+	const lines = listing.split(/\r?\n/);
+	const member = selectArchiveAudioMember(
+		extractor.kind === 'bsdtar' ? lines.map(decodeBsdtarName) : lines,
+	);
 	if (!member) {
 		throw new Error(
 			'The downloaded ZIP does not contain a supported audio file',

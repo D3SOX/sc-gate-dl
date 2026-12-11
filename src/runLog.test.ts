@@ -51,10 +51,10 @@ test('leaves codes and tokens in URLs out of the file', () => {
 test('leaves private SoundCloud link tokens out of the file', () => {
 	expect(
 		formatLogEntry([
-			'https://soundcloud.com/artist/track/s-XyZ?si=1 https://soundcloud.com/artist/track?secret_token=s-XyZ',
+			'https://soundcloud.com/artist/track/s-XyZ?si=1 https://soundcloud.com/artist/track?secret_token=s-XyZ https://soundcloud.com:443/a/b/s-XyZ',
 		]),
 	).toBe(
-		'https://soundcloud.com/artist/track/s-[redacted]?si=1 https://soundcloud.com/artist/track?secret_token=[redacted]',
+		'https://soundcloud.com/artist/track/s-[redacted]?si=1 https://soundcloud.com/artist/track?secret_token=[redacted] https://soundcloud.com:443/a/b/s-[redacted]',
 	);
 });
 

@@ -172,6 +172,9 @@ test('shellCommand quotes parts for the shell that will run them', () => {
 	expect(shellCommand(['xdg-open', "/tmp/$HOME/Bob's Music"], 'linux')).toBe(
 		`xdg-open '/tmp/$HOME/Bob'\\''s Music'`,
 	);
+	expect(shellCommand(['bun', 'start', '-o', '@Music'], 'win32')).toBe(
+		"bun start -o '@Music'",
+	);
 	expect(shellCommand(['bun', 'start', '-o', 'My Music', 'URL'], 'linux')).toBe(
 		"bun start -o 'My Music' URL",
 	);

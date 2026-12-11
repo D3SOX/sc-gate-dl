@@ -148,7 +148,8 @@ export function shellCommand(
 ): string {
 	return parts
 		.map((part) => {
-			if (/^[\w./:=@-]+$/.test(part)) return part;
+			// No `@`: PowerShell reads a bare @name as splatting.
+			if (/^[\w./:=-]+$/.test(part)) return part;
 			if (platform === 'win32') return `'${part.replaceAll("'", "''")}'`;
 			return `'${part.replaceAll("'", "'\\''")}'`;
 		})

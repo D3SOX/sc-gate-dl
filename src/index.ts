@@ -481,7 +481,11 @@ async function saveFailures(results: TrackResult[]): Promise<string> {
 		console.warn(
 			`${c.yellow(symbols.warn)} Could not save the failed links to ${FAILED_URLS}: ${errorMessage(error)}`,
 		);
-		return `bun start ${failed.map((result) => result.url).join(' ')}`;
+		return shellCommand([
+			'bun',
+			'start',
+			...failed.map((result) => result.url),
+		]);
 	}
 	return `bun start -i ${FAILED_URLS}`;
 }
@@ -721,6 +725,13 @@ async function runMenuAction(
 			await checkLogins(true);
 			// The client keeps the login it started with; a new one needs a new client.
 			if (process.env.SC_REFRESH_TOKEN !== before) {
+				// A cleanup the old account still owes must not run on the new one.
+				if (context.usedBrowser) {
+					console.warn(
+						`${c.yellow(symbols.warn)} Skipped the previous SoundCloud account's pending cleanup, because you are now logged in to another account.`,
+					);
+					context.usedBrowser = false;
+				}
 				context.soundcloudClient = new SoundcloudClient();
 			}
 			return [];
@@ -1335,9 +1346,10 @@ try {
 	}
 	configureConsole(mode);
 	runLog = startRunLog(undefined, [
+		// The run ID first: src/cli.ts only reads the start of the file.
+		...(process.env[RUN_ID_ENV] ? [`Run: ${process.env[RUN_ID_ENV]}`] : []),
 		`Command: bun start ${process.argv.slice(2).join(' ')}`,
 		`Platform: ${process.platform} ${process.arch}, Bun ${Bun.version}`,
-		...(process.env[RUN_ID_ENV] ? [`Run: ${process.env[RUN_ID_ENV]}`] : []),
 	]);
 	process.exitCode = await main(args);
 	if (process.exitCode !== 0 && runLog && !mode.json) {

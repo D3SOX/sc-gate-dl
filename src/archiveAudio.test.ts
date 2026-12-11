@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+	decodeBsdtarName,
 	findZipExtractor,
 	hasZipSignature,
 	resolveDownloadedAudio,
@@ -60,6 +61,13 @@ describe('ZIP audio resolution', () => {
 			kind: 'bsdtar',
 			bin: '/bin/tar',
 		});
+	});
+
+	test('decodes the escapes in bsdtar listings', () => {
+		expect(decodeBsdtarName('Ca khúc.flac')).toBe('Ca khúc.flac');
+		expect(decodeBsdtarName('tab\\there.wav')).toBe('tab\there.wav');
+		expect(decodeBsdtarName('a\\\\b \\001.wav')).toBe('a\\b \u0001.wav');
+		expect(decodeBsdtarName('caf\\303\\251.wav')).toBe('café.wav');
 	});
 
 	const extractors = [
