@@ -556,6 +556,18 @@ describe('findKnownGateInHtml', () => {
 		).toBeNull();
 	});
 
+	test('keeps a Bandcamp track embedded in a smart-link page', () => {
+		const html = `
+			<script>{"serviceName":"bandcamp","url":"https:\\/\\/pressurerecs.bandcamp.com\\/track\\/tha-boom-extended-mix"}</script>
+		`;
+		expect(
+			findKnownGateInHtml(html, 'https://material.bio.to/thaboom'),
+		).toEqual({
+			url: 'https://pressurerecs.bandcamp.com/track/tha-boom-extended-mix',
+			provider: 'bandcamp',
+		});
+	});
+
 	test('prefers a relative album over an earlier absolute featured track', () => {
 		const html = `
 			<a href="https://underzoneco.bandcamp.com/track/unrelated-featured-track">Featured</a>

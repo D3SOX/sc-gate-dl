@@ -535,6 +535,15 @@ function matchBandcampUrl(
 	return null;
 }
 
+function isBandcampPageUrl(value: string): boolean {
+	try {
+		const { hostname } = new URL(value);
+		return hostname === 'bandcamp.com' || hostname.endsWith('.bandcamp.com');
+	} catch {
+		return false;
+	}
+}
+
 function normalizeBandcampHomepageUrl(value: string): string | null {
 	try {
 		const url = new URL(trimExtractedUrl(value).replace(/&amp;/g, '&'));
@@ -656,9 +665,12 @@ export function findKnownGateInHtml(
 			(match) => match.provider === 'bandcamp' && isBandcampAlbumUrl(match.url),
 		);
 		if (album) return album;
-		return (
-			relativeMatches.find((match) => match.provider !== 'bandcamp') ?? null
+		const other = relativeMatches.find(
+			(match) => match.provider !== 'bandcamp',
 		);
+		if (other) return other;
+		// Off Bandcamp (a smart-link page), a Bandcamp track is the release itself.
+		return isBandcampPageUrl(baseUrl) ? null : direct;
 	}
 	return direct;
 }
