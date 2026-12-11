@@ -500,7 +500,16 @@ export async function prepareCliLogins({
 		interactive ? confirm(message, defaultValue) : defaultValue;
 
 	const providers: LoginProvider[] = [];
-	if (force) {
+	if (force && !interactive) {
+		// A sign-in opens a browser window and waits for someone to use it.
+		for (const provider of ['soundcloud', 'spotify'] as const) {
+			if (broken[provider]) {
+				log(
+					`${LABELS[provider]} login is ${before[provider]}, and signing in needs someone at the screen. Run bun start --login in a terminal.`,
+				);
+			}
+		}
+	} else if (force) {
 		for (const provider of ['soundcloud', 'spotify'] as const) {
 			if (
 				broken[provider] ||

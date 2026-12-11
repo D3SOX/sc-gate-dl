@@ -43,19 +43,20 @@ describe('ZIP audio resolution', () => {
 		expect(selectArchiveAudioMember(['cover.png', 'README.txt'])).toBeNull();
 	});
 
-	test('falls back to bsdtar, and to tar only where tar is bsdtar', () => {
+	test('falls back to bsdtar, and to tar only when tar is bsdtar', () => {
 		const which = (found: string[]) => (name: string) =>
 			found.includes(name) ? `/bin/${name}` : null;
-		expect(findZipExtractor(which(['unzip', 'bsdtar']), 'linux')).toEqual({
+		const gnuTar = () => false;
+		expect(findZipExtractor(which(['unzip', 'bsdtar']), gnuTar)).toEqual({
 			kind: 'unzip',
 			bin: '/bin/unzip',
 		});
-		expect(findZipExtractor(which(['bsdtar', 'tar']), 'linux')).toEqual({
+		expect(findZipExtractor(which(['bsdtar', 'tar']), gnuTar)).toEqual({
 			kind: 'bsdtar',
 			bin: '/bin/bsdtar',
 		});
-		expect(findZipExtractor(which(['tar']), 'linux')).toBeNull();
-		expect(findZipExtractor(which(['tar']), 'win32')).toEqual({
+		expect(findZipExtractor(which(['tar']), gnuTar)).toBeNull();
+		expect(findZipExtractor(which(['tar']), () => true)).toEqual({
 			kind: 'bsdtar',
 			bin: '/bin/tar',
 		});

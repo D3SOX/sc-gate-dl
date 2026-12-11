@@ -44,6 +44,13 @@ describe('classifyError', () => {
 		],
 		['Direct download failed: HTTP 429', 'RATE_LIMITED', EXIT.transient, true],
 		['Direct download failed: HTTP 403', 'FAILED', EXIT.failure, false],
+		[
+			'StillHype file download failed (503 Service Unavailable)',
+			'RATE_LIMITED',
+			EXIT.transient,
+			true,
+		],
+		['Download request failed: 404', 'NOT_FOUND', EXIT.notFound, false],
 		['fetch failed', 'NETWORK', EXIT.transient, true],
 		['The operation timed out.', 'NETWORK', EXIT.transient, true],
 		['Hypeddit step 3 never finished', 'FAILED', EXIT.failure, false],

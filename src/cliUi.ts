@@ -179,10 +179,23 @@ export function loginStatusLine(
 
 /** Splits pasted text into URLs: whitespace, commas and newlines separate them. */
 export function splitUrls(text: string): string[] {
-	return text
-		.split(/[\s,]+/)
-		.map((part) => part.trim())
-		.filter(Boolean);
+	const urls: string[] = [];
+	for (const word of text.split(/\s+/)) {
+		// A comma separates links only when a new link follows it; one inside a
+		// link, such as ?si=x,y, stays part of that link.
+		let current = '';
+		for (const part of word.split(',')) {
+			if (!part) continue;
+			if (current && !looksLikeUrl(part)) {
+				current = `${current},${part}`;
+				continue;
+			}
+			if (current) urls.push(current);
+			current = part;
+		}
+		if (current) urls.push(current);
+	}
+	return urls;
 }
 
 /** True when the text is meant as a link rather than search words. */

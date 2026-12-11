@@ -48,6 +48,30 @@ test('leaves codes and tokens in URLs out of the file', () => {
 	);
 });
 
+test('leaves private SoundCloud link tokens out of the file', () => {
+	expect(
+		formatLogEntry([
+			'https://soundcloud.com/artist/track/s-XyZ?si=1 https://soundcloud.com/artist/track?secret_token=s-XyZ',
+		]),
+	).toBe(
+		'https://soundcloud.com/artist/track/s-[redacted]?si=1 https://soundcloud.com/artist/track?secret_token=[redacted]',
+	);
+});
+
+test('redacts the header lines too', async () => {
+	const path = join(dir, 'run.log');
+	startRunLog(path, ['Command: bun start https://soundcloud.com/a/b/s-XyZ'], {
+		log: () => {},
+		info: () => {},
+		warn: () => {},
+		error: () => {},
+		debug: () => {},
+	});
+	expect(await readFile(path, 'utf8')).toContain(
+		'Command: bun start https://soundcloud.com/a/b/s-[redacted]',
+	);
+});
+
 test('returns null when the file cannot be created', () => {
 	const target = { log() {}, info() {}, warn() {}, error() {}, debug() {} };
 	expect(startRunLog(join(dir, '\u0000bad', 'run.log'), [], target)).toBeNull();

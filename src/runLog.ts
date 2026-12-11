@@ -20,12 +20,20 @@ const ANSI_RE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g;
 const SECRET_PARAM_RE =
 	/([?&#](?:code|state|secret_token|access_token|refresh_token|oauth_token|id_token|token|client_secret|password)=)[^&#\s"']+/gi;
 
+/** A private SoundCloud link carries its token as a path segment: /artist/track/s-XyZ. */
+const PRIVATE_LINK_RE =
+	/(soundcloud\.com\/[^\s/?#]+\/[^\s/?#]+\/)s-[A-Za-z0-9]+/gi;
+
 /** One console call as plain text: no colours, no secrets in URLs. */
 export function formatLogEntry(args: unknown[]): string {
 	return formatWithOptions({ colors: false, depth: 4 }, ...args)
 		.replace(ANSI_RE, '')
-		.replace(SECRET_PARAM_RE, '$1[redacted]');
+		.replace(SECRET_PARAM_RE, '$1[redacted]')
+		.replace(PRIVATE_LINK_RE, '$1s-[redacted]');
 }
+
+/** Set by the Windows launcher (src/cli.ts) so it can find this run's log. */
+export const RUN_ID_ENV = 'SC_GATE_DL_RUN_ID';
 
 export interface RunLog {
 	/** Absolute path of the log file. */

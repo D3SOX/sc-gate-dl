@@ -1,6 +1,7 @@
 import { Presets, SingleBar } from 'cli-progress';
 import type { Browser, CookieData, Frame, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
+import { progressBarStream } from './downloadStream';
 import Selectors from './selectors';
 import { loadSoundcloudCookies } from './soundcloudAuth';
 import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
@@ -925,6 +926,7 @@ export class DownloadgaterDownloader {
 				format:
 					'{prefix} {bar} {percentage}% | {current_mb}/{total_mb} MB | ETA: {eta_formatted}',
 				hideCursor: true,
+				stream: progressBarStream(),
 			},
 			{
 				barCompleteChar: '█',

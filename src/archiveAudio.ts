@@ -82,19 +82,34 @@ export interface ZipExtractor {
 	bin: string;
 }
 
+/** True when `bin --version` names bsdtar, as the Windows and macOS `tar` do. */
+function isBsdtar(bin: string): boolean {
+	try {
+		const result = Bun.spawnSync([bin, '--version'], {
+			stdout: 'pipe',
+			stderr: 'ignore',
+		});
+		return result.stdout.toString().includes('bsdtar');
+	} catch {
+		return false;
+	}
+}
+
 /**
  * The tool that reads the ZIP: unzip, else libarchive's bsdtar, which is the
- * `tar` that ships with Windows 10+ and macOS (GNU tar cannot read ZIPs).
+ * `tar` that ships with Windows 10+ and macOS. GNU tar, such as Git Bash's,
+ * cannot read ZIPs, so a `tar` counts only when it is bsdtar.
  */
 export function findZipExtractor(
 	which: (name: string) => string | null = Bun.which,
-	platform: NodeJS.Platform = process.platform,
+	checkBsdtar: (bin: string) => boolean = isBsdtar,
 ): ZipExtractor | null {
 	const unzip = which('unzip');
 	if (unzip) return { kind: 'unzip', bin: unzip };
-	const bsdtar =
-		which('bsdtar') ?? (platform === 'linux' ? null : which('tar'));
-	return bsdtar ? { kind: 'bsdtar', bin: bsdtar } : null;
+	const bsdtar = which('bsdtar');
+	if (bsdtar) return { kind: 'bsdtar', bin: bsdtar };
+	const tar = which('tar');
+	return tar && checkBsdtar(tar) ? { kind: 'bsdtar', bin: tar } : null;
 }
 
 async function runForText(
@@ -210,7 +225,7 @@ export async function resolveDownloadedAudio(
 
 	if (!extractor) {
 		throw new Error(
-			'The downloaded file is a ZIP, but neither unzip nor bsdtar is installed or in PATH.',
+			'The downloaded file is a ZIP, but neither unzip nor bsdtar is installed or in PATH (GNU tar cannot read ZIPs).',
 		);
 	}
 

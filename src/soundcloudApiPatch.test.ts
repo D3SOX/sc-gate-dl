@@ -21,6 +21,12 @@ test('a DELETE answered with an empty JSON body counts as done', async () => {
 	expect(await api.deleteV2('me/followings/1')).toBe('');
 });
 
+test('a GET answered with an empty JSON body still fails', async () => {
+	answer('');
+	const api = new Soundcloud('client', 'token').api;
+	await expect(api.getV2('users/1/followings')).rejects.toThrow();
+});
+
 test('a JSON body is still parsed', async () => {
 	answer('{"id":1}');
 	const api = new Soundcloud('client', 'token').api;

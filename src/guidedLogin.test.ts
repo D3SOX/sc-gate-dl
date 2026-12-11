@@ -564,6 +564,20 @@ describe('prepareCliLogins', () => {
 		expect(result.logins).toEqual([['soundcloud', 'spotify']]);
 	});
 
+	test('--login without a terminal opens no sign-in and says why', async () => {
+		const result = await run({
+			force: true,
+			interactive: false,
+			soundcloud: 'valid',
+			spotify: 'missing',
+		});
+		expect(result.logins).toEqual([]);
+		expect(result.questions).toEqual([]);
+		expect(result.logs).toContain(
+			'Spotify login is missing, and signing in needs someone at the screen. Run bun start --login in a terminal.',
+		);
+	});
+
 	test('returns the SoundCloud login state after the login', async () => {
 		const states: SoundcloudLoginState[] = ['missing', 'valid'];
 		const saved = await run({

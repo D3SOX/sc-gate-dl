@@ -162,11 +162,17 @@ test('openFolderCommand uses the platform file manager', () => {
 	expect(openFolderCommand('/m', 'linux')).toEqual(['xdg-open', '/m']);
 });
 
-test('shellCommand quotes parts with spaces', () => {
-	expect(shellCommand(['explorer', 'C:\\My Music'])).toBe(
+test('shellCommand quotes parts for the shell that will run them', () => {
+	expect(shellCommand(['explorer', 'C:\\My Music'], 'win32')).toBe(
 		'explorer "C:\\My Music"',
 	);
-	expect(shellCommand(['xdg-open', '/home/me/Music'])).toBe(
+	expect(shellCommand(['xdg-open', '/home/me/Music'], 'linux')).toBe(
 		'xdg-open /home/me/Music',
+	);
+	expect(shellCommand(['xdg-open', "/tmp/$HOME/Bob's Music"], 'linux')).toBe(
+		`xdg-open '/tmp/$HOME/Bob'\\''s Music'`,
+	);
+	expect(shellCommand(['bun', 'start', '-o', 'My Music', 'URL'], 'linux')).toBe(
+		"bun start -o 'My Music' URL",
 	);
 });

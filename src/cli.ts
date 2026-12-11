@@ -1,7 +1,7 @@
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { EXIT } from './cliErrors';
-import { DEFAULT_RUN_LOG } from './runLog';
+import { DEFAULT_RUN_LOG, RUN_ID_ENV } from './runLog';
 
 /**
  * On Windows, `bun start` runs the CLI (src/index.ts) in a child process and
@@ -46,10 +46,12 @@ if (import.meta.main && process.platform !== 'win32') {
 	await import('./index');
 } else if (import.meta.main) {
 	const entry = resolve(import.meta.dir, 'index.ts');
+	const runId = crypto.randomUUID();
 	const child = Bun.spawn([process.execPath, entry, ...process.argv.slice(2)], {
 		stdin: 'inherit',
 		stdout: 'inherit',
 		stderr: 'inherit',
+		env: { ...process.env, [RUN_ID_ENV]: runId },
 	});
 	// Ctrl+C in the console reaches the CLI too; it decides how to stop.
 	process.on('SIGINT', () => {});
@@ -68,13 +70,16 @@ if (import.meta.main && process.platform !== 'win32') {
 			`  Your Bun is ${Bun.version}; "bun upgrade" fixes many such crashes.`,
 		];
 		const log = resolve(DEFAULT_RUN_LOG);
-		if (existsSync(log)) {
-			try {
+		try {
+			// Only this run's log: a crash before the CLI started its log must not
+			// end up in an older run's file.
+			const header = readFileSync(log, 'utf8').slice(0, 2_000);
+			if (header.includes(`Run: ${runId}`)) {
 				appendFileSync(log, `${message.join('\n')}\n`);
 				message.push(`  Full log: ${log}`);
-			} catch {
-				// The message on screen still says what happened.
 			}
+		} catch {
+			// No log yet; the message on screen still says what happened.
 		}
 		console.error(message.join('\n'));
 	}

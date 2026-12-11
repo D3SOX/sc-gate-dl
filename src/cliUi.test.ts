@@ -137,9 +137,29 @@ test('loginStatusLine shows both states', () => {
 });
 
 describe('URL input', () => {
-	test('splitUrls splits on spaces, commas and newlines', () => {
-		expect(splitUrls(' a b,c\nd ')).toEqual(['a', 'b', 'c', 'd']);
+	test('splitUrls splits on spaces, newlines and commas between links', () => {
+		expect(
+			splitUrls(
+				' https://soundcloud.com/a/b https://soundcloud.com/c/d,soundcloud.com/e/f,\nhttps://soundcloud.com/g/h ',
+			),
+		).toEqual([
+			'https://soundcloud.com/a/b',
+			'https://soundcloud.com/c/d',
+			'soundcloud.com/e/f',
+			'https://soundcloud.com/g/h',
+		]);
 		expect(splitUrls('  ')).toEqual([]);
+	});
+
+	test('splitUrls keeps a comma inside a link', () => {
+		expect(
+			splitUrls(
+				'https://soundcloud.com/a/b?si=x,y, https://soundcloud.com/c/d',
+			),
+		).toEqual([
+			'https://soundcloud.com/a/b?si=x,y',
+			'https://soundcloud.com/c/d',
+		]);
 	});
 
 	test('looksLikeUrl tells links from search words', () => {

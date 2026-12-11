@@ -89,8 +89,13 @@ export function classifyError(error: unknown): CliErrorInfo {
 		transient = false,
 	): CliErrorInfo => ({ code, message, fix, transient, exitCode });
 
-	// soundcloud.ts says "Status code 404"; the downloaders "HTTP 404".
-	const status = Number(/\b(?:Status code|HTTP) (\d{3})\b/.exec(message)?.[1]);
+	// soundcloud.ts says "Status code 404"; the downloaders "HTTP 404",
+	// "… failed (503 Service Unavailable)" or "… failed: 503".
+	const statusMatch =
+		/\b(?:Status code|HTTP) (\d{3})\b|\bfailed(?: \(|: )(\d{3})\b/.exec(
+			message,
+		);
+	const status = Number(statusMatch?.[1] ?? statusMatch?.[2]);
 	if (status === 404 || status === 410 || /\b404\b.*not found/i.test(message)) {
 		return info(
 			'NOT_FOUND',

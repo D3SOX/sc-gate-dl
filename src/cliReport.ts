@@ -138,9 +138,20 @@ export function openFolderCommand(
 	return ['xdg-open', dir];
 }
 
-/** The same command, for a person to copy. */
-export function shellCommand(parts: string[]): string {
+/**
+ * The same command, for a person to copy. POSIX shells get single quotes, so
+ * `$` and quotes stay literal; Windows shells get double quotes, which cannot
+ * appear in a Windows path.
+ */
+export function shellCommand(
+	parts: string[],
+	platform: NodeJS.Platform = process.platform,
+): string {
 	return parts
-		.map((part) => (/^[\w./:=@~-]+$/.test(part) ? part : `"${part}"`))
+		.map((part) => {
+			if (/^[\w./:=@-]+$/.test(part)) return part;
+			if (platform === 'win32') return `"${part}"`;
+			return `'${part.replaceAll("'", "'\\''")}'`;
+		})
 		.join(' ');
 }

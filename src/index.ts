@@ -1,4 +1,4 @@
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { confirm, input, Separator, select } from '@inquirer/prompts';
 import type { CookieData } from 'puppeteer';
@@ -46,6 +46,7 @@ import {
 import { type AppConfig, loadConfig, saveConfig } from './config';
 import { DirectDownloader } from './directDownload';
 import { DownloadgaterDownloader } from './downloadgater';
+import { silenceProgressBars } from './downloadStream';
 import { DroploudDownloader } from './droploud';
 import { resolveGateIdentityEnv, setEnvValues } from './envFile';
 import { FangateDownloader } from './fangate';
@@ -56,7 +57,7 @@ import { HypedditHttpDownloader } from './hypedditHttp';
 import { moveIntoLibrary } from './libraryDestination';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
-import { type RunLog, startRunLog } from './runLog';
+import { RUN_ID_ENV, type RunLog, startRunLog } from './runLog';
 import { searchSoundcloud } from './search';
 import { SoundcloudClient } from './soundcloud';
 import { checkCreatorDownload } from './soundcloudDownload';
@@ -201,7 +202,12 @@ function exitWithError(error: unknown): never {
  * --quiet drops it from the screen (the log file still gets it).
  */
 function configureConsole(current: CliMode): void {
-	say = console.log;
+	const show = console.log.bind(console);
+	// The run log starts later and wraps console.log; results reach it here.
+	say = (...args: unknown[]) => {
+		show(...args);
+		runLog?.write(args.map(String).join(' '));
+	};
 	const toStderr = console.error.bind(console);
 	if (!current.terminal) {
 		console.log = toStderr;
@@ -209,6 +215,7 @@ function configureConsole(current: CliMode): void {
 		console.debug = toStderr;
 	}
 	if (current.quiet) {
+		silenceProgressBars();
 		const silent = () => {};
 		console.log = silent;
 		console.info = silent;
@@ -338,8 +345,14 @@ function loginError(state: string): CliError {
 
 /** Fail before the download, not after it, when the folder is unusable. */
 async function ensureOutputDir(dir: string): Promise<void> {
-	await mkdir(dir, { recursive: true }).catch((error) => {
-		const denied = ['EACCES', 'EPERM'].includes(
+	try {
+		await mkdir(dir, { recursive: true });
+		// mkdir succeeds on an existing folder this run cannot write to.
+		const probe = join(dir, `.sc-gate-dl-${crypto.randomUUID()}.tmp`);
+		await writeFile(probe, '', { flag: 'wx' });
+		await rm(probe, { force: true });
+	} catch (error) {
+		const denied = ['EACCES', 'EPERM', 'EROFS'].includes(
 			(error as NodeJS.ErrnoException).code ?? '',
 		);
 		throw new CliError(
@@ -350,7 +363,7 @@ async function ensureOutputDir(dir: string): Promise<void> {
 				fix: 'Pick another folder with -o <folder>, or change SC_GATE_DL_CLI_DIR in .env.',
 			},
 		);
-	});
+	}
 }
 
 function checkLogins(force: boolean) {
@@ -456,11 +469,19 @@ async function saveFailures(results: TrackResult[]): Promise<string> {
 	if (failed.length <= 1) {
 		return failed[0] ? `bun start ${failed[0].url}` : 'bun start <url>';
 	}
-	await mkdir(dirname(FAILED_URLS), { recursive: true });
-	await Bun.write(
-		FAILED_URLS,
-		`${failed.map((result) => result.url).join('\n')}\n`,
-	);
+	try {
+		await mkdir(dirname(FAILED_URLS), { recursive: true });
+		await Bun.write(
+			FAILED_URLS,
+			`${failed.map((result) => result.url).join('\n')}\n`,
+		);
+	} catch (error) {
+		// The run's results matter more than the retry list.
+		console.warn(
+			`${c.yellow(symbols.warn)} Could not save the failed links to ${FAILED_URLS}: ${errorMessage(error)}`,
+		);
+		return `bun start ${failed.map((result) => result.url).join(' ')}`;
+	}
 	return `bun start -i ${FAILED_URLS}`;
 }
 
@@ -517,10 +538,11 @@ function printNextSteps(
 	if (context.args.dryRun && only?.planned) {
 		steps.push([
 			'Download it',
-			`bun start ${process.argv
-				.slice(2)
-				.filter((arg) => arg !== '--dry-run')
-				.join(' ')}`,
+			shellCommand([
+				'bun',
+				'start',
+				...process.argv.slice(2).filter((arg) => arg !== '--dry-run'),
+			]),
 		]);
 	} else if (results.some((result) => result.path)) {
 		const dir = resolve(context.output.dir ?? 'downloads');
@@ -693,9 +715,15 @@ async function runMenuAction(
 		case 'open':
 			await openOutputFolder(context.output);
 			return [];
-		case 'login':
+		case 'login': {
+			const before = process.env.SC_REFRESH_TOKEN;
 			await checkLogins(true);
+			// The client keeps the login it started with; a new one needs a new client.
+			if (process.env.SC_REFRESH_TOKEN !== before) {
+				context.soundcloudClient = new SoundcloudClient();
+			}
 			return [];
+		}
 		case 'help':
 			console.log(CLI_USAGE);
 			return [];
@@ -932,7 +960,7 @@ async function openOutputFolder(output: CliOutput): Promise<void> {
 		Bun.spawn(openFolderCommand(dir), {
 			stdio: ['ignore', 'ignore', 'ignore'],
 		}).unref();
-		console.log(`${c.green(symbols.ok)} Opened ${dir}`);
+		console.log(`${c.green(symbols.ok)} Asked the file manager to open ${dir}`);
 	} catch {
 		console.log(
 			`${c.yellow(symbols.warn)} Could not open a file manager. The folder is ${dir}`,
@@ -1097,7 +1125,6 @@ async function runBrowserGate(
 	options: BandcampGateOptions,
 	context: RunContext,
 ): Promise<string | null> {
-	context.usedBrowser = true;
 	const { initializeLogins } = await chooseBrowser(context);
 	const signIn = initializeLogins && !context.loginsInitialized;
 	if (signIn && !context.signInCookies) {
@@ -1107,6 +1134,10 @@ async function runBrowserGate(
 	}
 	try {
 		await downloader.initialize();
+		// From here on the gate may follow, like or comment, so the account gets
+		// cleaned up even when the gate fails later. A browser that never started
+		// touched nothing.
+		context.usedBrowser = true;
 		if (signIn) {
 			await downloader.prepareLogins(context.signInCookies);
 			context.loginsInitialized = true;
@@ -1305,6 +1336,7 @@ try {
 	runLog = startRunLog(undefined, [
 		`Command: bun start ${process.argv.slice(2).join(' ')}`,
 		`Platform: ${process.platform} ${process.arch}, Bun ${Bun.version}`,
+		...(process.env[RUN_ID_ENV] ? [`Run: ${process.env[RUN_ID_ENV]}`] : []),
 	]);
 	process.exitCode = await main(args);
 	if (process.exitCode !== 0 && runLog && !mode.json) {

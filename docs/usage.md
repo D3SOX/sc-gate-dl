@@ -36,7 +36,7 @@ bun start --version
 | `--json` | Writes one JSON object to stdout, sends progress and errors to stderr, and disables prompts. |
 | `-q`, `--quiet` | Hides banners, progress, and next steps. Keeps results, warnings, and errors (full output still goes to `logs/last-run.log`). |
 | `--no-input` | Disables all prompts. Uses defaults where possible and fails when input is required. `SC_GATE_DL_NO_INPUT=1` and `CI=true` do the same. |
-| `--login` | Signs in to any missing or invalid SoundCloud or Spotify account and offers to refresh valid ones. Without a URL, exits after logging in. |
+| `--login` | Signs in to any missing or invalid SoundCloud or Spotify account and offers to refresh valid ones. Without a terminal, it only reports the login state, because signing in needs someone at the browser. Without a URL, exits after logging in. |
 | `--debug` | Prints full stack traces to stderr on failure (they always go to `logs/last-run.log`). |
 | `-V`, `--version` | Prints the commit hash, Bun version, OS, and architecture. |
 | `-h`, `--help` | Prints usage and options. |
