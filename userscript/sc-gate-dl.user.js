@@ -162,7 +162,7 @@
 			icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233C4DE6'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='13' font-weight='800' fill='%23fff'%3EBM%3C/text%3E%3C/svg%3E",
 		},
 		bandcamp: {
-			icon: 'https://s4.bcbits.com/client-bundle/1/PageLayout_1/favicon-78ff127104384a042453aca8d73be7dc.static/favicon/favicon-32x32.png',
+			icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%231DA0C3' d='M10 7h22L22 25H0z'/%3E%3C/svg%3E",
 		},
 	};
 
@@ -2402,6 +2402,15 @@ a[${STORE_SERVICE_ATTR}] > button::after {
 	transform: translate(-50%, -50%);
 	background: var(--sc-gate-dl-store-icon) center / contain no-repeat;
 	pointer-events: none;
+}
+
+/* Fangate only ships a white logo, which vanishes on SoundCloud's light theme */
+a.soundActions__purchaseLink[${STORE_SERVICE_ATTR}="fangate"]::after,
+a.sc-button-buy[${STORE_SERVICE_ATTR}="fangate"]::after,
+a[${STORE_SERVICE_ATTR}="fangate"] > button::after {
+	background-color: #000;
+	background-size: 75%;
+	border-radius: 20%;
 }
 `;
 	}
