@@ -215,7 +215,8 @@ test('PumpYourSound routes a Bandcamp destination instead of fetching its HTML a
 	const page = {
 		setViewport: async () => {},
 		goto: async () => {},
-		waitForNetworkIdle: async () => {},
+		waitForFunction: async () => {},
+		createCDPSession: async () => ({ send: async () => {} }),
 		close: async () => {},
 	};
 	Object.assign(downloader, {

@@ -346,3 +346,51 @@ describe('PumpYourSound gate steps', () => {
 		).rejects.toThrow('redirected to Facebook sign-in');
 	}, 30_000);
 });
+
+describe('PumpYourSound fast pages', () => {
+	test('the gate tab skips pictures and fonts but runs its scripts', async () => {
+		const served: string[] = [];
+		const server = Bun.serve({
+			port: 0,
+			fetch(request) {
+				const path = new URL(request.url).pathname;
+				served.push(path);
+				if (path === '/') {
+					return new Response(
+						'<link rel="stylesheet" href="/site.css"><img src="/cover.jpg"><script src="/main.js"></script>',
+						{ headers: { 'content-type': 'text/html' } },
+					);
+				}
+				if (path === '/main.js') {
+					return new Response('document.title = "scripts ran";', {
+						headers: { 'content-type': 'text/javascript' },
+					});
+				}
+				return new Response('', { status: 200 });
+			},
+		});
+		const browser = await launchAppBrowser({ headless: true, humanize: false });
+		try {
+			const page = await browser.newPage();
+			const downloader = new PumpyoursoundDownloader({
+				comment: 'nice',
+				browserMode: 'headless',
+			});
+			await (
+				downloader as unknown as {
+					blockHeavyAssets(page: Page): Promise<unknown>;
+				}
+			).blockHeavyAssets(page);
+			await page.goto(`http://localhost:${server.port}/`, {
+				waitUntil: 'load',
+			});
+			expect(await page.title()).toBe('scripts ran');
+			expect(served).toContain('/main.js');
+			expect(served).toContain('/site.css');
+			expect(served).not.toContain('/cover.jpg');
+		} finally {
+			await browser.close();
+			server.stop(true);
+		}
+	}, 60_000);
+});

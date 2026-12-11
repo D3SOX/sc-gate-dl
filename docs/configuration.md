@@ -25,6 +25,7 @@ All settings go in `.env`, which you create from [`.env.example`](../.env.exampl
 | `SC_GATE_DL_CLI_FORMAT` | CLI output format: `mp3` (default), `m4a-aac`, `flac`, or `original` (no conversion or tagging). |
 | `SC_GATE_DL_CLI_DIR` | Folder the CLI moves finished files to, for example `~/Music/SoundCloud`. It never replaces a file and names a second copy `Name (2)`. |
 | `SC_GATE_DL_CLI_BROWSER` | CLI gate browser: `headless`, `xvfb`, `headed`, or `ask` (default: `config.json`, else the CLI asks once per run). |
+| `SC_GATE_DL_PYS_FAST` | `false` loads PumpYourSound gate pages in full. By default the gate tab skips pictures, video, fonts and analytics, so each step is ready sooner. |
 | `SC_GATE_DL_NO_INPUT` | `1` makes the CLI ask nothing, like `--no-input`. |
 | `SC_GATE_DL_REVIEW_TAGS` | `false` skips the tag review in the CLI and Web UI and uses SoundCloud's tags. |
 | `SC_GATE_DL_BITRATE` | MP3 and AAC bitrate in kbps for lossless sources, 64 to 320 (default 320). Lossy sources keep their own bitrate, up to this value. |
