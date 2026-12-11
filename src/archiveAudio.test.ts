@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { lookpath } from 'find-bin';
 import {
+	findZipExtractor,
 	hasZipSignature,
 	resolveDownloadedAudio,
 	selectArchiveAudioMember,
@@ -43,85 +43,162 @@ describe('ZIP audio resolution', () => {
 		expect(selectArchiveAudioMember(['cover.png', 'README.txt'])).toBeNull();
 	});
 
-	test('extracts the preferred audio from an extensionless ZIP', async () => {
-		const zipBin = await lookpath('zip');
-		const unzipBin = await lookpath('unzip');
-		if (!zipBin || !unzipBin) return;
-
-		const directory = await mkdtemp(join(tmpdir(), 'sc-gate-dl-archive-test-'));
-		const sourceDirectory = join(directory, 'source');
-		try {
-			await mkdir(sourceDirectory);
-			await Bun.write(join(sourceDirectory, 'song.mp3'), 'lossy');
-			await Bun.write(join(sourceDirectory, 'song.flac'), 'lossless');
-			const archivePath = join(directory, 'download.bin');
-			const zip = Bun.spawnSync(
-				[zipBin, '-q', archivePath, 'song.mp3', 'song.flac'],
-				{ cwd: sourceDirectory },
-			);
-			expect(zip.exitCode).toBe(0);
-
-			const extracted = await resolveDownloadedAudio('download.bin', directory);
-			expect(extracted).toBe('song.flac');
-			expect(await Bun.file(join(directory, extracted)).text()).toBe(
-				'lossless',
-			);
-			expect(await Bun.file(archivePath).exists()).toBeFalse();
-		} finally {
-			await rm(directory, { recursive: true, force: true });
-		}
+	test('falls back to bsdtar, and to tar only where tar is bsdtar', () => {
+		const which = (found: string[]) => (name: string) =>
+			found.includes(name) ? `/bin/${name}` : null;
+		expect(findZipExtractor(which(['unzip', 'bsdtar']), 'linux')).toEqual({
+			kind: 'unzip',
+			bin: '/bin/unzip',
+		});
+		expect(findZipExtractor(which(['bsdtar', 'tar']), 'linux')).toEqual({
+			kind: 'bsdtar',
+			bin: '/bin/bsdtar',
+		});
+		expect(findZipExtractor(which(['tar']), 'linux')).toBeNull();
+		expect(findZipExtractor(which(['tar']), 'win32')).toEqual({
+			kind: 'bsdtar',
+			bin: '/bin/tar',
+		});
 	});
 
-	test('does not overwrite a ZIP named like its audio member', async () => {
-		const zipBin = await lookpath('zip');
-		const unzipBin = await lookpath('unzip');
-		if (!zipBin || !unzipBin) return;
+	const extractors = [
+		['unzip', () => findZipExtractor()],
+		[
+			'bsdtar',
+			() =>
+				findZipExtractor((name) => (name === 'unzip' ? null : Bun.which(name))),
+		],
+	] as const;
+	describe.each(extractors)('with %s', (name, extractor) => {
+		const skip = extractor()?.kind !== name;
+		test('extracts the preferred audio from an extensionless ZIP', async () => {
+			const zipBin = Bun.which('zip');
+			if (!zipBin || skip) return;
 
-		const directory = await mkdtemp(join(tmpdir(), 'sc-gate-dl-archive-test-'));
-		const sourceDirectory = join(directory, 'source');
-		try {
-			await mkdir(sourceDirectory);
-			await Bun.write(join(sourceDirectory, 'track.flac'), 'lossless');
-			const archivePath = join(directory, 'track.flac');
-			const zip = Bun.spawnSync([zipBin, '-q', archivePath, 'track.flac'], {
-				cwd: sourceDirectory,
-			});
-			expect(zip.exitCode).toBe(0);
-
-			const extracted = await resolveDownloadedAudio('track.flac', directory);
-			expect(extracted).not.toBe('track.flac');
-			expect(await Bun.file(join(directory, extracted)).text()).toBe(
-				'lossless',
+			const directory = await mkdtemp(
+				join(tmpdir(), 'sc-gate-dl-archive-test-'),
 			);
-			expect(await Bun.file(archivePath).exists()).toBeFalse();
-		} finally {
-			await rm(directory, { recursive: true, force: true });
-		}
-	});
+			const sourceDirectory = join(directory, 'source');
+			try {
+				await mkdir(sourceDirectory);
+				await Bun.write(join(sourceDirectory, 'song.mp3'), 'lossy');
+				await Bun.write(join(sourceDirectory, 'song.flac'), 'lossless');
+				const archivePath = join(directory, 'download.bin');
+				const zip = Bun.spawnSync(
+					[zipBin, '-q', archivePath, 'song.mp3', 'song.flac'],
+					{ cwd: sourceDirectory },
+				);
+				expect(zip.exitCode).toBe(0);
 
-	test('extracts a member whose name contains wildcard characters', async () => {
-		const zipBin = await lookpath('zip');
-		const unzipBin = await lookpath('unzip');
-		if (!zipBin || !unzipBin) return;
+				const extracted = await resolveDownloadedAudio(
+					'download.bin',
+					directory,
+					extractor(),
+				);
+				expect(extracted).toBe('song.flac');
+				expect(await Bun.file(join(directory, extracted)).text()).toBe(
+					'lossless',
+				);
+				expect(await Bun.file(archivePath).exists()).toBeFalse();
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		});
 
-		const directory = await mkdtemp(join(tmpdir(), 'sc-gate-dl-archive-test-'));
-		const sourceDirectory = join(directory, 'source');
-		try {
-			await mkdir(sourceDirectory);
-			const member = 'Track [Free DL] *?.wav';
-			await Bun.write(join(sourceDirectory, member), 'lossless');
-			const zip = Bun.spawnSync(
-				[zipBin, '-q', join(directory, 'download.zip'), member],
-				{ cwd: sourceDirectory },
+		test('does not overwrite a ZIP named like its audio member', async () => {
+			const zipBin = Bun.which('zip');
+			if (!zipBin || skip) return;
+
+			const directory = await mkdtemp(
+				join(tmpdir(), 'sc-gate-dl-archive-test-'),
 			);
-			expect(zip.exitCode).toBe(0);
+			const sourceDirectory = join(directory, 'source');
+			try {
+				await mkdir(sourceDirectory);
+				await Bun.write(join(sourceDirectory, 'track.flac'), 'lossless');
+				const archivePath = join(directory, 'track.flac');
+				const zip = Bun.spawnSync([zipBin, '-q', archivePath, 'track.flac'], {
+					cwd: sourceDirectory,
+				});
+				expect(zip.exitCode).toBe(0);
 
-			const extracted = await resolveDownloadedAudio('download.zip', directory);
-			expect(await Bun.file(join(directory, extracted)).text()).toBe(
-				'lossless',
+				const extracted = await resolveDownloadedAudio(
+					'track.flac',
+					directory,
+					extractor(),
+				);
+				expect(extracted).not.toBe('track.flac');
+				expect(await Bun.file(join(directory, extracted)).text()).toBe(
+					'lossless',
+				);
+				expect(await Bun.file(archivePath).exists()).toBeFalse();
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		});
+
+		test('extracts a member whose name contains wildcard characters', async () => {
+			const zipBin = Bun.which('zip');
+			if (!zipBin || skip) return;
+
+			const directory = await mkdtemp(
+				join(tmpdir(), 'sc-gate-dl-archive-test-'),
 			);
-		} finally {
-			await rm(directory, { recursive: true, force: true });
-		}
+			const sourceDirectory = join(directory, 'source');
+			try {
+				await mkdir(sourceDirectory);
+				const member = 'Track [Free DL] *?.wav';
+				await Bun.write(join(sourceDirectory, member), 'lossless');
+				const zip = Bun.spawnSync(
+					[zipBin, '-q', join(directory, 'download.zip'), member],
+					{ cwd: sourceDirectory },
+				);
+				expect(zip.exitCode).toBe(0);
+
+				const extracted = await resolveDownloadedAudio(
+					'download.zip',
+					directory,
+					extractor(),
+				);
+				expect(await Bun.file(join(directory, extracted)).text()).toBe(
+					'lossless',
+				);
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		});
+
+		test('extracts a deflated member with a Unicode name from a folder', async () => {
+			const zipBin = Bun.which('zip');
+			if (!zipBin || skip) return;
+
+			const directory = await mkdtemp(
+				join(tmpdir(), 'sc-gate-dl-archive-test-'),
+			);
+			const sourceDirectory = join(directory, 'source');
+			try {
+				const content = 'lossless audio '.repeat(20_000);
+				await mkdir(join(sourceDirectory, 'Bài hát'), { recursive: true });
+				await Bun.write(
+					join(sourceDirectory, 'Bài hát', 'Ca khúc.wav'),
+					content,
+				);
+				const zip = Bun.spawnSync(
+					[zipBin, '-q', '-r', join(directory, 'download.zip'), 'Bài hát'],
+					{ cwd: sourceDirectory },
+				);
+				expect(zip.exitCode).toBe(0);
+
+				const extracted = await resolveDownloadedAudio(
+					'download.zip',
+					directory,
+					extractor(),
+				);
+				expect(extracted).toBe('Ca khúc.wav');
+				expect(await Bun.file(join(directory, extracted)).text()).toBe(content);
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		});
 	});
 });

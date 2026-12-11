@@ -1,6 +1,5 @@
-import { mkdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { lookpath } from 'find-bin';
 import { reserveDownloadFilename } from './downloadRename';
 import { envSoundcloudAccessToken } from './soundcloudAuth';
 import type { BandcampAlbumTrackChoice, ProgressCallback } from './types';
@@ -149,8 +148,18 @@ export class BandcampAlbumMatchError extends Error {
 	}
 }
 
+/**
+ * yt-dlp prints file paths in the console's code page on Windows, which
+ * mangles titles outside it; UTF-8 keeps them readable here.
+ */
+export function ytDlpEnv(
+	env: Record<string, string | undefined> = process.env,
+): Record<string, string | undefined> {
+	return { ...env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+}
+
 export async function getYtDlpBin(): Promise<string> {
-	const ytDlpBin = await lookpath('yt-dlp');
+	const ytDlpBin = Bun.which('yt-dlp');
 	if (!ytDlpBin) {
 		throw new Error(
 			'yt-dlp is not installed. Please make sure it is in your PATH (required for Bandcamp / SoundCloud downloads).',
@@ -197,6 +206,7 @@ export async function canAccessSoundcloudOriginalDownload(
 				stderr: 'pipe',
 				timeout: YTDLP_METADATA_TIMEOUT_MS,
 				killSignal: 'SIGTERM',
+				env: ytDlpEnv(),
 			},
 		);
 		const [stdout, stderr, exitCode] = await Promise.all([
@@ -303,6 +313,7 @@ export class YtDlpDownloader {
 			stderr: 'pipe',
 			timeout,
 			killSignal: 'SIGTERM',
+			env: ytDlpEnv(),
 		});
 		this.activeProcess = subprocess;
 		const stderrPromise = new Response(subprocess.stderr).text();
@@ -472,9 +483,18 @@ export class YtDlpDownloader {
 			}
 
 			if (!(await Bun.file(filepath).exists())) {
-				throw new Error(
-					`yt-dlp reported ${basename(filepath)} but file is missing`,
+				// The run folder is private, so its only finished file is the
+				// download even when the reported path came back garbled.
+				const finished = (await readdir(runDir)).filter(
+					(name) => !/\.(part|ytdl|tmp)$/i.test(name),
 				);
+				const only = finished.length === 1 ? finished[0] : undefined;
+				if (!only) {
+					throw new Error(
+						`yt-dlp reported ${basename(filepath)} but file is missing`,
+					);
+				}
+				filepath = join(runDir, only);
 			}
 			filename = await reserveDownloadFilename(
 				DOWNLOADS_DIR,

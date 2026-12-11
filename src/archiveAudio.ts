@@ -1,5 +1,4 @@
 import { basename, extname, join } from 'node:path';
-import { lookpath } from 'find-bin';
 import { safeDownloadBasename } from './downloadCleanup';
 import { reserveDownloadFilename } from './downloadRename';
 
@@ -78,8 +77,31 @@ function safeExtractedFilename(member: string): string {
 	return cleaned || `extracted-audio${extname(member)}`;
 }
 
-async function runForText(bin: string, args: string[]): Promise<string> {
-	const process = Bun.spawn([bin, ...args], {
+export interface ZipExtractor {
+	kind: 'unzip' | 'bsdtar';
+	bin: string;
+}
+
+/**
+ * The tool that reads the ZIP: unzip, else libarchive's bsdtar, which is the
+ * `tar` that ships with Windows 10+ and macOS (GNU tar cannot read ZIPs).
+ */
+export function findZipExtractor(
+	which: (name: string) => string | null = Bun.which,
+	platform: NodeJS.Platform = process.platform,
+): ZipExtractor | null {
+	const unzip = which('unzip');
+	if (unzip) return { kind: 'unzip', bin: unzip };
+	const bsdtar =
+		which('bsdtar') ?? (platform === 'linux' ? null : which('tar'));
+	return bsdtar ? { kind: 'bsdtar', bin: bsdtar } : null;
+}
+
+async function runForText(
+	extractor: ZipExtractor,
+	args: string[],
+): Promise<string> {
+	const process = Bun.spawn([extractor.bin, ...args], {
 		stdin: 'ignore',
 		stdout: 'pipe',
 		stderr: 'pipe',
@@ -90,24 +112,45 @@ async function runForText(bin: string, args: string[]): Promise<string> {
 		process.exited,
 	]);
 	if (exitCode !== 0) {
-		throw new Error(stderr.trim() || `unzip exited with code ${exitCode}`);
+		throw new Error(
+			stderr.trim() || `${extractor.kind} exited with code ${exitCode}`,
+		);
 	}
 	return stdout;
 }
 
+function listArgs(extractor: ZipExtractor, archivePath: string): string[] {
+	return extractor.kind === 'unzip'
+		? ['-Z1', archivePath]
+		: ['-tf', archivePath];
+}
+
+function extractArgs(
+	extractor: ZipExtractor,
+	archivePath: string,
+	member: string,
+): string[] {
+	// Both treat member names as wildcard patterns, so escape `[`, `*` and `?`.
+	const pattern = member.replace(/[[\]*?\\]/g, '\\$&');
+	return extractor.kind === 'unzip'
+		? ['-p', archivePath, pattern]
+		: ['-xOqf', archivePath, pattern];
+}
+
 async function extractMember(
-	unzipBin: string,
+	extractor: ZipExtractor,
 	archivePath: string,
 	member: string,
 	outputPath: string,
 ): Promise<void> {
-	// unzip treats member names as wildcard patterns, so escape `[`, `*` and `?`.
-	const pattern = member.replace(/[[\]*?\\]/g, '\\$&');
-	const process = Bun.spawn([unzipBin, '-p', archivePath, pattern], {
-		stdin: 'ignore',
-		stdout: 'pipe',
-		stderr: 'pipe',
-	});
+	const process = Bun.spawn(
+		[extractor.bin, ...extractArgs(extractor, archivePath, member)],
+		{
+			stdin: 'ignore',
+			stdout: 'pipe',
+			stderr: 'pipe',
+		},
+	);
 	const stderrPromise = new Response(process.stderr).text();
 	const writer = Bun.file(outputPath).writer();
 	let extractedBytes = 0;
@@ -126,7 +169,9 @@ async function extractMember(
 		const stderr = await stderrPromise;
 		const exitCode = await process.exited;
 		if (exitCode !== 0) {
-			throw new Error(stderr.trim() || `unzip exited with code ${exitCode}`);
+			throw new Error(
+				stderr.trim() || `${extractor.kind} exited with code ${exitCode}`,
+			);
 		}
 		if (extractedBytes === 0) {
 			throw new Error('Selected audio file in ZIP is empty');
@@ -153,6 +198,7 @@ async function extractMember(
 export async function resolveDownloadedAudio(
 	filename: string,
 	downloadsDir = './downloads',
+	extractor: ZipExtractor | null = findZipExtractor(),
 ): Promise<string> {
 	const archiveFilename = safeDownloadBasename(filename);
 	if (!archiveFilename) throw new Error('Downloaded filename is unsafe');
@@ -162,14 +208,13 @@ export async function resolveDownloadedAudio(
 	);
 	if (!hasZipSignature(signature)) return archiveFilename;
 
-	const unzipBin = await lookpath('unzip');
-	if (!unzipBin) {
+	if (!extractor) {
 		throw new Error(
-			'The downloaded file is a ZIP, but unzip is not installed or not in PATH.',
+			'The downloaded file is a ZIP, but neither unzip nor bsdtar is installed or in PATH.',
 		);
 	}
 
-	const listing = await runForText(unzipBin, ['-Z1', archivePath]);
+	const listing = await runForText(extractor, listArgs(extractor, archivePath));
 	const member = selectArchiveAudioMember(listing.split(/\r?\n/));
 	if (!member) {
 		throw new Error(
@@ -182,7 +227,7 @@ export async function resolveDownloadedAudio(
 		safeExtractedFilename(member),
 	);
 	await extractMember(
-		unzipBin,
+		extractor,
 		archivePath,
 		member,
 		join(downloadsDir, outputFilename),
