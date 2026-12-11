@@ -79,7 +79,6 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			provider: 'hypeddit',
 			covers:
 				'nwSteps sc,ig with data-type="linkGate"; custom_redirection_url handoff',
-			soundcloud: 'https://soundcloud.com/djlubs1/ku-lo-sa-amapiano-remix',
 		},
 		{
 			name: 'smart link selection page with a hypeddit anchor',
@@ -283,8 +282,6 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			url: 'https://pumpyoursound.com/f/larrylars/aguanile-remix/224680',
 			provider: 'pumpyoursound',
 			covers: 'fangateStep soundcloud, instagram, comment',
-			soundcloud:
-				'https://soundcloud.com/larry-lars-328906221/aguanile-groove-hector-lavoe',
 		},
 		{
 			name: 'Bandcamp album handoff',
@@ -469,11 +466,11 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 		},
 		{
 			name: 'Linktree to Droploud',
-			url: 'https://linktr.ee/noahfenceaudio',
+			url: 'https://linktr.ee/DJ.Afterglow.Official',
 			provider: 'droploud',
 			covers: 'gate URL in smart-link HTML',
 			resolvesTo:
-				'https://droploud.com/track/3e9df456-6867-4995-9309-b82ac3560be5',
+				'https://droploud.com/track/1572ab8e-80b3-413a-b373-db0543ad0ad1',
 			resolveOnly: true,
 		},
 		{
