@@ -7,6 +7,7 @@ import {
 	repostInFirefox,
 	SoundcloudBlockedError,
 } from './firefoxRepost';
+import { PhaseTimer } from './phaseTimer';
 import Selectors from './selectors';
 import { hasSoundcloudLogin, SoundcloudClient } from './soundcloud';
 import { loadSoundcloudCookies } from './soundcloudAuth';
@@ -70,122 +71,138 @@ export class DroploudDownloader {
 		console.log('Navigating to Droploud gate...');
 		this.emitProgress('handling_gates', 'Navigating to Droploud gate...', 25);
 
+		const timer = new PhaseTimer('Droploud');
+		let outcome = 'stopped';
 		const page = await this.browser.newPage();
-		await page.setViewport({ width: 1920, height: 1080 });
-		await page.goto(url, { waitUntil: 'domcontentloaded' });
 		try {
-			await page.waitForNetworkIdle({ timeout: 15_000, idleTime: 10 });
-		} catch {
-			// continue with whatever rendered
+			await page.setViewport({ width: 1920, height: 1080 });
+			await timer.time('page load', async () => {
+				await page.goto(url, { waitUntil: 'domcontentloaded' });
+				// Hydration says more than network idle and never waits on analytics.
+				await this.waitForHydration(page);
+				await this.dismissCookieBanner(page);
+			});
+
+			const maxSteps = 16;
+			let unlocked = false;
+			for (let i = 0; i < maxSteps; i++) {
+				const kind = await timer.time('next step', () =>
+					this.detectPaneKind(page),
+				);
+				console.log(`Droploud pane: ${kind}`);
+				const percent = Math.min(70, 30 + i * 4);
+
+				if (kind === 'unlocked') {
+					unlocked = true;
+					break;
+				}
+				if (kind === 'reveal') {
+					this.emitProgress(
+						'handling_gates',
+						'Opening Droploud gate...',
+						percent,
+					);
+					await timer.time('reveal', () => this.handleRevealStep(page));
+					continue;
+				}
+				if (kind === 'email') {
+					this.emitProgress(
+						'handling_gates',
+						'Submitting Droploud email step...',
+						percent,
+						{ currentGate: 'email' },
+					);
+					await timer.time('email', () => this.handleEmailStep(page));
+					continue;
+				}
+				if (kind === 'droploud_follow') {
+					this.emitProgress(
+						'handling_gates',
+						'Skipping Droploud follow step...',
+						percent,
+						{ currentGate: 'social' },
+					);
+					await timer.time('droploud follow', () =>
+						this.handleDroploudFollowStep(page),
+					);
+					continue;
+				}
+				if (kind === 'disclaimer') {
+					this.emitProgress(
+						'handling_gates',
+						'Confirming Droploud disclaimer...',
+						percent,
+						{ currentGate: 'social' },
+					);
+					await timer.time('disclaimer', () => this.handleDisclaimerStep(page));
+					continue;
+				}
+				if (kind === 'soundcloud_connect') {
+					this.emitProgress(
+						'handling_gates',
+						'Connecting SoundCloud on Droploud...',
+						percent,
+						{ currentGate: 'sc' },
+					);
+					await timer.time('soundcloud connect', () =>
+						this.handleSoundcloudConnect(page),
+					);
+					continue;
+				}
+				if (kind === 'soundcloud_repost') {
+					this.emitProgress(
+						'handling_gates',
+						'Reposting on SoundCloud for Droploud...',
+						percent,
+						{ currentGate: 'sc' },
+					);
+					await timer.time('soundcloud repost', () =>
+						this.handleSoundcloudRepostStep(page),
+					);
+					continue;
+				}
+				if (kind === 'soundcloud_wait') {
+					this.emitProgress(
+						'handling_gates',
+						'Waiting for Droploud to check SoundCloud...',
+						percent,
+						{ currentGate: 'sc' },
+					);
+					await timer.time('soundcloud check', () =>
+						this.waitForPaneAdvance(page, 60_000, 'SoundCloud connected'),
+					);
+					continue;
+				}
+				if (kind === 'social_open') {
+					this.emitProgress(
+						'handling_gates',
+						'Handling Droploud social step...',
+						percent,
+						{ currentGate: 'social' },
+					);
+					await timer.time('social step', () =>
+						this.handleSocialOpenStep(page),
+					);
+					continue;
+				}
+
+				const title = await this.paneTitle(page);
+				throw new Error(
+					`Unsupported Droploud gate step${title ? `: ${title}` : ''}. Please create an issue if this keeps happening.`,
+				);
+			}
+
+			if (!unlocked && (await this.detectPaneKind(page)) !== 'unlocked') {
+				throw new Error('Droploud gate did not unlock after completing steps');
+			}
+
+			await timer.time('download', () => this.handleDownload(page));
+			if (this.downloadFilename) outcome = 'finished';
+			return this.downloadFilename;
+		} finally {
+			console.log(timer.summary(outcome));
+			await page.close().catch(() => {});
 		}
-
-		await this.waitForHydration(page);
-		await this.dismissCookieBanner(page);
-
-		const maxSteps = 16;
-		let unlocked = false;
-		for (let i = 0; i < maxSteps; i++) {
-			const kind = await this.detectPaneKind(page);
-			console.log(`Droploud pane: ${kind}`);
-			const percent = Math.min(70, 30 + i * 4);
-
-			if (kind === 'unlocked') {
-				unlocked = true;
-				break;
-			}
-			if (kind === 'reveal') {
-				this.emitProgress(
-					'handling_gates',
-					'Opening Droploud gate...',
-					percent,
-				);
-				await this.handleRevealStep(page);
-				continue;
-			}
-			if (kind === 'email') {
-				this.emitProgress(
-					'handling_gates',
-					'Submitting Droploud email step...',
-					percent,
-					{ currentGate: 'email' },
-				);
-				await this.handleEmailStep(page);
-				continue;
-			}
-			if (kind === 'droploud_follow') {
-				this.emitProgress(
-					'handling_gates',
-					'Skipping Droploud follow step...',
-					percent,
-					{ currentGate: 'social' },
-				);
-				await this.handleDroploudFollowStep(page);
-				continue;
-			}
-			if (kind === 'disclaimer') {
-				this.emitProgress(
-					'handling_gates',
-					'Confirming Droploud disclaimer...',
-					percent,
-					{ currentGate: 'social' },
-				);
-				await this.handleDisclaimerStep(page);
-				continue;
-			}
-			if (kind === 'soundcloud_connect') {
-				this.emitProgress(
-					'handling_gates',
-					'Connecting SoundCloud on Droploud...',
-					percent,
-					{ currentGate: 'sc' },
-				);
-				await this.handleSoundcloudConnect(page);
-				continue;
-			}
-			if (kind === 'soundcloud_repost') {
-				this.emitProgress(
-					'handling_gates',
-					'Reposting on SoundCloud for Droploud...',
-					percent,
-					{ currentGate: 'sc' },
-				);
-				await this.handleSoundcloudRepostStep(page);
-				continue;
-			}
-			if (kind === 'soundcloud_wait') {
-				this.emitProgress(
-					'handling_gates',
-					'Waiting for Droploud to check SoundCloud...',
-					percent,
-					{ currentGate: 'sc' },
-				);
-				await this.waitForPaneAdvance(page, 60_000, 'SoundCloud connected');
-				continue;
-			}
-			if (kind === 'social_open') {
-				this.emitProgress(
-					'handling_gates',
-					'Handling Droploud social step...',
-					percent,
-					{ currentGate: 'social' },
-				);
-				await this.handleSocialOpenStep(page);
-				continue;
-			}
-
-			const title = await this.paneTitle(page);
-			throw new Error(
-				`Unsupported Droploud gate step${title ? `: ${title}` : ''}. Please create an issue if this keeps happening.`,
-			);
-		}
-
-		if (!unlocked && (await this.detectPaneKind(page)) !== 'unlocked') {
-			throw new Error('Droploud gate did not unlock after completing steps');
-		}
-
-		await this.handleDownload(page);
-		await page.close();
-		return this.downloadFilename;
 	}
 
 	async close() {

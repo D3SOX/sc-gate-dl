@@ -19,6 +19,7 @@ import {
 	withContentTypeExtension,
 	withHeaderTimeout,
 } from './downloadStream';
+import { PhaseTimer } from './phaseTimer';
 import { safeFetch } from './safeOutboundUrl';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
@@ -143,6 +144,13 @@ export class StillhypeDownloader {
 		console.log('Navigating to StillHype gate...');
 		this.emitProgress('handling_gates', 'Navigating to StillHype gate...', 25);
 
+		const timer = new PhaseTimer('StillHype');
+		let outcome = 'stopped';
+		const download = async (fn: () => Promise<string | null>) => {
+			const filename = await timer.time('download', fn);
+			if (filename) outcome = 'finished';
+			return filename;
+		};
 		let page = await this.browser.newPage();
 		let unlockUrl: string | null = null;
 		const onUnlockResponse = async (response: HTTPResponse) => {
@@ -163,14 +171,12 @@ export class StillhypeDownloader {
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
 			page.on('response', onUnlockResponse);
-			await page.goto(url, { waitUntil: 'domcontentloaded' });
-			try {
-				await page.waitForNetworkIdle({ timeout: 15_000, idleTime: 10 });
-			} catch {
-				// continue
-			}
-
-			await this.waitForGateReady(page);
+			// waitForGateReady says more than network idle and never waits on the
+			// player embed or analytics.
+			await timer.time('page load', async () => {
+				await page.goto(url, { waitUntil: 'domcontentloaded' });
+				await this.waitForGateReady(page);
+			});
 			this.externalDownload = /is_external_download\\?"\s*:\s*true/.test(
 				await page.content().catch(() => ''),
 			);
@@ -190,7 +196,8 @@ export class StillhypeDownloader {
 			while (Date.now() < deadline) {
 				if (unlockUrl) {
 					page.off('response', onUnlockResponse);
-					return await this.saveUnlockedFile(unlockUrl);
+					const found = unlockUrl;
+					return await download(() => this.saveUnlockedFile(found));
 				}
 
 				page = await this.resolveLivePage(page, url);
@@ -203,10 +210,12 @@ export class StillhypeDownloader {
 				// Same-tab OAuth / callback — never evaluate gate DOM here.
 				if (SC_AUTHORIZE_RE.test(pageUrl)) {
 					console.log('StillHype: on SoundCloud authorize…');
-					await this.completeSoundcloudOauth(page);
+					const authorizePage = page;
+					await timer.time('soundcloud oauth', () =>
+						this.completeSoundcloudOauth(authorizePage),
+					);
 					oauthCompleted = true;
 					verifyingSince = null;
-					await timeout(800);
 					continue;
 				}
 				if (SC_OAUTH_CALLBACK_RE.test(pageUrl)) {
@@ -216,10 +225,11 @@ export class StillhypeDownloader {
 				if (!STILLHYPE_ORIGIN_RE.test(pageUrl)) {
 					const oauthTab = await this.findSoundcloudOauthPage();
 					if (oauthTab) {
-						await this.completeSoundcloudOauth(oauthTab);
+						await timer.time('soundcloud oauth', () =>
+							this.completeSoundcloudOauth(oauthTab),
+						);
 						oauthCompleted = true;
 						verifyingSince = null;
-						await timeout(800);
 						continue;
 					}
 					await timeout(400);
@@ -228,7 +238,9 @@ export class StillhypeDownloader {
 
 				if (await this.hasUnlockOrSuccess(page)) {
 					page.off('response', onUnlockResponse);
-					return await this.handleUnlock(page, unlockUrl);
+					const unlockPage = page;
+					const found = unlockUrl;
+					return await download(() => this.handleUnlock(unlockPage, found));
 				}
 
 				await this.handleEmailStepIfPresent(page);
@@ -255,7 +267,10 @@ export class StillhypeDownloader {
 					lastStatusLog = Date.now();
 				}
 
-				const social = await this.handleSocialStep(page);
+				const socialPage = page;
+				const social = await timer.time('social step', () =>
+					this.handleSocialStep(socialPage),
+				);
 				if (social) {
 					console.log(`StillHype step: ${social}`);
 					const progress = (await this.readGateStatus(page)).split(' | ')[0];
@@ -294,37 +309,44 @@ export class StillhypeDownloader {
 					);
 				}
 
-				// Wait for either Verifying… (token already present) or same-tab OAuth.
-				const next = await this.waitForStepNavigation(page);
-				if (next === 'oauth') {
-					page = await this.resolveLivePage(page, url);
-					await this.completeSoundcloudOauth(page);
-					oauthCompleted = true;
-					await timeout(800);
-				} else if (next === 'verifying') {
-					if (!oauthCompleted) {
-						const lateOauth = await this.waitForLateOauth(page, 5_000);
-						if (lateOauth) {
-							page = await this.resolveLivePage(page, url);
-							await this.completeSoundcloudOauth(page);
+				page = await timer.time('soundcloud step', async () => {
+					// Wait for either Verifying… (token already present) or same-tab OAuth.
+					let stepPage = page;
+					const next = await this.waitForStepNavigation(stepPage);
+					if (next === 'oauth') {
+						stepPage = await this.resolveLivePage(stepPage, url);
+						await this.completeSoundcloudOauth(stepPage);
+						oauthCompleted = true;
+					} else if (next === 'verifying') {
+						if (!oauthCompleted) {
+							const lateOauth = await this.waitForLateOauth(stepPage, 5_000);
+							if (lateOauth) {
+								stepPage = await this.resolveLivePage(stepPage, url);
+								await this.completeSoundcloudOauth(stepPage);
+							}
+							// Either way SoundCloud is connected now, so later steps
+							// don't wait for an OAuth that won't come.
 							oauthCompleted = true;
 						}
+						verifyingSince = Date.now();
+						await this.waitWhileVerifying(stepPage);
+						verifyingSince = null;
 					}
-					verifyingSince = Date.now();
-					await this.waitWhileVerifying(page);
-					verifyingSince = null;
-				}
+					return stepPage;
+				});
 			}
 
 			if (unlockUrl) {
 				page.off('response', onUnlockResponse);
-				return await this.saveUnlockedFile(unlockUrl);
+				const found = unlockUrl;
+				return await download(() => this.saveUnlockedFile(found));
 			}
 
 			throw new Error(
 				'StillHype download never unlocked after completing gate steps.',
 			);
 		} finally {
+			console.log(timer.summary(outcome));
 			page.off('response', onUnlockResponse);
 			if (!page.isClosed()) {
 				await page.close().catch(() => {});
@@ -619,15 +641,29 @@ export class StillhypeDownloader {
 				});
 				// The site counts the click; the tab it opens only needs closing.
 				await visitSocialPopup(page, button);
+				// Enhanced follow asks for a handle; otherwise the button is done.
+				const settled = await page
+					.waitForFunction(
+						(clicked, selector) => {
+							const input = document.querySelector(selector);
+							if (input instanceof HTMLElement && input.checkVisibility())
+								return 'confirm';
+							const done =
+								!clicked.isConnected ||
+								(clicked instanceof HTMLButtonElement && clicked.disabled) ||
+								!!clicked.querySelector('svg');
+							return done ? 'done' : '';
+						},
+						{ timeout: 2_000, polling: 200 },
+						button,
+						HANDLE_INPUT,
+					)
+					.catch(() => null);
+				const outcome = await settled?.jsonValue();
+				await settled?.dispose();
+				if (outcome === 'confirm') await this.confirmSocialFollow(page);
 			} finally {
 				await button.dispose();
-			}
-			const confirm = await page
-				.waitForSelector(HANDLE_INPUT, { visible: true, timeout: 2_000 })
-				.catch(() => null);
-			if (confirm) {
-				await confirm.dispose();
-				await this.confirmSocialFollow(page);
 			}
 			return label;
 		} catch (error) {

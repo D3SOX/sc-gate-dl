@@ -13,6 +13,7 @@ import {
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
 import { progressBarStream } from './downloadStream';
+import { PhaseTimer } from './phaseTimer';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { loadSoundcloudCookies } from './soundcloudAuth';
@@ -95,13 +96,17 @@ export class GaterushDownloader {
 		console.log('Navigating to GateRush gate...');
 		this.emitProgress('handling_gates', 'Navigating to GateRush gate...', 25);
 
+		const timer = new PhaseTimer('GateRush');
+		let outcome = 'stopped';
 		const page = await this.browser.newPage();
 		this.downloadFilename = null;
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
-			await page.goto(url, { waitUntil: 'domcontentloaded' });
-			await page.waitForSelector(Selectors.GATERUSH_STEP);
-			await this.dismissCookieBanner(page);
+			await timer.time('page load', async () => {
+				await page.goto(url, { waitUntil: 'domcontentloaded' });
+				await page.waitForSelector(Selectors.GATERUSH_STEP);
+				await this.dismissCookieBanner(page);
+			});
 
 			while (true) {
 				const next = await page.waitForFunction(
@@ -132,7 +137,7 @@ export class GaterushDownloader {
 				if (step === 'download') break;
 
 				if (step === 'skip') {
-					await this.skipStep(page);
+					await timer.time('skip', () => this.skipStep(page));
 				} else if (step === 'email') {
 					this.emitProgress(
 						'handling_gates',
@@ -142,7 +147,7 @@ export class GaterushDownloader {
 							currentGate: 'email',
 						},
 					);
-					await this.handleEmail(page);
+					await timer.time('email', () => this.handleEmail(page));
 				} else if (step === 'soundcloud') {
 					this.emitProgress(
 						'handling_gates',
@@ -150,7 +155,9 @@ export class GaterushDownloader {
 						45,
 						{ currentGate: 'sc' },
 					);
-					await this.handleSoundcloudConnect(page);
+					await timer.time('soundcloud', () =>
+						this.handleSoundcloudConnect(page),
+					);
 				} else if (step === 'instagram' || step === 'spotify') {
 					const { label, gate, percent } = FOLLOW_STEPS[step];
 					this.emitProgress(
@@ -159,7 +166,7 @@ export class GaterushDownloader {
 						percent,
 						{ currentGate: gate },
 					);
-					await this.handleFollowStep(page, step);
+					await timer.time(step, () => this.handleFollowStep(page, step));
 				} else {
 					const title = await page.$eval(
 						`${Selectors.GATERUSH_STEP} .step-title`,
@@ -169,9 +176,11 @@ export class GaterushDownloader {
 				}
 			}
 
-			await this.handleDownload(page);
+			await timer.time('download', () => this.handleDownload(page));
+			if (this.downloadFilename) outcome = 'finished';
 			return this.downloadFilename;
 		} finally {
+			console.log(timer.summary(outcome));
 			await page.close().catch(() => {});
 		}
 	}
@@ -404,8 +413,9 @@ export class GaterushDownloader {
 						`GateRush: Allow → ${method} (${authorizePage.url().slice(0, 100)})`,
 					);
 					if (method !== 'miss') {
+						// The loop polls every 400ms; the 4s guard above keeps a slow
+						// redirect from getting a second Allow click.
 						lastAllowAt = Date.now();
-						await timeout(2_000);
 						continue;
 					}
 				}
