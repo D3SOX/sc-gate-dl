@@ -12,10 +12,10 @@
 | --- | --- |
 | [Bun](https://bun.sh) | Running sc-gate-dl. |
 | [ffmpeg](https://ffmpeg.org) | Converting and tagging audio. It must be on your `PATH`. |
-| [unzip](https://infozip.sourceforge.net/UnZip.html) | Gates that deliver a ZIP archive. |
+| [unzip](https://infozip.sourceforge.net/UnZip.html) or bsdtar | Gates that deliver a ZIP archive. If `unzip` is missing, sc-gate-dl falls back to `bsdtar` on Linux, or to `bsdtar` and the built-in `tar` on macOS and Windows 10 or later. |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Bandcamp links, and downloading the SoundCloud track itself. Bandcamp also needs yt-dlp's `curl_cffi` backend (0.10 or newer) to impersonate Firefox: `python-curl_cffi` on Arch Linux, `pip install -U "yt-dlp[default,curl-cffi]" "curl-cffi>=0.10"`, or yt-dlp's standalone `yt-dlp_linux` build, which bundles it. |
-| [Firefox](https://www.mozilla.org/firefox/) (recommended) | SoundCloud sign-ins, and Droploud's repost on Linux with an X11 display. SoundCloud's bot protection lets a plain Firefox through more reliably than an automated browser. Without it, you sign in in CloakBrowser, and Droploud reposts there too. |
-| [curl-impersonate](https://github.com/lexiforest/curl-impersonate) (recommended) | Reposts and other SoundCloud engagement requests, which SoundCloud's DataDome protection often blocks when Bun sends them. sc-gate-dl uses the newest `curl_chromeN` wrapper on your `PATH` and otherwise falls back to Bun's `fetch`, which may get a 403. |
+| [Firefox](https://www.mozilla.org/firefox/) (recommended) | SoundCloud sign-ins, and Droploud's repost on Linux with an X11 display. SoundCloud's bot protection lets a plain Firefox through more reliably than an automated browser. Without it, you sign in in CloakBrowser, and Droploud reposts there too. On Windows, sc-gate-dl also checks the standard Firefox install folders (`Program Files`, `Program Files (x86)`, and `%LOCALAPPDATA%`); set `SC_GATE_DL_FIREFOX` to the full path of `firefox.exe` if you installed it elsewhere. |
+| [curl-impersonate](https://github.com/lexiforest/curl-impersonate) (recommended) | Reposts and other SoundCloud engagement requests, which SoundCloud's DataDome protection often blocks when Bun sends them. sc-gate-dl uses the newest `curl_chromeN` wrapper on your `PATH` and otherwise falls back to Bun's `fetch`, which may get a 403. On Windows, it also matches `curl_chromeN.exe` on `PATH`. |
 
 You also need accounts:
 

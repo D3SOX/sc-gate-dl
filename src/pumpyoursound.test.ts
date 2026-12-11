@@ -2,9 +2,20 @@ import { describe, expect, test } from 'bun:test';
 import {
 	findFileLinkInText,
 	findMediafireDirectUrl,
+	pumpyoursoundFastPages,
 	pumpyoursoundMarkCompleteSelector,
 	resolvePumpyoursoundFileLink,
 } from './pumpyoursound';
+
+describe('pumpyoursoundFastPages', () => {
+	test('is on unless SC_GATE_DL_PYS_FAST turns it off', () => {
+		expect(pumpyoursoundFastPages({})).toBeTrue();
+		expect(pumpyoursoundFastPages({ SC_GATE_DL_PYS_FAST: 'true' })).toBeTrue();
+		for (const off of ['false', '0', 'no', 'OFF', ' false ']) {
+			expect(pumpyoursoundFastPages({ SC_GATE_DL_PYS_FAST: off })).toBeFalse();
+		}
+	});
+});
 
 describe('pumpyoursoundMarkCompleteSelector', () => {
 	const select = (kind: string, slot: string | null) =>

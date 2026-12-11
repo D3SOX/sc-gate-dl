@@ -12,6 +12,7 @@ import {
 } from './bandcampGate';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
+import { progressBarStream } from './downloadStream';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { loadSoundcloudCookies } from './soundcloudAuth';
@@ -687,6 +688,7 @@ export class GaterushDownloader {
 				format:
 					'{prefix} {bar} {percentage}% | {current_mb}/{total_mb} MB | ETA: {eta_formatted}',
 				hideCursor: true,
+				stream: progressBarStream(),
 			},
 			{
 				barCompleteChar: '█',

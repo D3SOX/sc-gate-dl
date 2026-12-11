@@ -114,7 +114,9 @@ describe('browser cookie persistence', () => {
 				],
 				cookiePath,
 			);
-			expect((await Bun.file(cookiePath).stat()).mode & 0o777).toBe(0o600);
+			// Windows has no Unix permission bits.
+			if (process.platform !== 'win32')
+				expect((await Bun.file(cookiePath).stat()).mode & 0o777).toBe(0o600);
 			expect(await loadCookies(cookiePath)).toEqual([
 				{
 					name: 'oauth_token',
@@ -723,6 +725,7 @@ describe('sanitizeFilenamePart', () => {
 	test('strips unsafe filename characters and collapses whitespace', () => {
 		expect(sanitizeFilenamePart('  a/b:c*d?e  ')).toBe('abcde');
 		expect(sanitizeFilenamePart('foo   bar')).toBe('foo bar');
+		expect(sanitizeFilenamePart('tab\there\u0007')).toBe('tab here');
 	});
 });
 

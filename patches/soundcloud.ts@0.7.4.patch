@@ -1,5 +1,5 @@
 diff --git a/dist/API.d.ts b/dist/API.d.ts
-index 3fad2ed9f4412d5421b212abdc756a64eff7ce13..c5528171d38dd84a949e14f0d903eece2bba2c2e 100644
+index 3fad2ed9f4412d5421b212abdc756a64eff7ce13..f6b559a6f38c0937cee8a658bb5ad192d8c4fb8b 100644
 --- a/dist/API.d.ts
 +++ b/dist/API.d.ts
 @@ -15,6 +15,12 @@ export declare class API {
@@ -16,7 +16,7 @@ index 3fad2ed9f4412d5421b212abdc756a64eff7ce13..c5528171d38dd84a949e14f0d903eece
          [key: string]: any;
      }) => Promise<any>;
 diff --git a/dist/API.js b/dist/API.js
-index d92a54c425a37ce5269a129570b6d515dede7240..2625c9486eeb9f028bf0aea415898e7d4c4295bd 100644
+index d92a54c425a37ce5269a129570b6d515dede7240..898ea005ce2e97cbc0d73e684b16ddc2e7c5b4f1 100644
 --- a/dist/API.js
 +++ b/dist/API.js
 @@ -59,6 +59,8 @@ var API = /** @class */ (function () {
@@ -28,3 +28,17 @@ index d92a54c425a37ce5269a129570b6d515dede7240..2625c9486eeb9f028bf0aea415898e7d
          this.options = function (method, params) {
              var options = {
                  method: method,
+@@ -95,7 +97,12 @@ var API = /** @class */ (function () {
+                         if (!response.ok)
+                             throw new Error("Status code ".concat(response.status));
+                         contentType = response.headers.get("content-type");
+-                        return [2 /*return*/, contentType && contentType.includes("application/json") ? response.json() : response.text()];
++                        // A DELETE (unfollow, unlike) answers 200 with an empty body even when it
++                        // says application/json; parsing that threw although it succeeded. A GET
++                        // still needs its JSON, so an empty one keeps failing.
++                        return [2 /*return*/, response.text().then(function (text) {
++                                return contentType && contentType.includes("application/json") && (text.trim() || method === "GET") ? JSON.parse(text) : text;
++                            })];
+                 }
+             });
+         }); };

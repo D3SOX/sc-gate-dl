@@ -1,4 +1,3 @@
-import { rm } from 'node:fs/promises';
 import type { CookieData } from 'puppeteer';
 import {
 	type AccessibleNode,
@@ -10,6 +9,7 @@ import {
 	createFirefoxProfile,
 	findFirefox,
 	hasExited,
+	removeTemporaryProfile,
 	stopFirefox,
 	writeFirefoxCookies,
 } from './firefoxLogin';
@@ -415,6 +415,6 @@ export async function repostInFirefox(
 	} finally {
 		input.close();
 		if (firefoxProcess) await stopFirefox(firefoxProcess);
-		await rm(profile, { recursive: true, force: true });
+		await removeTemporaryProfile(profile);
 	}
 }

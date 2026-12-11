@@ -12,7 +12,6 @@ import {
 	type LoginProvider,
 	loginToSoundcloud,
 	loginToSpotify,
-	parseCliArgs,
 	pickSoundcloudSession,
 	pickSpotifyCookies,
 	prepareCliLogins,
@@ -34,20 +33,6 @@ beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), 'sc-gate-login-'));
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
-
-describe('parseCliArgs', () => {
-	test('reads --login and the URL in any order', () => {
-		expect(parseCliArgs([])).toEqual({ login: false, url: undefined });
-		expect(parseCliArgs(['https://soundcloud.com/a/b', '--login'])).toEqual({
-			login: true,
-			url: 'https://soundcloud.com/a/b',
-		});
-	});
-
-	test('rejects unknown flags', () => {
-		expect(() => parseCliArgs(['--logn'])).toThrow('Unknown option --logn');
-	});
-});
 
 describe('checkSpotifyCookies', () => {
 	const check = async (content?: string) => {
@@ -507,6 +492,18 @@ describe('prepareCliLogins', () => {
 		expect(result.logins).toEqual([]);
 	});
 
+	test('showStatus replaces the status line', async () => {
+		const states: unknown[] = [];
+		const result = await run({
+			spotify: 'missing',
+			showStatus: (state) => states.push(state),
+		});
+		expect(states).toEqual([{ soundcloud: 'valid', spotify: 'missing' }]);
+		expect(result.logs).toEqual([
+			'Spotify gates need a Spotify login. Run `bun start --login` to log in.',
+		]);
+	});
+
 	test('a missing Spotify login only warns', async () => {
 		const result = await run({ spotify: 'missing' });
 		expect(result.logs).toEqual([
@@ -565,6 +562,20 @@ describe('prepareCliLogins', () => {
 		});
 		expect(result.questions).toEqual([]);
 		expect(result.logins).toEqual([['soundcloud', 'spotify']]);
+	});
+
+	test('--login without a terminal opens no sign-in and says why', async () => {
+		const result = await run({
+			force: true,
+			interactive: false,
+			soundcloud: 'valid',
+			spotify: 'missing',
+		});
+		expect(result.logins).toEqual([]);
+		expect(result.questions).toEqual([]);
+		expect(result.logs).toContain(
+			'Spotify login is missing, and signing in needs someone at the screen. Run bun start --login in a terminal.',
+		);
 	});
 
 	test('returns the SoundCloud login state after the login', async () => {

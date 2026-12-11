@@ -4,7 +4,7 @@ import { outputBitrateFromEnv } from './audioProcessor';
 import { reviewTagsFromEnv } from './jobOptions';
 import type { OutputFormat } from './types';
 
-const CLI_FORMATS: Record<string, OutputFormat> = {
+export const CLI_FORMATS: Record<string, OutputFormat> = {
 	mp3: 'mp3-320',
 	'm4a-aac': 'm4a-aac',
 	flac: 'flac',
@@ -37,7 +37,7 @@ export function cliOutputFromEnv(
 	const dir = !dirValue
 		? null
 		: resolve(
-				dirValue === '~' || dirValue.startsWith('~/')
+				dirValue === '~' || /^~[\\/]/.test(dirValue)
 					? join(homedir(), dirValue.slice(1))
 					: dirValue,
 			);

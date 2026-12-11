@@ -9,6 +9,7 @@ import {
 	CancellableBrowserLaunch,
 } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
+import { progressBarStream } from './downloadStream';
 import { inspectHypedditPage } from './hypedditLinks';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
@@ -1021,6 +1022,7 @@ export class HypedditDownloader {
 				format:
 					'{prefix} {bar} {percentage}% | {current_mb}/{total_mb} MB | ETA: {eta_formatted}',
 				hideCursor: true,
+				stream: progressBarStream(),
 			},
 			{
 				// modern preset

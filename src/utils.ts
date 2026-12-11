@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { lookpath } from 'find-bin';
 import type { Cookie, CookieData } from 'puppeteer';
 import type { SoundcloudTrack } from 'soundcloud.ts';
 import packageJson from '../package.json' with { type: 'json' };
@@ -17,7 +16,7 @@ import type { LocalCookieData, Metadata } from './types';
 export const REPO_URL = packageJson.repository.url;
 
 export async function getFfmpegBin() {
-	const ffmpegBin = await lookpath('ffmpeg');
+	const ffmpegBin = Bun.which('ffmpeg');
 	if (!ffmpegBin) {
 		throw new Error(
 			'ffmpeg is not installed. Please make sure it is in your PATH.',
@@ -27,7 +26,7 @@ export async function getFfmpegBin() {
 }
 
 export async function getFfprobeBin() {
-	const ffprobeBin = await lookpath('ffprobe');
+	const ffprobeBin = Bun.which('ffprobe');
 	if (!ffprobeBin) {
 		throw new Error(
 			'ffprobe is not installed. Please make sure it is in your PATH.',

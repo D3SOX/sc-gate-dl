@@ -53,6 +53,23 @@ const mb = (bytes: number) => Number((bytes / 1024 / 1024).toFixed(2));
  * Content-Length) a bar cannot show a percentage, so it prints a throttled MB
  * line instead; either way a long download no longer looks like a hang.
  */
+let quietProgress = false;
+
+/** --quiet: download bars draw nothing from now on. */
+export function silenceProgressBars(): void {
+	quietProgress = true;
+}
+
+/**
+ * Where download bars draw. cli-progress draws only on a TTY, so a quiet run
+ * gets a stream that says it is none.
+ */
+export function progressBarStream(): NodeJS.WritableStream {
+	return quietProgress
+		? ({ isTTY: false, write: () => true } as unknown as NodeJS.WritableStream)
+		: process.stderr;
+}
+
 export function createDownloadBar(
 	totalBytes: number,
 	write: (line: string) => void = (line) => console.log(line),
@@ -68,6 +85,7 @@ export function createDownloadBar(
 						format:
 							'Downloading {bar} {percentage}% | {current_mb}/{total_mb} MB | ETA: {eta_formatted}',
 						hideCursor: true,
+						stream: progressBarStream(),
 					},
 					{
 						barCompleteChar: '█',

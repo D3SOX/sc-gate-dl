@@ -9,6 +9,7 @@ import {
 } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
 import { urlLooksLikeDirectDownload } from './directLinkRules';
+import { PhaseTimer } from './phaseTimer';
 import { safeFetch } from './safeOutboundUrl';
 import Selectors from './selectors';
 import { loadSoundcloudCookies } from './soundcloudAuth';
@@ -23,6 +24,41 @@ import { isBandcampUrl, timeout, trimExtractedUrl } from './utils';
 
 const SC_AUTHORIZE_RE = /secure\.soundcloud\.com\/authorize/i;
 const SPOTIFY_FOLLOW_LINK = 'a[href*="/auth/spotify-follow/"]';
+
+/**
+ * What the gate page never needs: pictures, video, fonts and analytics.
+ * `document.readyState === 'complete'`, which every step waits for, also waits
+ * for every image, so skipping them makes each step's page ready sooner.
+ * Cookiebot, jQuery, require.js and the social SDKs stay allowed.
+ */
+export const PUMPYOURSOUND_BLOCKED_URLS = [
+	'*.png',
+	'*.jpg',
+	'*.jpeg',
+	'*.gif',
+	'*.webp',
+	'*.avif',
+	'*.svg',
+	'*.ico',
+	'*.mp4',
+	'*.webm',
+	'*.mp3',
+	'*.woff',
+	'*.woff2',
+	'*.ttf',
+	'*.otf',
+	'*google-analytics.com*',
+	'*doubleclick.net*',
+	'*googlesyndication.com*',
+	'*hotjar.com*',
+];
+
+/** `SC_GATE_DL_PYS_FAST=false` loads the gate page in full, as before. */
+export function pumpyoursoundFastPages(
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	return !/^(0|false|no|off)$/i.test(env.SC_GATE_DL_PYS_FAST?.trim() ?? '');
+}
 
 export type PumpyoursoundStep = {
 	kind: string;
@@ -201,6 +237,8 @@ export class PumpyoursoundDownloader {
 	private readonly closeController = new AbortController();
 	private progressCallback: ProgressCallback | null = null;
 	private spotifyCookiesLoaded = false;
+	/** Where the current run spends its time; logged when it ends. */
+	private timer = new PhaseTimer('PumpYourSound');
 
 	constructor(config: GateConfig) {
 		this.config = config;
@@ -250,22 +288,35 @@ export class PumpyoursoundDownloader {
 			25,
 		);
 
+		const timer = new PhaseTimer('PumpYourSound');
+		this.timer = timer;
+		let outcome = 'stopped';
 		const page = await this.browser.newPage();
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
-			await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-			try {
-				await page.waitForNetworkIdle({ timeout: 15_000, idleTime: 10 });
-			} catch {
-				// continue
-			}
-
-			await this.dismissOverlays(page);
+			const blocking = pumpyoursoundFastPages()
+				? await this.blockHeavyAssets(page)
+				: null;
+			await timer.time('page load', async () => {
+				await page.goto(url, {
+					waitUntil: 'domcontentloaded',
+					timeout: 60_000,
+				});
+				// The steps wait for the page's own scripts (waitForGateReady), which
+				// says more than network idle and never waits on analytics.
+				await this.waitForGateReady(page);
+				await this.dismissOverlays(page);
+			});
 			await this.completeGateSteps(page);
 
-			const fileUrl = await resolvePumpyoursoundFileLink(
-				await this.submitAndReadDownloadLink(page),
-				(link) => fetchText(link, this.closeController.signal),
+			const downloadLink = await timer.time('download form', () =>
+				this.submitAndReadDownloadLink(page),
+			);
+			console.log(`PumpYourSound: download link ${downloadLink}`);
+			const fileUrl = await timer.time('file link', () =>
+				resolvePumpyoursoundFileLink(downloadLink, (link) =>
+					fetchText(link, this.closeController.signal),
+				),
 			);
 			// close() can't reach a downloader that doesn't exist yet.
 			if (this.closeController.signal.aborted)
@@ -274,15 +325,22 @@ export class PumpyoursoundDownloader {
 				// The download page redirects to the link itself after a countdown,
 				// which would race the Bandcamp navigation.
 				await page.goto('about:blank').catch(() => {});
+				// Bandcamp's own pages load in full.
+				await blocking
+					?.send('Network.setBlockedURLs', { urls: [] })
+					.catch(() => {});
 				const bandcamp = new BandcampGateDownloader(
 					page,
 					this.progressCallback ?? undefined,
 					this.config.browserMode === 'headed',
 				);
 				this.bandcampDownloader = bandcamp;
-				const result = await bandcamp.downloadAudio(fileUrl, options);
+				const result = await timer.time('bandcamp', () =>
+					bandcamp.downloadAudio(fileUrl, options),
+				);
 				this.downloadMethod = result.method;
 				this.downloadFilename = result.filename;
+				outcome = 'finished';
 				return result.filename;
 			}
 			this.emitProgress(
@@ -304,10 +362,35 @@ export class PumpyoursoundDownloader {
 					});
 				});
 			}
-			this.downloadFilename = await direct.downloadAudio(fileUrl);
+			this.downloadFilename = await timer.time('file download', () =>
+				direct.downloadAudio(fileUrl),
+			);
+			outcome = 'finished';
 			return this.downloadFilename;
 		} finally {
+			console.log(timer.summary(outcome));
 			await page.close().catch(() => {});
+		}
+	}
+
+	/**
+	 * Blocks pictures, fonts, video and analytics on the gate tab only (popups
+	 * and Bandcamp load in full). Chrome drops them itself, without the
+	 * per-request round trip of request interception.
+	 */
+	private async blockHeavyAssets(page: Page) {
+		try {
+			const session = await page.createCDPSession();
+			await session.send('Network.enable');
+			await session.send('Network.setBlockedURLs', {
+				urls: PUMPYOURSOUND_BLOCKED_URLS,
+			});
+			return session;
+		} catch (error) {
+			console.log(
+				`PumpYourSound: loading the page in full (${error instanceof Error ? error.message : String(error)})`,
+			);
+			return null;
 		}
 	}
 
@@ -338,7 +421,9 @@ export class PumpyoursoundDownloader {
 		const deadline = Date.now() + 240_000;
 		let loops = 0;
 		while (Date.now() < deadline && loops++ < 14) {
-			await this.waitForGateReady(page);
+			await this.timer.time('waiting for page scripts', () =>
+				this.waitForGateReady(page),
+			);
 			const status = await this.readStepStatus(page);
 			console.log('PumpYourSound steps:', status);
 
@@ -366,7 +451,9 @@ export class PumpyoursoundDownloader {
 					40,
 					{ currentGate: 'sc' },
 				);
-				await this.handleSoundcloudFollow(page);
+				await this.timer.time('soundcloud follow', () =>
+					this.handleSoundcloudFollow(page),
+				);
 				continue;
 			}
 
@@ -378,7 +465,9 @@ export class PumpyoursoundDownloader {
 					55,
 					{ currentGate: 'social' },
 				);
-				await this.handleSocialMarkComplete(page, social, socialIndex);
+				await this.timer.time(`${social.slot ?? social.kind} step`, () =>
+					this.handleSocialMarkComplete(page, social, socialIndex),
+				);
 				continue;
 			}
 
@@ -389,7 +478,9 @@ export class PumpyoursoundDownloader {
 					60,
 					{ currentGate: 'sp' },
 				);
-				await this.handleSpotifyFollow(page);
+				await this.timer.time('spotify follow', () =>
+					this.handleSpotifyFollow(page),
+				);
 				continue;
 			}
 
@@ -400,7 +491,7 @@ export class PumpyoursoundDownloader {
 					65,
 					{ currentGate: 'sc' },
 				);
-				await this.handleComment(page);
+				await this.timer.time('comment', () => this.handleComment(page));
 				continue;
 			}
 
@@ -591,8 +682,9 @@ export class PumpyoursoundDownloader {
 						`PumpYourSound: Allow → ${method} (${authorizePage.url().slice(0, 100)})`,
 					);
 					if (method !== 'miss') {
+						// The loop polls for the step every 400ms; the 4s guard above
+						// keeps a slow redirect from getting a second Allow click.
 						lastAllowAt = Date.now();
-						await timeout(2_000);
 						continue;
 					}
 				}
@@ -796,6 +888,7 @@ export class PumpyoursoundDownloader {
 			await timeout(400);
 		}
 
+		console.log('PumpYourSound: submitting the download form...');
 		const navigation = page
 			.waitForNavigation({
 				waitUntil: 'domcontentloaded',
@@ -829,6 +922,9 @@ export class PumpyoursoundDownloader {
 		}
 
 		await navigation;
+		console.log(
+			`PumpYourSound: waiting for the download link on ${page.url()}`,
+		);
 
 		const deadline = Date.now() + 60_000;
 		while (Date.now() < deadline) {

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Cookie, CookieData, Page, Target } from 'puppeteer';
@@ -8,6 +8,7 @@ import {
 	fetchSoundcloudClientId,
 	findFirefox,
 	firefoxDisabled,
+	removeTemporaryProfile,
 } from './firefoxLogin';
 import {
 	hasSoundcloudLogin,
@@ -38,23 +39,6 @@ const SPOTIFY_HOST_RE = /(^|\.)spotify\.com$/i;
 type CookieLike = Pick<Cookie, 'name' | 'value'> & { domain?: string };
 const isCookieOf = (host: RegExp) => (cookie: CookieLike) =>
 	host.test((cookie.domain ?? '').replace(/^\./, ''));
-
-/** `bun start [--login] [url]`; unknown flags are an error. */
-export function parseCliArgs(args: string[]): {
-	login: boolean;
-	url: string | undefined;
-} {
-	const unknown = args.find((arg) => arg.startsWith('--') && arg !== '--login');
-	if (unknown) {
-		throw new Error(
-			`Unknown option ${unknown}. Usage: bun start [--login] [url]`,
-		);
-	}
-	return {
-		login: args.includes('--login'),
-		url: args.find((arg) => !arg.startsWith('--')),
-	};
-}
 
 export async function checkSoundcloudLogin(): Promise<SoundcloudLoginState> {
 	return hasSoundcloudLogin() ? new SoundcloudClient().checkLogin() : 'missing';
@@ -294,7 +278,7 @@ export async function captureWithCloakBrowser(
 			await browser.close().catch(() => {});
 		}
 	} finally {
-		await rm(profile, { recursive: true, force: true });
+		await removeTemporaryProfile(profile);
 	}
 }
 
@@ -475,6 +459,11 @@ export interface CliLoginOptions {
 	login?: (providers: LoginProvider[]) => Promise<unknown>;
 	confirm: (message: string, defaultValue: boolean) => Promise<boolean>;
 	log?: (line: string) => void;
+	/** Shows the login states; without it they are logged as one line. */
+	showStatus?: (state: {
+		soundcloud: SoundcloudLoginState;
+		spotify: SpotifyLoginState;
+	}) => void;
 }
 
 /**
@@ -490,13 +479,15 @@ export async function prepareCliLogins({
 	login = (providers) => runGuidedLogin(providers),
 	confirm,
 	log = console.log,
+	showStatus = ({ soundcloud, spotify }) =>
+		log(`SoundCloud login: ${soundcloud} | Spotify login: ${spotify}`),
 }: CliLoginOptions): Promise<SoundcloudLoginState> {
 	const check = async () => {
 		const [soundcloud, spotify] = await Promise.all([
 			checkSoundcloud(),
 			checkSpotify(),
 		]);
-		log(`SoundCloud login: ${soundcloud} | Spotify login: ${spotify}`);
+		showStatus({ soundcloud, spotify });
 		return { soundcloud, spotify };
 	};
 	const before = await check();
@@ -509,7 +500,16 @@ export async function prepareCliLogins({
 		interactive ? confirm(message, defaultValue) : defaultValue;
 
 	const providers: LoginProvider[] = [];
-	if (force) {
+	if (force && !interactive) {
+		// A sign-in opens a browser window and waits for someone to use it.
+		for (const provider of ['soundcloud', 'spotify'] as const) {
+			if (broken[provider]) {
+				log(
+					`${LABELS[provider]} login is ${before[provider]}, and signing in needs someone at the screen. Run bun start --login in a terminal.`,
+				);
+			}
+		}
+	} else if (force) {
 		for (const provider of ['soundcloud', 'spotify'] as const) {
 			if (
 				broken[provider] ||

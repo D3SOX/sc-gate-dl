@@ -52,6 +52,14 @@ describe('setEnvValues', () => {
 		);
 	});
 
+	test('keeps the Windows line endings of a file saved in Notepad', async () => {
+		await writeFile(file, '# notes\r\nSC_REFRESH_TOKEN=old\r\nOTHER=1\r\n');
+		await setEnvValues(file, { SC_REFRESH_TOKEN: 'new', ADDED: 'x' });
+		expect(await readFile(file, 'utf8')).toBe(
+			'# notes\r\nSC_REFRESH_TOKEN=new\r\nOTHER=1\r\nADDED=x\r\n',
+		);
+	});
+
 	test('appends a key that is not there yet', async () => {
 		await writeFile(file, 'A=1\n');
 		await setEnvValues(file, { B: '2' });
@@ -60,13 +68,17 @@ describe('setEnvValues', () => {
 
 	test('creates the file with mode 600 when it does not exist', async () => {
 		await setEnvValues(file, { A: '1' });
-		expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
+		// Windows has no Unix permission bits.
+		if (process.platform !== 'win32')
+			expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
 	});
 
 	test('tightens a file that was readable by others', async () => {
 		await writeFile(file, 'A=1\n', { mode: 0o644 });
 		await setEnvValues(file, { A: '2' });
-		expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
+		// Windows has no Unix permission bits.
+		if (process.platform !== 'win32')
+			expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
 	});
 
 	test('leaves no temporary file behind', async () => {
@@ -126,7 +138,9 @@ describe('migrateEnvKeys', () => {
 		expect(await readFile(file, 'utf8')).toBe(
 			'# gate identity\nGATE_NAME=DJ Test\nexport GATE_EMAIL=test@example.com\nSC_COMMENT=Fire track!\n',
 		);
-		expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
+		// Windows has no Unix permission bits.
+		if (process.platform !== 'win32')
+			expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
 	});
 
 	test('skips an old key when the new key is already present', async () => {
