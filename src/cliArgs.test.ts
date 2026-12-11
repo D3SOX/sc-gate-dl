@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { collectCliUrls, parseCliArgs, parseUrlList } from './cliArgs';
+import {
+	browserModeFromEnv,
+	collectCliUrls,
+	parseCliArgs,
+	parseUrlList,
+} from './cliArgs';
 
 describe('parseCliArgs', () => {
 	test('defaults to no options and no URLs', () => {
@@ -95,5 +100,27 @@ describe('URL lists', () => {
 				throw new Error('should not read');
 			}),
 		).toEqual([]);
+	});
+});
+
+describe('browserModeFromEnv', () => {
+	test('reads a browser mode in any case', () => {
+		expect(browserModeFromEnv({ SC_GATE_DL_CLI_BROWSER: ' Headed ' })).toBe(
+			'headed',
+		);
+	});
+
+	test('unset, blank and ask leave the choice to config.json', () => {
+		expect(browserModeFromEnv({})).toBeUndefined();
+		expect(browserModeFromEnv({ SC_GATE_DL_CLI_BROWSER: '' })).toBeUndefined();
+		expect(
+			browserModeFromEnv({ SC_GATE_DL_CLI_BROWSER: 'ask' }),
+		).toBeUndefined();
+	});
+
+	test('rejects other values', () => {
+		expect(() =>
+			browserModeFromEnv({ SC_GATE_DL_CLI_BROWSER: 'firefox' }),
+		).toThrow('SC_GATE_DL_CLI_BROWSER=firefox is not supported');
 	});
 });

@@ -492,6 +492,18 @@ describe('prepareCliLogins', () => {
 		expect(result.logins).toEqual([]);
 	});
 
+	test('showStatus replaces the status line', async () => {
+		const states: unknown[] = [];
+		const result = await run({
+			spotify: 'missing',
+			showStatus: (state) => states.push(state),
+		});
+		expect(states).toEqual([{ soundcloud: 'valid', spotify: 'missing' }]);
+		expect(result.logs).toEqual([
+			'Spotify gates need a Spotify login. Run `bun start --login` to log in.',
+		]);
+	});
+
 	test('a missing Spotify login only warns', async () => {
 		const result = await run({ spotify: 'missing' });
 		expect(result.logs).toEqual([
