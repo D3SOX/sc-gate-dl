@@ -18,7 +18,10 @@ bun start -f flac -o ~/Music URL            # format and folder for this run
 bun start -b headed URL                     # show the gate browser
 bun start --login                           # only log in
 bun start --login https://soundcloud.com/artist/track  # log in first
+bun start --dry-run URL                     # which gate, download nothing
+bun start --json --yes -i - < tracks.txt    # for scripts and agents
 bun start --help                            # all options
+bun start --version
 ```
 
 | Option | What it does |
@@ -27,8 +30,15 @@ bun start --help                            # all options
 | `-f`, `--format <format>` | `mp3`, `m4a-aac`, `flac` or `original`. Overrides `SC_GATE_DL_CLI_FORMAT` for this run. |
 | `-o`, `--output-dir <dir>` | Moves finished files to this folder. Overrides `SC_GATE_DL_CLI_DIR` for this run. |
 | `-b`, `--browser <mode>` | `headless`, `xvfb` or `headed`. Overrides `SC_GATE_DL_CLI_BROWSER` and `config.json`, and skips the browser questions. |
+| `--fallback <action>` | For a track without a gate: `ytdlp` downloads SoundCloud's stream, `skip` fails it. Without it, the CLI asks (or fails when it cannot ask). |
+| `-y`, `--yes` | Cleans up the SoundCloud account after the gates without asking. |
+| `--dry-run` | Finds each track's gate and downloads nothing. |
+| `--json` | Prints one JSON result on stdout and never asks anything. |
+| `-q`, `--quiet` | Prints only the result and errors. |
+| `--no-input` | Never asks anything; questions take their safe default. `SC_GATE_DL_NO_INPUT=1` and `CI=true` do the same. |
 | `--login` | Logs in to SoundCloud and Spotify first. Without a URL, it only logs in. |
 | `--debug` | Prints the full stack trace when something fails. |
+| `-V`, `--version` | Shows the version. |
 | `-h`, `--help` | Shows the options. |
 
 ### The menu
@@ -45,7 +55,52 @@ After each download the CLI shows a card with the file, its folder, format and s
 
 ### Several tracks
 
-With several URLs, the CLI asks the browser questions once, keeps going when a track fails, and ends with a list of the downloaded files and the failures. It cleans up the SoundCloud account once, after the last track. The exit code is 1 when any track failed, and 2 for a mistake in the command line.
+With several URLs, the CLI asks the browser questions once, keeps going when a track fails, and ends with a list of the downloaded files and the failures. It cleans up the SoundCloud account once, after the last track. When more than one track failed, their links go to `logs/failed-urls.txt`, and `bun start -i logs/failed-urls.txt` retries them.
+
+Every error says what to do next on a `Fix:` line, and a finished run ends with the next steps, such as the command that opens the output folder.
+
+### Scripts and AI agents
+
+Off a terminal (stdout piped or redirected), the CLI asks nothing and keeps stdout for data: progress and errors go to stderr, and stdout gets only the paths of the finished files, one per line. `--json` prints one result object instead:
+
+```json
+{
+  "status": "ok",
+  "data": {
+    "dry_run": false,
+    "downloaded": 1,
+    "failed": 0,
+    "tracks": [
+      {
+        "url": "https://soundcloud.com/artist/track",
+        "status": "downloaded",
+        "title": "Artist – Track",
+        "path": "downloads/Artist - Track.mp3",
+        "size_bytes": 9123456,
+        "format": "mp3",
+        "gate": { "provider": "hypeddit", "url": "https://hypeddit.com/…" },
+        "error": null
+      }
+    ]
+  },
+  "warnings": []
+}
+```
+
+On failure `status` is `"error"`, and both the run and each failed track carry `error: { code, message, fix, transient }`. `transient: true` means the same command may work later. Fields are only ever added, never renamed.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done (or nothing failed in a dry run) |
+| 1 | A track or the run failed |
+| 2 | Mistake in the command line |
+| 4 | SoundCloud login missing or invalid: run `bun start --login` |
+| 66 | Track, gate, Bandcamp album track or `--input` file not found |
+| 75 | Network error or rate limit: try again later |
+| 78 | Bad setting in `.env` |
+| 130 | Cancelled with Ctrl+C |
+
+Exit code 3 is left out on purpose: on Windows it is how a Bun crash ends, and `bun start` reports that as a crash.
 
 Share links from the SoundCloud app (`https://on.soundcloud.com/…`) and mobile links (`m.soundcloud.com`) work too, in the CLI, the Web UI, and the API.
 

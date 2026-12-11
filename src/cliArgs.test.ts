@@ -4,6 +4,7 @@ import {
 	collectCliUrls,
 	parseCliArgs,
 	parseUrlList,
+	resolveCliMode,
 } from './cliArgs';
 
 describe('parseCliArgs', () => {
@@ -17,6 +18,13 @@ describe('parseCliArgs', () => {
 			format: undefined,
 			outputDir: undefined,
 			browser: undefined,
+			version: false,
+			json: false,
+			quiet: false,
+			noInput: false,
+			yes: false,
+			dryRun: false,
+			fallback: undefined,
 		});
 	});
 
@@ -122,5 +130,92 @@ describe('browserModeFromEnv', () => {
 		expect(() =>
 			browserModeFromEnv({ SC_GATE_DL_CLI_BROWSER: 'firefox' }),
 		).toThrow('SC_GATE_DL_CLI_BROWSER=firefox is not supported');
+	});
+});
+
+describe('agent and script flags', () => {
+	test('reads --json, -q, --no-input, -y, --dry-run and --fallback', () => {
+		const args = parseCliArgs([
+			'--json',
+			'-q',
+			'--no-input',
+			'-y',
+			'--dry-run',
+			'--fallback',
+			'YTDLP',
+			'-V',
+		]);
+		expect(args).toMatchObject({
+			json: true,
+			quiet: true,
+			noInput: true,
+			yes: true,
+			dryRun: true,
+			fallback: 'ytdlp',
+			version: true,
+		});
+	});
+
+	test('rejects an unknown --fallback with exit code 2', () => {
+		expect(() => parseCliArgs(['--fallback', 'ask'])).toThrow(
+			expect.objectContaining({
+				name: 'CliUsageError',
+				code: 'USAGE',
+				exitCode: 2,
+			}),
+		);
+	});
+
+	test('--input - reads standard input through the reader', async () => {
+		const urls = await collectCliUrls({ urls: [], input: '-' }, async (path) =>
+			path === '-' ? 'https://soundcloud.com/a/b\n' : '',
+		);
+		expect(urls).toEqual(['https://soundcloud.com/a/b']);
+	});
+
+	test('a missing input file is a not-found error', async () => {
+		const missing = Object.assign(new Error('no such file'), {
+			code: 'ENOENT',
+		});
+		await expect(
+			collectCliUrls({ urls: [], input: 'nope.txt' }, async () => {
+				throw missing;
+			}),
+		).rejects.toMatchObject({ code: 'INPUT_NOT_FOUND', exitCode: 66 });
+	});
+});
+
+describe('resolveCliMode', () => {
+	const tty = { stdin: true, stdout: true };
+	const flags = { json: false, quiet: false, noInput: false };
+
+	test('a terminal is interactive', () => {
+		expect(resolveCliMode(flags, {}, tty)).toEqual({
+			terminal: true,
+			interactive: true,
+			json: false,
+			quiet: false,
+		});
+	});
+
+	test('a pipe on stdout is neither terminal nor interactive', () => {
+		expect(
+			resolveCliMode(flags, {}, { stdin: true, stdout: false }),
+		).toMatchObject({ terminal: false, interactive: false });
+	});
+
+	test('--json, --no-input, CI and SC_GATE_DL_NO_INPUT never ask', () => {
+		expect(resolveCliMode({ ...flags, json: true }, {}, tty)).toMatchObject({
+			terminal: false,
+			interactive: false,
+		});
+		expect(
+			resolveCliMode({ ...flags, noInput: true }, {}, tty).interactive,
+		).toBeFalse();
+		expect(resolveCliMode(flags, { CI: 'true' }, tty).interactive).toBeFalse();
+		expect(
+			resolveCliMode(flags, { SC_GATE_DL_NO_INPUT: '1' }, tty).interactive,
+		).toBeFalse();
+		expect(resolveCliMode(flags, { CI: '0' }, tty).interactive).toBeTrue();
 	});
 });

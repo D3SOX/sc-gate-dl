@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { EXIT } from './cliErrors';
 import { DEFAULT_RUN_LOG } from './runLog';
 
 /**
@@ -10,8 +11,8 @@ import { DEFAULT_RUN_LOG } from './runLog';
  * say how the run ended, on screen and in logs/last-run.log.
  */
 
-/** Exit codes the CLI itself chooses: done, failed, bad arguments, aborted. */
-const CLI_EXIT_CODES = new Set([0, 1, 2, 130]);
+/** Exit codes the CLI itself chooses (see EXIT in cliErrors.ts). */
+const CLI_EXIT_CODES = new Set<number>(Object.values(EXIT));
 
 /** Windows status codes a crashed process ends with. */
 const WINDOWS_STATUS: Record<number, string> = {
