@@ -52,6 +52,14 @@ describe('setEnvValues', () => {
 		);
 	});
 
+	test('keeps the Windows line endings of a file saved in Notepad', async () => {
+		await writeFile(file, '# notes\r\nSC_REFRESH_TOKEN=old\r\nOTHER=1\r\n');
+		await setEnvValues(file, { SC_REFRESH_TOKEN: 'new', ADDED: 'x' });
+		expect(await readFile(file, 'utf8')).toBe(
+			'# notes\r\nSC_REFRESH_TOKEN=new\r\nOTHER=1\r\nADDED=x\r\n',
+		);
+	});
+
 	test('appends a key that is not there yet', async () => {
 		await writeFile(file, 'A=1\n');
 		await setEnvValues(file, { B: '2' });

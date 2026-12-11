@@ -22,15 +22,58 @@ export function firefoxDisabled(
 }
 
 /**
+ * Where the Windows installer puts Firefox. The installer does not add it to
+ * the PATH, so `firefox` alone finds nothing there.
+ */
+export function windowsFirefoxPaths(
+	env: Record<string, string | undefined> = process.env,
+): string[] {
+	return [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA]
+		.filter((dir): dir is string => Boolean(dir?.trim()))
+		.map((dir) => join(dir, 'Mozilla Firefox', 'firefox.exe'));
+}
+
+/** Firefox from its default install folder on Windows, else null. */
+export function installedWindowsFirefox(
+	platform: NodeJS.Platform = process.platform,
+	exists: (path: string) => boolean = existsSync,
+): string | null {
+	if (platform !== 'win32') return null;
+	return windowsFirefoxPaths().find((path) => exists(path)) ?? null;
+}
+
+/**
  * The Firefox to sign in with: `SC_GATE_DL_FIREFOX` (a path or command, such
- * as a Firefox fork) or `firefox` on the PATH.
+ * as a Firefox fork), `firefox` on the PATH, or on Windows the default
+ * install folder.
  */
 export function findFirefox(
 	setting: string | undefined = process.env.SC_GATE_DL_FIREFOX,
 	which: (name: string) => string | null = Bun.which,
+	installed: () => string | null = installedWindowsFirefox,
 ): string | null {
 	if (firefoxDisabled(setting)) return null;
-	return which(setting?.trim() || 'firefox');
+	const configured = setting?.trim().replace(/^"(.*)"$/, '$1');
+	if (configured) return which(configured);
+	return which('firefox') ?? installed();
+}
+
+/**
+ * Deletes a temporary browser profile. On Windows, the browser's child processes can hold
+ * its files for a moment after it closes; a leftover folder in the temp
+ * directory must not fail a sign-in that already finished.
+ */
+export async function removeTemporaryProfile(profile: string): Promise<void> {
+	await rm(profile, {
+		recursive: true,
+		force: true,
+		maxRetries: 10,
+		retryDelay: 200,
+	}).catch((error) => {
+		console.warn(
+			`Could not delete the temporary browser profile ${profile}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	});
 }
 
 // Skip the first-run pages and notification bars of the fresh profile;
@@ -357,7 +400,7 @@ export async function signInWithFirefox<T>(
 		}
 	} finally {
 		if (firefoxProcess) await stopFirefox(firefoxProcess);
-		await rm(profile, { recursive: true, force: true });
+		await removeTemporaryProfile(profile);
 	}
 }
 

@@ -711,6 +711,7 @@ describe('sanitizeFilenamePart', () => {
 	test('strips unsafe filename characters and collapses whitespace', () => {
 		expect(sanitizeFilenamePart('  a/b:c*d?e  ')).toBe('abcde');
 		expect(sanitizeFilenamePart('foo   bar')).toBe('foo bar');
+		expect(sanitizeFilenamePart('tab\there\u0007')).toBe('tab here');
 	});
 });
 

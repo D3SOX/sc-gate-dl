@@ -9,6 +9,7 @@ import {
 	fetchSoundcloudClientId,
 	findFirefox,
 	firefoxProfileRoot,
+	installedWindowsFirefox,
 	readFirefoxCookies,
 	signInWithFirefox,
 	soundcloudClientIdFromPage,
@@ -128,7 +129,38 @@ test('findFirefox uses SC_GATE_DL_FIREFOX, then firefox on the PATH', () => {
 		'/opt/librewolf/librewolf',
 	);
 	expect(findFirefox('off', which)).toBeNull();
-	expect(findFirefox('', () => null)).toBeNull();
+	expect(
+		findFirefox(
+			'',
+			() => null,
+			() => null,
+		),
+	).toBeNull();
+});
+
+test('findFirefox falls back to the Windows install folder', () => {
+	const installed = 'C:\\Program Files\\Mozilla Firefox\\firefox.exe';
+	expect(
+		findFirefox(
+			'',
+			() => null,
+			() => installed,
+		),
+	).toBe(installed);
+	// A quoted path copied from Explorer still works.
+	expect(findFirefox(`"${installed}"`, (name) => name)).toBe(installed);
+	expect(
+		findFirefox(
+			'off',
+			() => null,
+			() => installed,
+		),
+	).toBeNull();
+});
+
+test('installedWindowsFirefox only looks on Windows', () => {
+	expect(installedWindowsFirefox('linux', () => true)).toBeNull();
+	expect(installedWindowsFirefox('win32', () => false)).toBeNull();
 });
 
 describe('signInWithFirefox', () => {

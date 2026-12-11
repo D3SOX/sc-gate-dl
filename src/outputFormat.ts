@@ -87,12 +87,16 @@ export function processedExtension(
 	return planned ?? (own.toLowerCase() === '.aac' ? '.m4a' : own);
 }
 
-/** Strip characters that are unsafe or awkward in filenames. */
+/** Strip characters that are unsafe or awkward in filenames, also on Windows. */
 export function sanitizeFilenamePart(value: string): string {
-	return value
-		.replace(/[<>:"/\\|?*]/g, '')
-		.replace(/\s+/g, ' ')
-		.trim();
+	return (
+		value
+			// biome-ignore lint/suspicious/noControlCharactersInRegex: Windows rejects control characters in filenames.
+			.replace(/[\u0000-\u001f\u007f]/g, ' ')
+			.replace(/[<>:"/\\|?*]/g, '')
+			.replace(/\s+/g, ' ')
+			.trim()
+	);
 }
 
 /** `Artist - Title` (+ extension) from metadata fields. */
