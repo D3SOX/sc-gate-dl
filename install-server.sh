@@ -50,6 +50,14 @@ main() {
 		step "Cloning sc-gate-dl to $app_dir"
 		git clone "$repo_url" "$app_dir"
 	fi
+	# When this runs from an older local copy, such as $app_dir/install-server.sh
+	# before the pull, bash has already read the old script and would still write
+	# the old unit files. Start the updated script instead.
+	if [ -n "$self_hash" ] && [ -z "${SC_GATE_DL_UPDATED-}" ] &&
+		[ "$(sha256sum <"$app_dir/install-server.sh")" != "$self_hash" ]; then
+		step "Restarting with the updated install-server.sh"
+		SC_GATE_DL_UPDATED=1 exec bash "$app_dir/install-server.sh" "$@"
+	fi
 	# systemd needs an absolute WorkingDirectory.
 	app_dir=$(cd "$app_dir" && pwd)
 	(cd "$app_dir" && "$bun" install --frozen-lockfile)
@@ -329,5 +337,12 @@ After=sc-gate-xvfb.service sc-gate-x11vnc.service sc-gate-novnc.service sc-gate-
 WantedBy=default.target
 EOF
 }
+
+# The script as bash read it, before main's git pull can replace the file. Empty
+# under curl | bash, which already runs the latest script.
+self_hash=
+if [ -f "${BASH_SOURCE[0]-}" ]; then
+	self_hash=$(sha256sum <"${BASH_SOURCE[0]}")
+fi
 
 main "$@"
