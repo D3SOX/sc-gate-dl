@@ -44,6 +44,12 @@ function tokenClaims(token: string): Record<string, unknown> | null {
 	}
 }
 
+/** The account a JWT access token belongs to (`soundcloud:users:<id>`), or null. */
+export function tokenAccount(token: string): string | null {
+	const sub = tokenClaims(token)?.sub;
+	return typeof sub === 'string' && sub ? sub : null;
+}
+
 /** Expiry of a JWT access token in ms, or null for classic `2-…` tokens. */
 export function tokenExpiresAt(token: string): number | null {
 	const exp = tokenClaims(token)?.exp;

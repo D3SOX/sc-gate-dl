@@ -6,6 +6,7 @@ import {
 	authorizeSessionToken,
 	loadSoundcloudCookies,
 	SoundcloudTokenRefresher,
+	tokenAccount,
 	tokenExpiresAt,
 } from './soundcloudAuth';
 
@@ -203,6 +204,16 @@ describe('tokenExpiresAt', () => {
 	test('reads JWT expiry and ignores classic tokens', () => {
 		expect(tokenExpiresAt(jwt(NOW))).toBe(NOW);
 		expect(tokenExpiresAt('2-123456-789-abcdef')).toBeNull();
+	});
+});
+
+describe('tokenAccount', () => {
+	test('reads the account from a JWT and ignores classic tokens', () => {
+		expect(tokenAccount(jwt(NOW, { sub: 'soundcloud:users:1' }))).toBe(
+			'soundcloud:users:1',
+		);
+		expect(tokenAccount(jwt(NOW))).toBeNull();
+		expect(tokenAccount('2-123456-789-abcdef')).toBeNull();
 	});
 });
 

@@ -60,6 +60,7 @@ import { PumpyoursoundDownloader } from './pumpyoursound';
 import { RUN_ID_ENV, type RunLog, startRunLog } from './runLog';
 import { searchSoundcloud } from './search';
 import { SoundcloudClient } from './soundcloud';
+import { tokenAccount } from './soundcloudAuth';
 import { checkCreatorDownload } from './soundcloudDownload';
 import { soundcloudSessionFromFirefox } from './soundcloudLogin';
 import { StillhypeDownloader } from './stillhype';
@@ -468,7 +469,9 @@ async function reportRun(
 async function saveFailures(results: TrackResult[]): Promise<string> {
 	const failed = results.filter((result) => !succeeded(result));
 	if (failed.length <= 1) {
-		return failed[0] ? `bun start ${failed[0].url}` : 'bun start <url>';
+		return failed[0]
+			? shellCommand(['bun', 'start', failed[0].url])
+			: 'bun start <url>';
 	}
 	try {
 		await mkdir(dirname(FAILED_URLS), { recursive: true });
@@ -722,11 +725,15 @@ async function runMenuAction(
 			return [];
 		case 'login': {
 			const before = process.env.SC_REFRESH_TOKEN;
+			const accountBefore = tokenAccount(process.env.SC_OAUTH_TOKEN ?? '');
 			await checkLogins(true);
 			// The client keeps the login it started with; a new one needs a new client.
 			if (process.env.SC_REFRESH_TOKEN !== before) {
-				// A cleanup the old account still owes must not run on the new one.
-				if (context.usedBrowser) {
+				const accountAfter = tokenAccount(process.env.SC_OAUTH_TOKEN ?? '');
+				const sameAccount =
+					accountBefore !== null && accountBefore === accountAfter;
+				// A cleanup the old account still owes must not run on another one.
+				if (context.usedBrowser && !sameAccount) {
 					console.warn(
 						`${c.yellow(symbols.warn)} Skipped the previous SoundCloud account's pending cleanup, because you are now logged in to another account.`,
 					);

@@ -290,6 +290,7 @@ export async function resolveDownloadedAudio(
 		join(downloadsDir, outputFilename),
 	);
 	await Bun.file(archivePath).delete();
-	console.log(`Extracted ${member} from ${archiveFilename}`);
+	// JSON form: a decoded bsdtar name can hold terminal control characters.
+	console.log(`Extracted ${JSON.stringify(member)} from ${archiveFilename}`);
 	return outputFilename;
 }
