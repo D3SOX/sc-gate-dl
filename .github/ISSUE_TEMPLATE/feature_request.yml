@@ -1,0 +1,34 @@
+name: Feature request
+description: Something sc-gate-dl could do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or the situation, more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you imagine it working.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - CLI
+        - Web UI
+        - Userscript
+        - HTTP API
+        - A gate site
+  - type: input
+    id: site
+    attributes:
+      label: Gate site
+      description: For a new gate site, its name and a SoundCloud link that uses it.

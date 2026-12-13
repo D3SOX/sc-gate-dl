@@ -5,7 +5,7 @@
 - [🔎 Search and artwork](#-search-and-artwork)
 - [📋 Endpoints](#-endpoints)
 
-The API that `bun webui` and `bun run serve` start on port 3000 also serves other clients, such as [Nevumi](https://github.com/D3SOX/Nevumi). Browser pages on other origins can't send it `POST` requests, as described in [Network access](server.md#-network-access).
+The API that `bun webui` and `bun run serve` start on port 3000 also serves other clients, such as [Nevumi](https://github.com/D3SOX/Nevumi). Browser pages on other origins can't send it `POST` requests, as described in [Network access](server.md#-network-access). Pages on soundcloud.com, where the userscript runs, can't read or change the settings or start a sign-in.
 
 ## 📨 Jobs
 
@@ -63,6 +63,8 @@ Finish the job with `POST /api/job/:id/metadata`:
 
 `GET /api/search?q=…&limit=…&offset=…` searches SoundCloud tracks with the configured account. When `q` is a SoundCloud track link, including an `on.soundcloud.com` share link, the only result is that track. Each result has a `source` hint: `download` for a download the creator enabled, `gate` when the listing links a supported gate, and `none` otherwise. A track marked `none` can still have a gate behind a short link, which sc-gate-dl finds when the job starts.
 
+`GET /api/playlist?url=…` returns a playlist or album: its `title`, `url`, `uploader`, `trackCount` and its tracks as `results`, in the same form as search results. Tracks SoundCloud doesn't return, such as private ones, are left out of `results`. `POST /api/job` answers a playlist link with a 400 that has its `playlistUrl`.
+
 `GET /api/artwork?url=…` returns a result's cover, so clients never contact SoundCloud themselves. It only fetches from SoundCloud's image CDN.
 
 ## 📋 Endpoints
@@ -82,7 +84,14 @@ Finish the job with `POST /api/job/:id/metadata`:
 | `GET /api/job/:id/artwork`, `GET /api/job/:id/existing-artwork` | The covers for the tag review |
 | `GET /api/job/:id/file` | Download the finished file |
 | `POST /api/job/:id/cancel` | Cancel the job and close its browser |
+| `POST /api/job/:id/soundcloud-cleanup` | Undo what this job's gate did on SoundCloud: unfollow the users it followed, and remove the account's like, repost and comments on the track. Answers like `POST /api/soundcloud/cleanup`, with `unfollowsSkipped: true` when the server could not tell whom the gate followed. Fails without changing anything when another SoundCloud account is signed in than the one the gate ran on |
 | `POST /api/soundcloud/cleanup` | Undo the gate actions on the SoundCloud account |
+| `GET /api/playlist` | [A playlist's tracks](#-search-and-artwork) |
+| `GET /api/history`, `DELETE /api/history?id=…` | Finished downloads, newest first; `DELETE` without `id` clears the list |
+| `GET /api/settings`, `PUT /api/settings` | The `.env` settings the Web UI edits, with their `fields`. `PUT` takes `{ "KEY": value }` for any of them; an empty string clears a key, and `null` keeps a proxy. Proxy values are never returned |
+| `GET /api/logins` | Whether the SoundCloud and Spotify logins work, and the sign-in that is open |
+| `POST /api/logins/:provider` | Sign in to `soundcloud` or `spotify` in a browser on the server. Answers 202 at once; poll `GET /api/logins` until `signingIn` is `null` |
+| `GET /api/last-crash` | Why the server last crashed, once, then `{ "crash": null }` |
 | `POST /api/logins/initialize` | Refresh the gate browser's SoundCloud session (and load existing `spotify-cookies.json`), as **Initialize logins** in the Web UI does |
 
 ---

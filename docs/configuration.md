@@ -6,7 +6,7 @@
 - [📡 Server](#-server)
 - [💾 `config.json`](#-configjson)
 
-All settings go in `.env`, which you create from [`.env.example`](../.env.example). Settings marked "server" apply to the API that `bun webui` and `bun run serve` start. The CLI also reads `config.json` for the answers it would otherwise ask for.
+All settings go in `.env`, which you create from [`.env.example`](../.env.example). The Web UI's **Settings** edits some of them, as described in [Usage](usage.md#-web-ui). A variable set in the environment, such as a systemd unit's `Environment=`, wins over `.env` when the server starts. Settings marked "server" apply to the API that `bun webui` and `bun run serve` start. The CLI also reads `config.json` for the answers it would otherwise ask for.
 
 ## 🚪 Gates and accounts
 
@@ -51,6 +51,8 @@ All settings go in `.env`, which you create from [`.env.example`](../.env.exampl
 | `SC_GATE_DL_ALLOWED_ORIGINS` | Comma-separated extra origins allowed to send `POST` requests, for example a reverse proxy's address for the Web UI. |
 | `SC_GATE_DL_DELETE_AFTER_DOWNLOAD` | `true` deletes a finished file once its download has been fully transferred. Interrupted or failed transfers keep the file for a retry. |
 | `SC_GATE_DL_LIBRARY_DIR` | Folder in your music library for [library jobs](api.md#-jobs), for example `/home/YOUR_USER/Music/SoundCloud`. |
+| `SC_GATE_DL_KEEP_HISTORY` | `false` (or `0`, `no`, `off`) stops adding finished downloads to the Web UI's **History**. Earlier entries stay until you clear them there. |
+| `SC_GATE_DL_HISTORY_FILE` | Where the history is kept (default `data/download-history.json`). |
 
 ## 💾 `config.json`
 

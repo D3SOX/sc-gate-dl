@@ -323,3 +323,107 @@ describe('SoundcloudClient.checkLogin', () => {
 		}
 	});
 });
+
+describe('SoundcloudClient.cleanupTrack', () => {
+	function clientWith(followings: { id: number; username: string }[]) {
+		const deleted: string[] = [];
+		const api = {
+			getV2: async (endpoint: string) => {
+				if (endpoint === 'me') return { id: 1 };
+				if (endpoint === 'users/1/followings')
+					return { collection: followings };
+				if (endpoint === 'users/1/comments') {
+					return {
+						collection: [
+							{ id: 30, track_id: 20 },
+							{ id: 31, track_id: 99 },
+						],
+					};
+				}
+				return { collection: [] };
+			},
+			getURL: async () => undefined,
+			deleteV2: async (endpoint: string) => {
+				// This account never reposted the track.
+				if (endpoint === 'me/track_reposts/20') {
+					throw new Error('Status code 404');
+				}
+				deleted.push(endpoint);
+				return '';
+			},
+		};
+		const tracks = {
+			get: async () => ({ id: 20, title: 'Song', user: { id: 7 } }),
+		};
+		const client = new SoundcloudClient({
+			credentials: { clientId: 'id', oauthToken: 'token' },
+		});
+		(
+			client as unknown as {
+				soundcloud: { api: typeof api; tracks: typeof tracks };
+			}
+		).soundcloud = { api, tracks };
+		return { client, deleted };
+	}
+
+	test('unfollows only whom the gate followed, and undoes this track', async () => {
+		const { client, deleted } = clientWith([
+			{ id: 5, username: 'followed before' },
+			{ id: 7, username: 'uploader' },
+			{ id: 8, username: 'gate extra' },
+			{ id: 9, username: 'followed after the gate' },
+		]);
+		const log = spyOn(console, 'log').mockImplementation(() => {});
+		try {
+			expect(
+				await client.cleanupTrack('https://soundcloud.com/a/song', {
+					accountId: '1',
+					followed: new Set([7, 8]),
+				}),
+			).toEqual({
+				unfollowed: 2,
+				unliked: 1,
+				deletedComments: 1,
+				deletedReposts: 0,
+				failed: 0,
+				firstError: null,
+				unfollowsSkipped: false,
+			});
+		} finally {
+			log.mockRestore();
+		}
+		expect(deleted).toEqual([
+			'me/followings/7',
+			'me/followings/8',
+			'users/1/track_likes/20',
+			'comments/30',
+		]);
+	});
+
+	test('unfollows nobody when whom the gate followed is unknown', async () => {
+		const { client, deleted } = clientWith([{ id: 7, username: 'uploader' }]);
+		const log = spyOn(console, 'log').mockImplementation(() => {});
+		try {
+			expect(
+				await client.cleanupTrack('https://soundcloud.com/a/song', {
+					accountId: null,
+					followed: null,
+				}),
+			).toMatchObject({ unfollowed: 0, unliked: 1, unfollowsSkipped: true });
+		} finally {
+			log.mockRestore();
+		}
+		expect(deleted.some((e) => e.startsWith('me/followings'))).toBe(false);
+	});
+
+	test('touches nothing when the gate ran on another account', async () => {
+		const { client, deleted } = clientWith([{ id: 7, username: 'uploader' }]);
+		await expect(
+			client.cleanupTrack('https://soundcloud.com/a/song', {
+				accountId: '2',
+				followed: new Set([7]),
+			}),
+		).rejects.toThrow('another SoundCloud account');
+		expect(deleted).toEqual([]);
+	});
+});

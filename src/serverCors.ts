@@ -1,7 +1,11 @@
-const DEFAULT_ALLOWED_ORIGINS = new Set([
+const SOUNDCLOUD_ORIGINS = new Set([
 	'https://soundcloud.com',
 	'https://www.soundcloud.com',
 	'https://m.soundcloud.com',
+]);
+
+const DEFAULT_ALLOWED_ORIGINS = new Set([
+	...SOUNDCLOUD_ORIGINS,
 	'http://localhost:4321',
 	'http://127.0.0.1:4321',
 	'http://localhost:3000',
@@ -57,4 +61,14 @@ export function isForbiddenCrossOriginRequest(req: Request): boolean {
 		origin !== new URL(req.url).origin &&
 		!isAllowedCorsOrigin(req.url, origin)
 	);
+}
+
+/**
+ * The userscript runs on SoundCloud's pages, so they may start downloads.
+ * Settings and sign-ins are for the Web UI: a script on soundcloud.com must
+ * not point the gate browser at its own proxy.
+ */
+export function isSoundcloudPageRequest(req: Request): boolean {
+	const origin = req.headers.get('Origin');
+	return origin !== null && SOUNDCLOUD_ORIGINS.has(origin);
 }

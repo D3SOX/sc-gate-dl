@@ -1,7 +1,16 @@
-import type { SoundcloudTrack, SoundcloudTrackSearch } from 'soundcloud.ts';
+import type {
+	SoundcloudPlaylist,
+	SoundcloudTrack,
+	SoundcloudTrackSearch,
+} from 'soundcloud.ts';
 import type { SoundcloudClient } from './soundcloud';
 import { isSoundcloudDownloadEnabled } from './soundcloudDownload';
-import type { SearchResponse, SearchResult, SearchSource } from './types';
+import type {
+	PlaylistResponse,
+	SearchResponse,
+	SearchResult,
+	SearchSource,
+} from './types';
 import {
 	extractGateUrl,
 	getDefaultMetadata,
@@ -86,6 +95,34 @@ export function isSoundcloudTrackUrl(url: string): boolean {
 		!PROFILE_PAGES.has(track ?? '') &&
 		(secret === undefined || (secret.startsWith('s-') && rest.length === 0))
 	);
+}
+
+/** True for `/artist/sets/name` playlist and album links, private ones too. */
+export function isSoundcloudPlaylistUrl(url: string): boolean {
+	const [artist, sets, name, secret, ...rest] = new URL(url).pathname
+		.split('/')
+		.filter(Boolean);
+	return (
+		Boolean(artist && name) &&
+		sets === 'sets' &&
+		(secret === undefined || (secret.startsWith('s-') && rest.length === 0))
+	);
+}
+
+/** A playlist's tracks as search results; ones the API left out are skipped. */
+export function toPlaylistResponse(
+	playlist: SoundcloudPlaylist,
+): PlaylistResponse {
+	const tracks = playlist.tracks.filter((track) =>
+		Boolean(track?.permalink_url && track.title && track.user),
+	);
+	return {
+		title: playlist.title,
+		url: playlist.permalink_url,
+		uploader: playlist.user.username,
+		trackCount: playlist.track_count ?? playlist.tracks.length,
+		results: tracks.map(toSearchResult),
+	};
 }
 
 /**

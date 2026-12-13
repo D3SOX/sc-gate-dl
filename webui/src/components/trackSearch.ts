@@ -10,6 +10,21 @@ export function isTrackUrlInput(value: string): boolean {
 	return /^https?:\/\//i.test(value.trim());
 }
 
+/** A `soundcloud.com/artist/sets/name` playlist or album link. */
+export function isPlaylistUrlInput(value: string): boolean {
+	try {
+		const url = new URL(value.trim());
+		const [artist, sets, name] = url.pathname.split('/').filter(Boolean);
+		return (
+			/^((www|m)\.)?soundcloud\.com$/i.test(url.hostname) &&
+			Boolean(artist && name) &&
+			sets === 'sets'
+		);
+	} catch {
+		return false;
+	}
+}
+
 /** `m:ss`, or `h:mm:ss` for mixes. */
 export function formatDuration(ms: number): string {
 	const totalSeconds = Math.round(ms / 1000);
