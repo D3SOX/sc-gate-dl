@@ -604,6 +604,12 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 	};
 	/** Set once a browser gate is about to run, until its follows are recorded. */
 	let gateBaseline: AccountFollowings | null | undefined;
+	const finishGateAttempt = async () => {
+		if (gateBaseline === undefined) return;
+		const before = gateBaseline;
+		gateBaseline = undefined;
+		await recordGateFollows(jobId, before);
+	};
 
 	try {
 		throwIfCancelled();
@@ -822,6 +828,10 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			}
 		}
 
+		// Before the job reports how the gate ended: once it does, the user may
+		// follow someone, and that must not count as the gate's.
+		await finishGateAttempt();
+
 		if (jobStore.isCancelled(jobId)) {
 			return;
 		}
@@ -829,12 +839,6 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		if (!downloadFilename) {
 			jobStore.setError(jobId, 'Download failed - no file received');
 			return;
-		}
-		// Before the job is ready, so its cleanup sees this attempt's follows.
-		if (gateBaseline !== undefined) {
-			const before = gateBaseline;
-			gateBaseline = undefined;
-			await recordGateFollows(jobId, before);
 		}
 
 		// A retry must not finalize the output of an earlier failed attempt.
@@ -929,6 +933,8 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		}
 		jobStore.updateProgress(jobId, 'ready', 'Ready for metadata editing', 100);
 	} catch (error) {
+		// A failed or cancelled gate may have followed someone too.
+		await finishGateAttempt();
 		if (jobStore.isCancelled(jobId)) {
 			// The cancel endpoint publishes the terminal state after this task has
 			// released the serial queue slot.
@@ -938,10 +944,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			error instanceof Error ? error.message : 'Unknown error occurred';
 		jobStore.setError(jobId, message);
 	} finally {
-		// A failed or cancelled gate may have followed someone too.
-		if (gateBaseline !== undefined) {
-			await recordGateFollows(jobId, gateBaseline);
-		}
+		await finishGateAttempt();
 		await closeJobDownloader(jobId);
 		if (jobStore.isCancelled(jobId)) {
 			await cleanupCancelledJobDownloads(jobId);
