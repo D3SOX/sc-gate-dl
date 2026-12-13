@@ -16,6 +16,7 @@ import {
 	fetchProxy,
 	fetchSoundcloudClientId,
 	findFirefox,
+	firefoxCommand,
 	firefoxProfileRoot,
 	installedWindowsFirefox,
 	readFirefoxCookies,
@@ -341,4 +342,26 @@ test('the client id lookup uses an HTTP proxy but not a SOCKS one', () => {
 		undefined,
 	);
 	expect(fetchProxy({})).toBe(undefined);
+});
+
+test('on Windows Firefox waits for the browser, not just its launcher', () => {
+	expect(
+		firefoxCommand('firefox.exe', 'C:\\p', ['https://x'], 'win32'),
+	).toEqual([
+		'firefox.exe',
+		'--new-instance',
+		'--no-remote',
+		'--wait-for-browser',
+		'--profile',
+		'C:\\p',
+		'https://x',
+	]);
+	expect(firefoxCommand('firefox', '/p', ['https://x'], 'linux')).toEqual([
+		'firefox',
+		'--new-instance',
+		'--no-remote',
+		'--profile',
+		'/p',
+		'https://x',
+	]);
 });
