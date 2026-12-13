@@ -8,6 +8,7 @@ import {
 import {
 	createFirefoxProfile,
 	findFirefox,
+	firefoxCommand,
 	hasExited,
 	removeTemporaryProfile,
 	stopFirefox,
@@ -234,18 +235,13 @@ export async function repostInFirefox(
 	try {
 		await writeFirefoxCookies(firefox, profile, cookies);
 		firefoxProcess = Bun.spawn(
-			[
-				firefox,
-				'--new-instance',
-				'--no-remote',
-				'--profile',
-				profile,
+			firefoxCommand(firefox, profile, [
 				'--width',
 				'1440',
 				'--height',
 				'900',
 				trackUrl,
-			],
+			]),
 			{
 				// Firefox only joins the accessibility bus when asked to.
 				env: { ...process.env, GNOME_ACCESSIBILITY: '1' },

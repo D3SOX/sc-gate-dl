@@ -56,6 +56,8 @@ describe('SoundcloudClient.cleanup', () => {
 				unliked: 2,
 				deletedComments: 2,
 				deletedReposts: 2,
+				failed: 0,
+				firstError: null,
 			});
 		} finally {
 			console.log = originalLog;
@@ -105,7 +107,11 @@ describe('SoundcloudClient.cleanup errors', () => {
 		console.log = (...args: unknown[]) => lines.push(args.join(' '));
 		console.error = (...args: unknown[]) => lines.push(args.join(' '));
 		try {
-			expect((await client.cleanup(false))?.deletedReposts).toBe(2);
+			expect(await client.cleanup(false)).toMatchObject({
+				deletedReposts: 2,
+				failed: 1,
+				firstError: 'Status code 500',
+			});
 		} finally {
 			console.log = originalLog;
 			console.error = originalError;
@@ -113,6 +119,78 @@ describe('SoundcloudClient.cleanup errors', () => {
 		expect(lines).toContain('✓ Deleted repost 40');
 		expect(lines).toContain('✓ Deleted repost 41 (already gone)');
 		expect(lines).toContain('✗ Failed to delete repost 42: Status code 500');
+	});
+});
+
+describe('SoundcloudClient.cleanup when DataDome refuses Bun', () => {
+	test('sends a refused delete again the way Chrome does, and reports what still fails', async () => {
+		const pages: Record<string, Page> = {
+			'users/1/followings': { collection: [{ id: 10, username: 'a' }] },
+			'users/1/likes': { collection: [{ track: { id: 20, title: 't' } }] },
+			'users/1/comments': { collection: [{ id: 30 }] },
+			'me/track_reposts/ids': { collection: [40] },
+		};
+		const api = {
+			getV2: async (endpoint: string) =>
+				endpoint === 'me' ? { id: 1 } : pages[endpoint],
+			getURL: async () => undefined,
+			deleteV2: async () => {
+				throw new Error('Status code 403');
+			},
+		};
+		const client = new SoundcloudClient({
+			credentials: { clientId: 'id', oauthToken: 'token' },
+		});
+		const resent: string[] = [];
+		Object.assign(client as unknown as Record<string, unknown>, {
+			soundcloud: { api },
+			chromeTlsMutate: async (method: string, endpoint: string) => {
+				resent.push(`${method} ${endpoint}`);
+				if (endpoint.startsWith('me/followings')) {
+					return { status: 204, body: '' };
+				}
+				if (endpoint.startsWith('comments')) return { status: 404, body: '' };
+				if (endpoint.startsWith('me/track_reposts')) {
+					return {
+						status: 0,
+						body: 'curl: (28) Operation timed out after 30001 milliseconds',
+					};
+				}
+				return {
+					status: 403,
+					body: '{"url":"https://geo.captcha-delivery.com/captcha/?initialCid=x"}',
+				};
+			},
+		});
+
+		const originalLog = console.log;
+		const originalError = console.error;
+		console.log = () => {};
+		const errors: string[] = [];
+		console.error = (...args: unknown[]) => errors.push(args.join(' '));
+		try {
+			const result = await client.cleanup(false);
+			expect(result).toMatchObject({
+				unfollowed: 1,
+				unliked: 0,
+				deletedComments: 1,
+				deletedReposts: 0,
+				failed: 2,
+			});
+			expect(result?.firstError).toContain('DataDome');
+			expect(errors.at(-1)).toBe(
+				'✗ Failed to delete repost 40: SoundCloud did not answer: curl: (28) Operation timed out after 30001 milliseconds',
+			);
+		} finally {
+			console.log = originalLog;
+			console.error = originalError;
+		}
+		expect(resent).toEqual([
+			'DELETE me/followings/10',
+			'DELETE users/1/track_likes/20',
+			'DELETE comments/30',
+			'DELETE me/track_reposts/40',
+		]);
 	});
 });
 

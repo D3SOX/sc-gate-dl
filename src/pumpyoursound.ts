@@ -154,6 +154,26 @@ async function fetchText(url: string, cancel?: AbortSignal): Promise<string> {
 }
 
 /**
+ * MediaFire answers a deleted file, or a link with a wrong file key, with a
+ * 404 (`error.php?errno=320`), whatever the name part of the link says.
+ */
+async function readMediafirePage(
+	url: string,
+	read: (url: string) => Promise<string>,
+): Promise<string> {
+	try {
+		return await read(url);
+	} catch (error) {
+		if (error instanceof Error && /\(404\)$/.test(error.message)) {
+			throw new Error(
+				`MediaFire no longer has the file this gate links (HTTP 404), so the uploader probably deleted it: ${url}`,
+			);
+		}
+		throw error;
+	}
+}
+
+/**
  * Some fangates link a Google Doc (with the real link inside) or a MediaFire
  * page instead of the file. Follows those to something the downloaders take.
  */
@@ -179,7 +199,9 @@ export async function resolvePumpyoursoundFileLink(
 			continue;
 		}
 		if (MEDIAFIRE_FILE_RE.test(current)) {
-			const direct = findMediafireDirectUrl(await read(current));
+			const direct = findMediafireDirectUrl(
+				await readMediafirePage(current, read),
+			);
 			if (!direct) {
 				throw new Error(
 					`PumpYourSound download link is a MediaFire page without a download link: ${current}`,

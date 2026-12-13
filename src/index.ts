@@ -59,7 +59,7 @@ import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
 import { RUN_ID_ENV, type RunLog, startRunLog } from './runLog';
 import { searchSoundcloud } from './search';
-import { SoundcloudClient } from './soundcloud';
+import { type CleanupResult, SoundcloudClient } from './soundcloud';
 import { tokenAccount } from './soundcloudAuth';
 import { checkCreatorDownload } from './soundcloudDownload';
 import { soundcloudSessionFromFirefox } from './soundcloudLogin';
@@ -992,17 +992,23 @@ async function cleanupAccount(context: RunContext): Promise<void> {
 	// The browserless paths never touch the SoundCloud account (Hypeddit's HTTP
 	// path only declares the gates as skipped).
 	if (!context.usedBrowser) return;
+	let result: CleanupResult | undefined;
 	if (context.args.yes) {
-		await context.soundcloudClient.cleanup(false);
+		result = await context.soundcloudClient.cleanup(false);
 	} else if (context.config) {
 		if (context.config.cleanupSoundCloudAccount) {
-			await context.soundcloudClient.cleanup(false);
+			result = await context.soundcloudClient.cleanup(false);
 		}
 	} else if (mode.interactive) {
-		await context.soundcloudClient.cleanup();
+		result = await context.soundcloudClient.cleanup();
 	} else {
 		console.warn(
 			`${c.yellow(symbols.warn)} Skipped the SoundCloud account cleanup: nobody can confirm it here. Fix: add --yes, or set "cleanupSoundCloudAccount" in config.json.`,
+		);
+	}
+	if (result?.failed) {
+		console.warn(
+			`${c.yellow(symbols.warn)} SoundCloud refused ${result.failed} cleanup item${result.failed === 1 ? '' : 's'}: ${result.firstError}`,
 		);
 	}
 	// In the menu, the next track starts with a clean account.

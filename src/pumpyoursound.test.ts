@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { classifyError } from './cliErrors';
 import {
 	findFileLinkInText,
 	findMediafireDirectUrl,
@@ -93,6 +94,19 @@ describe('resolvePumpyoursoundFileLink', () => {
 				async () => 'Thanks for downloading! https://instagram.com/artist',
 			),
 		).rejects.toThrow('Google Doc without a file link');
+	});
+
+	test('says when MediaFire no longer has the file', async () => {
+		// Gate 240088 links a MediaFire file that is gone.
+		const gone =
+			'https://www.mediafire.com/file/cftbb966129rei2/TAY+TRAI+CHI+TRANG+2025+-+HUNG+BEA+x+MC+DIOR+REMIX.mp3/file';
+		const failure = resolvePumpyoursoundFileLink(gone, async (url) => {
+			throw new Error(`Fetching ${url} failed (404)`);
+		});
+		await expect(failure).rejects.toThrow(
+			`MediaFire no longer has the file this gate links (HTTP 404), so the uploader probably deleted it: ${gone}`,
+		);
+		expect(classifyError(await failure.catch((e) => e)).code).toBe('NOT_FOUND');
 	});
 
 	test('finds file links in free text', () => {

@@ -697,6 +697,18 @@ export default function App() {
 				);
 			}
 
+			if (data.failed > 0) {
+				toast.warning(
+					`SoundCloud refused ${data.failed} item${data.failed === 1 ? '' : 's'}`,
+					{
+						id: toastId,
+						description: [...parts, data.firstError].join('. '),
+						duration: 12_000,
+					},
+				);
+				return;
+			}
+
 			const description =
 				parts.length > 0 ? parts.join(', ') : 'Nothing needed cleaning up.';
 
