@@ -79,6 +79,17 @@ function isNotFound(error: unknown): boolean {
 	return error instanceof Error && /^Status code 404$/.test(error.message);
 }
 
+/** What an account cleanup did, and how many items SoundCloud refused. */
+export interface CleanupResult {
+	unfollowed: number;
+	unliked: number;
+	deletedComments: number;
+	deletedReposts: number;
+	failed: number;
+	/** Why the first refused item failed. */
+	firstError: string | null;
+}
+
 export class SoundcloudClient {
 	private soundcloud: Soundcloud;
 	private readonly clientId: string;
@@ -733,15 +744,7 @@ export class SoundcloudClient {
 		return { buffer: Bun.concatArrayBuffers(chunks), fileName };
 	}
 
-	async cleanup(prompt = true): Promise<
-		| {
-				unfollowed: number;
-				unliked: number;
-				deletedComments: number;
-				deletedReposts: number;
-		  }
-		| undefined
-	> {
+	async cleanup(prompt = true): Promise<CleanupResult | undefined> {
 		if (prompt) {
 			const cleanupSoundcloudConfirm = await confirm({
 				message:
@@ -761,23 +764,101 @@ export class SoundcloudClient {
 			);
 		}
 		const meId = this.getMeId(me);
+		const failures: string[] = [];
 
-		const unfollowed = await this.unfollowAllUsers(meId);
-		const unliked = await this.unlikeAllTracks(meId);
-		const deletedComments = await this.deleteAllComments(meId);
-		const deletedReposts = await this.deleteAllReposts();
+		const following = await this.getAllFollowedUsers(meId);
+		const unfollowed = await this.deleteEach(
+			{ items: 'users to unfollow', verb: 'unfollow', done: 'Unfollowed' },
+			following.map((user) => ({
+				endpoint: `me/followings/${user.id}`,
+				label: `${user.username} (${user.id})`,
+			})),
+			failures,
+		);
+		const likes = await this.getAllLikedTracks(meId);
+		const unliked = await this.deleteEach(
+			{ items: 'tracks to unlike', verb: 'unlike', done: 'Unliked' },
+			likes.map((track) => ({
+				endpoint: `users/${meId}/track_likes/${track.id}`,
+				label: `${track.title} (${track.id})`,
+			})),
+			failures,
+		);
+		const comments = await this.paginateCollection<{ id: number }>(
+			`users/${meId}/comments`,
+			{ limit: 200, offset: 0 },
+		);
+		const deletedComments = await this.deleteEach(
+			{
+				items: 'comments to delete',
+				verb: 'delete comment',
+				done: 'Deleted comment',
+			},
+			comments.map((comment) => ({
+				endpoint: `comments/${comment.id}`,
+				label: String(comment.id),
+			})),
+			failures,
+		);
+		const reposts = await this.paginateCollection<number>(
+			'me/track_reposts/ids',
+			{ limit: 200, offset: 0 },
+		);
+		const deletedReposts = await this.deleteEach(
+			{
+				items: 'reposts to delete',
+				verb: 'delete repost',
+				done: 'Deleted repost',
+			},
+			reposts.map((repost) => ({
+				endpoint: `me/track_reposts/${repost}`,
+				label: String(repost),
+			})),
+			failures,
+		);
 
 		return {
 			unfollowed,
 			unliked,
 			deletedComments,
 			deletedReposts,
+			failed: failures.length,
+			firstError: failures[0] ?? null,
 		};
+	}
+
+	/** Deletes each item, logs how it went and adds failures to [failures]. */
+	private async deleteEach(
+		what: { items: string; verb: string; done: string },
+		items: { endpoint: string; label: string }[],
+		failures: string[],
+	): Promise<number> {
+		if (!items.length) {
+			console.log(`No ${what.items}`);
+			return 0;
+		}
+		console.log(`Found ${items.length} ${what.items}`);
+
+		let count = 0;
+		for (const item of items) {
+			try {
+				const note = await this.deleteIfPresent(item.endpoint);
+				console.log(`✓ ${what.done} ${item.label}${note}`);
+				count++;
+			} catch (error) {
+				const message = errorMessage(error);
+				console.error(`✗ Failed to ${what.verb} ${item.label}:`, message);
+				failures.push(message);
+			}
+		}
+		return count;
 	}
 
 	/**
 	 * Deletes an account item. A 404 means it is already gone, such as a
-	 * repost of a track its owner removed, which counts as done.
+	 * repost of a track its owner removed, which counts as done. SoundCloud's
+	 * bot shield (DataDome) often refuses Bun's own requests with 403, so
+	 * those are sent again the way Chrome sends them.
 	 */
 	private async deleteIfPresent(endpoint: string): Promise<string> {
 		try {
@@ -785,112 +866,18 @@ export class SoundcloudClient {
 			return '';
 		} catch (error) {
 			if (isNotFound(error)) return ' (already gone)';
-			throw error;
+			if (!/\b403\b/.test(errorMessage(error))) throw error;
 		}
-	}
-
-	private async unfollowAllUsers(meId: string): Promise<number> {
-		const following = await this.getAllFollowedUsers(meId);
-		if (!following.length) {
-			console.log('No users to unfollow');
-			return 0;
-		}
-		console.log(`Found ${following.length} users to unfollow`);
-
-		let count = 0;
-		for (const user of following) {
-			try {
-				const note = await this.deleteIfPresent(`me/followings/${user.id}`);
-				console.log(`✓ Unfollowed ${user.username} (${user.id})${note}`);
-				count++;
-			} catch (error) {
-				console.error(
-					`✗ Failed to unfollow ${user.username} (${user.id}):`,
-					errorMessage(error),
-				);
-			}
-		}
-		return count;
-	}
-
-	private async unlikeAllTracks(meId: string): Promise<number> {
-		const likes = await this.getAllLikedTracks(meId);
-		if (!likes.length) {
-			console.log('No tracks to unlike');
-			return 0;
-		}
-		console.log(`Found ${likes.length} tracks to unlike`);
-
-		let count = 0;
-		for (const track of likes) {
-			try {
-				const note = await this.deleteIfPresent(
-					`users/${meId}/track_likes/${track.id}`,
-				);
-				console.log(`✓ Unliked ${track.title} (${track.id})${note}`);
-				count++;
-			} catch (error) {
-				console.error(
-					`✗ Failed to unlike ${track.title} (${track.id}):`,
-					errorMessage(error),
-				);
-			}
-		}
-		return count;
-	}
-
-	private async deleteAllComments(meId: string): Promise<number> {
-		const comments = await this.paginateCollection<{ id: number }>(
-			`users/${meId}/comments`,
-			{ limit: 200, offset: 0 },
+		const { status, body } = await this.chromeTlsMutate('DELETE', endpoint);
+		if (status >= 200 && status < 300) return '';
+		if (status === 404) return ' (already gone)';
+		const blocked =
+			!!extractCaptchaDeliveryUrl(body) || /you have been blocked/i.test(body);
+		throw new Error(
+			blocked
+				? `SoundCloud's bot protection (DataDome) refused it (HTTP ${status}). Set SC_API_PROXY or CLOAKBROWSER_PROXY to a residential proxy and retry.`
+				: `SoundCloud refused it (HTTP ${status || 'no response'})`,
 		);
-		if (!comments.length) {
-			console.log('No comments to delete');
-			return 0;
-		}
-		console.log(`Found ${comments.length} comments to delete`);
-
-		let count = 0;
-		for (const comment of comments) {
-			try {
-				const note = await this.deleteIfPresent(`comments/${comment.id}`);
-				console.log(`✓ Deleted comment ${comment.id}${note}`);
-				count++;
-			} catch (error) {
-				console.error(
-					`✗ Failed to delete comment ${comment.id}:`,
-					errorMessage(error),
-				);
-			}
-		}
-		return count;
-	}
-
-	private async deleteAllReposts(): Promise<number> {
-		const reposts = await this.paginateCollection<number>(
-			'me/track_reposts/ids',
-			{ limit: 200, offset: 0 },
-		);
-		if (!reposts.length) {
-			console.log('No reposts to delete');
-			return 0;
-		}
-		console.log(`Found ${reposts.length} reposts to delete`);
-
-		let count = 0;
-		for (const repost of reposts) {
-			try {
-				const note = await this.deleteIfPresent(`me/track_reposts/${repost}`);
-				console.log(`✓ Deleted repost ${repost}${note}`);
-				count++;
-			} catch (error) {
-				console.error(
-					`✗ Failed to delete repost ${repost}:`,
-					errorMessage(error),
-				);
-			}
-		}
-		return count;
 	}
 
 	async exportManagedAccountData(): Promise<ManagedAccountExport> {

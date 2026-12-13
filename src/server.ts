@@ -1075,7 +1075,9 @@ const server = Bun.serve({
 		},
 
 		'/api/soundcloud/cleanup': {
-			POST: async () => {
+			POST: async (req) => {
+				// A big account takes longer than idleTimeout to clean up.
+				server.timeout(req, 0);
 				try {
 					const result = await soundcloudClient.cleanup(false);
 					if (!result) {
