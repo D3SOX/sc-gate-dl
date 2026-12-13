@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/D3SOX/sc-gate-dl/tree/master/docs
+    about: Installation, configuration, usage and running on a server.
+  - name: Report a security problem
+    url: https://github.com/D3SOX/sc-gate-dl/security/advisories/new
+    about: Privately, not in a public issue.

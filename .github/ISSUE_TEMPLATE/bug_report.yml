@@ -1,0 +1,66 @@
+name: Bug report
+description: A download, a gate, or a part of sc-gate-dl that doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you paste anything, remove tokens, cookies, proxy passwords and your email address. Logs can contain them.
+        Report security problems privately through [Security → Report a vulnerability](https://github.com/D3SOX/sc-gate-dl/security/advisories/new), not here.
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where does it happen?
+      options:
+        - CLI
+        - Web UI
+        - Userscript
+        - HTTP API
+        - bun manage-acc
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `git rev-parse --short HEAD` in your sc-gate-dl folder.
+      placeholder: 6e4e59c
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Arch Linux, Windows 11, macOS 26
+    validations:
+      required: true
+  - type: dropdown
+    id: browser-mode
+    attributes:
+      label: Gate browser
+      options:
+        - Headless
+        - Xvfb
+        - Headed
+        - Not about a gate
+  - type: input
+    id: link
+    attributes:
+      label: SoundCloud link
+      description: The track or playlist that fails, if it is about a download.
+      placeholder: https://soundcloud.com/artist/track
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The lines around the error. The CLI writes each run to `logs/last-run.log`; the server prints to its terminal or `journalctl --user -u sc-gate-app`.
+        Remove tokens, cookies, proxies and your email first.
+      render: text
