@@ -1833,7 +1833,10 @@ const server = Bun.serve({
 				try {
 					const result = await soundcloudClient.cleanupTrack(
 						job.soundcloudUrl,
-						(await gateFollowsOfJob.get(job.id)) ?? null,
+						{
+							accountId: followingsBeforeJob.get(job.id)?.accountId ?? null,
+							followed: (await gateFollowsOfJob.get(job.id))?.ids ?? null,
+						},
 					);
 					return jsonResponse({ success: true, ...result });
 				} catch (error) {

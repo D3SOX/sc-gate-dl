@@ -84,7 +84,7 @@ Finish the job with `POST /api/job/:id/metadata`:
 | `GET /api/job/:id/artwork`, `GET /api/job/:id/existing-artwork` | The covers for the tag review |
 | `GET /api/job/:id/file` | Download the finished file |
 | `POST /api/job/:id/cancel` | Cancel the job and close its browser |
-| `POST /api/job/:id/soundcloud-cleanup` | Undo what this job's gate did on SoundCloud: unfollow the users it followed, and remove the account's like, repost and comments on the track. Answers like `POST /api/soundcloud/cleanup`, with `unfollowsSkipped: true` when the server could not tell whom the gate followed, for example after signing in to another account |
+| `POST /api/job/:id/soundcloud-cleanup` | Undo what this job's gate did on SoundCloud: unfollow the users it followed, and remove the account's like, repost and comments on the track. Answers like `POST /api/soundcloud/cleanup`, with `unfollowsSkipped: true` when the server could not tell whom the gate followed. Fails without changing anything when another SoundCloud account is signed in than the one the gate ran on |
 | `POST /api/soundcloud/cleanup` | Undo the gate actions on the SoundCloud account |
 | `GET /api/playlist` | [A playlist's tracks](#-search-and-artwork) |
 | `GET /api/history`, `DELETE /api/history?id=…` | Finished downloads, newest first; `DELETE` without `id` clears the list |

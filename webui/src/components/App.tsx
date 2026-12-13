@@ -1609,12 +1609,15 @@ export default function App() {
 			}
 			const result = data as CleanupResult;
 			const summary = cleanupSummary(result);
+			const skipped = result.unfollowsSkipped
+				? 'Nobody was unfollowed: the server could not tell whom this gate followed.'
+				: null;
 			if (result.failed) {
 				toast.warning(
 					`SoundCloud refused ${result.failed} item${result.failed === 1 ? '' : 's'}`,
 					{
 						id: toastId,
-						description: [summary, result.firstError]
+						description: [summary, result.firstError, skipped]
 							.filter(Boolean)
 							.join('. '),
 						duration: 12_000,
@@ -1625,12 +1628,7 @@ export default function App() {
 			}
 			toast.success('Gate undone on SoundCloud', {
 				id: toastId,
-				description: [
-					summary ?? 'Nothing was left to undo.',
-					result.unfollowsSkipped
-						? 'Nobody was unfollowed: the server could not tell whom this gate followed.'
-						: null,
-				]
+				description: [summary ?? 'Nothing was left to undo.', skipped]
 					.filter(Boolean)
 					.join('. '),
 			});

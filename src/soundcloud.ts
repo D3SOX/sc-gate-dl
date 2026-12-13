@@ -853,25 +853,28 @@ export class SoundcloudClient {
 	}
 
 	/**
-	 * Undoes what a gate did for one track: unfollows [gateFollowed], the
-	 * users its gate made this account follow, and removes the account's like,
-	 * repost and comments on the track. Without [gateFollowed], or when it
-	 * belongs to another account, nobody is unfollowed.
+	 * Undoes what a gate did for one track: unfollows the users the gate made
+	 * this account follow, and removes the account's like, repost and comments
+	 * on the track. Without [gate].followed nobody is unfollowed. Refuses to
+	 * touch an account other than the one the gate ran on.
 	 */
 	async cleanupTrack(
 		trackUrl: string,
-		gateFollowed: AccountFollowings | null,
+		gate: { accountId: string | null; followed: Set<number> | null },
 	): Promise<CleanupResult> {
 		const me = await this.getMe();
 		const meId = this.getMeId(me);
+		if (gate.accountId !== null && gate.accountId !== meId) {
+			throw new Error(
+				'This download ran on another SoundCloud account than the one signed in now, so it was not undone.',
+			);
+		}
 		const track = await this.getTrack(trackUrl);
 		const failures: string[] = [];
 
-		const added = gateFollowed?.accountId === meId ? gateFollowed.ids : null;
+		const added = gate.followed;
 		if (!added) {
-			console.log(
-				'Not unfollowing anyone: whom this gate followed for this account is unknown',
-			);
+			console.log('Not unfollowing anyone: whom this gate followed is unknown');
 		}
 		const following = added ? await this.getAllFollowedUsers(meId) : [];
 		const unfollowed = await this.deleteEach(
