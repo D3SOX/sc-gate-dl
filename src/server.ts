@@ -586,24 +586,25 @@ async function rememberFollowings(jobId: string): Promise<void> {
 	}
 }
 
-/** Notes whom the gate followed, comparing with the followings before it ran. */
-function recordGateFollows(jobId: string): void {
+/**
+ * Notes whom the gate followed, comparing with the followings before it ran.
+ * The job waits for it: the queue runs one job at a time, so the next gate
+ * cannot add a following before this read.
+ */
+function recordGateFollows(jobId: string): Promise<AccountFollowings | null> {
 	const before = followingsBeforeJob.get(jobId);
-	gateFollowsOfJob.set(
-		jobId,
-		before
-			? readFollowings().then((after) =>
-					after?.accountId === before.accountId
-						? {
-								accountId: after.accountId,
-								ids: new Set(
-									[...after.ids].filter((id) => !before.ids.has(id)),
-								),
-							}
-						: null,
-				)
-			: Promise.resolve(null),
-	);
+	const added = before
+		? readFollowings().then((after) =>
+				after?.accountId === before.accountId
+					? {
+							accountId: after.accountId,
+							ids: new Set([...after.ids].filter((id) => !before.ids.has(id))),
+						}
+					: null,
+			)
+		: Promise.resolve(null);
+	gateFollowsOfJob.set(jobId, added);
+	return added;
 }
 
 async function runDownloadProcess(jobId: string): Promise<void> {
@@ -839,7 +840,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			jobStore.setError(jobId, 'Download failed - no file received');
 			return;
 		}
-		if (!BROWSERLESS_PROVIDERS.has(provider)) recordGateFollows(jobId);
+		if (!BROWSERLESS_PROVIDERS.has(provider)) await recordGateFollows(jobId);
 
 		// A retry must not finalize the output of an earlier failed attempt.
 		jobStore.update(jobId, {
