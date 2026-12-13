@@ -128,7 +128,7 @@ describe('SoundcloudClient.cleanup when DataDome refuses Bun', () => {
 			'users/1/followings': { collection: [{ id: 10, username: 'a' }] },
 			'users/1/likes': { collection: [{ track: { id: 20, title: 't' } }] },
 			'users/1/comments': { collection: [{ id: 30 }] },
-			'me/track_reposts/ids': { collection: [] },
+			'me/track_reposts/ids': { collection: [40] },
 		};
 		const api = {
 			getV2: async (endpoint: string) =>
@@ -150,6 +150,12 @@ describe('SoundcloudClient.cleanup when DataDome refuses Bun', () => {
 					return { status: 204, body: '' };
 				}
 				if (endpoint.startsWith('comments')) return { status: 404, body: '' };
+				if (endpoint.startsWith('me/track_reposts')) {
+					return {
+						status: 0,
+						body: 'curl: (28) Operation timed out after 30001 milliseconds',
+					};
+				}
 				return {
 					status: 403,
 					body: '{"url":"https://geo.captcha-delivery.com/captcha/?initialCid=x"}',
@@ -160,16 +166,21 @@ describe('SoundcloudClient.cleanup when DataDome refuses Bun', () => {
 		const originalLog = console.log;
 		const originalError = console.error;
 		console.log = () => {};
-		console.error = () => {};
+		const errors: string[] = [];
+		console.error = (...args: unknown[]) => errors.push(args.join(' '));
 		try {
 			const result = await client.cleanup(false);
 			expect(result).toMatchObject({
 				unfollowed: 1,
 				unliked: 0,
 				deletedComments: 1,
-				failed: 1,
+				deletedReposts: 0,
+				failed: 2,
 			});
 			expect(result?.firstError).toContain('DataDome');
+			expect(errors.at(-1)).toBe(
+				'✗ Failed to delete repost 40: SoundCloud did not answer: curl: (28) Operation timed out after 30001 milliseconds',
+			);
 		} finally {
 			console.log = originalLog;
 			console.error = originalError;
@@ -178,6 +189,7 @@ describe('SoundcloudClient.cleanup when DataDome refuses Bun', () => {
 			'DELETE me/followings/10',
 			'DELETE users/1/track_likes/20',
 			'DELETE comments/30',
+			'DELETE me/track_reposts/40',
 		]);
 	});
 });

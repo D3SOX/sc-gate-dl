@@ -166,13 +166,16 @@ export class SoundcloudClient {
 		process.env.SC_OAUTH_TOKEN = token;
 	}
 
-	/** Chrome-TLS curl with argv + optional stdin; never throws on non-zero exit. */
+	/**
+	 * Chrome-TLS curl with argv + optional stdin; never throws on non-zero exit.
+	 * Like the Bun fallback, it gives up after 30 s instead of waiting forever.
+	 */
 	private async runCurl(
 		curlBin: string,
 		args: string[],
 		stdin?: string,
 	): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-		const proc = Bun.spawn([curlBin, ...args], {
+		const proc = Bun.spawn([curlBin, '--max-time', '30', ...args], {
 			stdin: stdin !== undefined ? new Response(stdin) : 'ignore',
 			stdout: 'pipe',
 			stderr: 'pipe',
@@ -876,7 +879,9 @@ export class SoundcloudClient {
 		throw new Error(
 			blocked
 				? `SoundCloud's bot protection (DataDome) refused it (HTTP ${status}). Set SC_API_PROXY or CLOAKBROWSER_PROXY to a residential proxy and retry.`
-				: `SoundCloud refused it (HTTP ${status || 'no response'})`,
+				: status
+					? `SoundCloud refused it (HTTP ${status})`
+					: `SoundCloud did not answer: ${body.slice(0, 200) || 'curl failed'}`,
 		);
 	}
 
