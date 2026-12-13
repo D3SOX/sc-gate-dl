@@ -605,7 +605,8 @@ export default function App() {
 	const artworkInputRef = useRef<HTMLInputElement>(null);
 	const soundcloudInputRef = useRef<HTMLInputElement>(null);
 	const cleanupToastShownRef = useRef(false);
-	const playlistRequestRef = useRef(0);
+	/** Counts searches and playlist loads; only the latest may show its results. */
+	const searchRequestRef = useRef(0);
 	const reviewTagsRef = useRef(true);
 	const browserViewAutoClosedRef = useRef(false);
 	const browserViewAutoOpenedRef = useRef(false);
@@ -1035,8 +1036,8 @@ export default function App() {
 
 	/** Lists a playlist's tracks where search results go, to pick one. */
 	const showPlaylist = useCallback(async (url: string, query: string) => {
-		const request = ++playlistRequestRef.current;
-		const current = () => playlistRequestRef.current === request;
+		const request = ++searchRequestRef.current;
+		const current = () => searchRequestRef.current === request;
 		setSearchLoading('new');
 		setJob((prev) => ({ ...prev, error: null }));
 		try {
@@ -1142,6 +1143,10 @@ export default function App() {
 	);
 
 	const runSearch = async (query: string, offset = 0) => {
+		// More results belong to the search shown; a new search replaces it.
+		const request =
+			offset > 0 ? searchRequestRef.current : ++searchRequestRef.current;
+		const current = () => searchRequestRef.current === request;
 		setSearchLoading(offset > 0 ? 'more' : 'new');
 		setJob((prev) => ({ ...prev, error: null }));
 
@@ -1155,6 +1160,7 @@ export default function App() {
 			}
 
 			const page = data as SearchResponse;
+			if (!current()) return;
 			setSearch((prev) => {
 				if (offset > 0) {
 					// The search was cleared while more results loaded.
@@ -1168,13 +1174,14 @@ export default function App() {
 				return { query, results: page.results, nextOffset: page.nextOffset };
 			});
 		} catch (err) {
+			if (!current()) return;
 			setJob((prev) => ({
 				...prev,
 				error:
 					err instanceof Error ? err.message : 'The request failed. Try again.',
 			}));
 		} finally {
-			setSearchLoading(null);
+			if (current()) setSearchLoading(null);
 		}
 	};
 
@@ -1198,8 +1205,8 @@ export default function App() {
 	};
 
 	const clearSearch = () => {
-		// A playlist still loading must not bring the results back.
-		playlistRequestRef.current++;
+		// A search or playlist still loading must not bring the results back.
+		searchRequestRef.current++;
 		setSearchLoading(null);
 		setSearch(null);
 		setSoundcloudUrl('');

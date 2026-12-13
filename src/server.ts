@@ -27,6 +27,7 @@ import { DroploudDownloader } from './droploud';
 import { resolveGateIdentityEnv, setEnvValues } from './envFile';
 import { FangateDownloader } from './fangate';
 import { findFirefox, firefoxDisabled } from './firefoxLogin';
+import { addGateFollows, type GateFollows } from './gateFollows';
 import { GaterushDownloader } from './gaterush';
 import {
 	checkSoundcloudLogin,
@@ -549,14 +550,13 @@ function serializeTrack(track: SoundcloudTrack): Job['track'] {
 /** Sources fetched without touching the SoundCloud account. */
 const BROWSERLESS_PROVIDERS = new Set(['bandcamp', 'soundcloud', 'direct']);
 
-/** The account's followings before each job's gate ran; null when unreadable. */
-const followingsBeforeJob = new Map<string, AccountFollowings | null>();
 /**
- * The users each job's gate made the account follow, read once the gate is
- * done, so undoing one track never unfollows what another gate or the user
- * followed later.
+ * The account each job's gates ran on and the users they made it follow,
+ * across every attempt. `followed` is null when an attempt could not tell.
+ * Undoing one track uses it, so it never unfollows what the user or another
+ * gate followed.
  */
-const gateFollowsOfJob = new Map<string, Promise<AccountFollowings | null>>();
+const gateFollowsOfJob = new Map<string, GateFollows>();
 
 /** The account's followings, or null when SoundCloud does not answer within 15 s. */
 async function readFollowings(): Promise<AccountFollowings | null> {
@@ -577,34 +577,20 @@ async function readFollowings(): Promise<AccountFollowings | null> {
 	return followings;
 }
 
-/** Reads the followings once per job, before its first gate attempt. */
-async function rememberFollowings(jobId: string): Promise<void> {
-	if (followingsBeforeJob.has(jobId)) return;
-	const followings = await readFollowings();
-	if (!followingsBeforeJob.has(jobId)) {
-		followingsBeforeJob.set(jobId, followings);
-	}
-}
-
 /**
- * Notes whom the gate followed, comparing with the followings before it ran.
- * The job waits for it: the queue runs one job at a time, so the next gate
- * cannot add a following before this read.
+ * Adds whom this attempt's gate followed, comparing with [before], read just
+ * before it ran. The job waits for it: the queue runs one job at a time, so
+ * the next gate cannot add a following before this read.
  */
-function recordGateFollows(jobId: string): Promise<AccountFollowings | null> {
-	const before = followingsBeforeJob.get(jobId);
-	const added = before
-		? readFollowings().then((after) =>
-				after?.accountId === before.accountId
-					? {
-							accountId: after.accountId,
-							ids: new Set([...after.ids].filter((id) => !before.ids.has(id))),
-						}
-					: null,
-			)
-		: Promise.resolve(null);
-	gateFollowsOfJob.set(jobId, added);
-	return added;
+async function recordGateFollows(
+	jobId: string,
+	before: AccountFollowings | null,
+): Promise<void> {
+	const after = before ? await readFollowings() : null;
+	gateFollowsOfJob.set(
+		jobId,
+		addGateFollows(gateFollowsOfJob.get(jobId), before, after),
+	);
 }
 
 async function runDownloadProcess(jobId: string): Promise<void> {
@@ -616,6 +602,8 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			throw new Error('Download cancelled');
 		}
 	};
+	/** Set once a browser gate is about to run, until its follows are recorded. */
+	let gateBaseline: AccountFollowings | null | undefined;
 
 	try {
 		throwIfCancelled();
@@ -625,7 +613,9 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			'Resolving download source...',
 			0,
 		);
-		const followings = rememberFollowings(jobId);
+		// Each attempt reads its own baseline, so follows made between a failed
+		// attempt and its retry are never taken for the gate's.
+		const baseline = readFollowings();
 		const resolved = await resolveGateUrlOrFollow(job.gateUrl);
 		throwIfCancelled();
 		if (!resolved) {
@@ -638,7 +628,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		const { url: downloadSourceUrl, provider } = resolved;
 		// Read before a gate follows anyone; it ran while the link resolved.
 		if (!BROWSERLESS_PROVIDERS.has(provider)) {
-			await followings;
+			gateBaseline = await baseline;
 			throwIfCancelled();
 		}
 
@@ -840,7 +830,12 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			jobStore.setError(jobId, 'Download failed - no file received');
 			return;
 		}
-		if (!BROWSERLESS_PROVIDERS.has(provider)) await recordGateFollows(jobId);
+		// Before the job is ready, so its cleanup sees this attempt's follows.
+		if (gateBaseline !== undefined) {
+			const before = gateBaseline;
+			gateBaseline = undefined;
+			await recordGateFollows(jobId, before);
+		}
 
 		// A retry must not finalize the output of an earlier failed attempt.
 		jobStore.update(jobId, {
@@ -943,6 +938,10 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			error instanceof Error ? error.message : 'Unknown error occurred';
 		jobStore.setError(jobId, message);
 	} finally {
+		// A failed or cancelled gate may have followed someone too.
+		if (gateBaseline !== undefined) {
+			await recordGateFollows(jobId, gateBaseline);
+		}
 		await closeJobDownloader(jobId);
 		if (jobStore.isCancelled(jobId)) {
 			await cleanupCancelledJobDownloads(jobId);
@@ -955,10 +954,8 @@ const JOB_RETENTION_MS = 24 * 60 * 60 * 1000;
 setInterval(
 	() => {
 		jobStore.cleanup(JOB_RETENTION_MS);
-		for (const jobId of followingsBeforeJob.keys()) {
-			if (jobStore.get(jobId)) continue;
-			followingsBeforeJob.delete(jobId);
-			gateFollowsOfJob.delete(jobId);
+		for (const jobId of gateFollowsOfJob.keys()) {
+			if (!jobStore.get(jobId)) gateFollowsOfJob.delete(jobId);
 		}
 	},
 	60 * 60 * 1000,
@@ -1831,11 +1828,12 @@ const server = Bun.serve({
 				}
 				server.timeout(req, 0);
 				try {
+					const gate = gateFollowsOfJob.get(job.id);
 					const result = await soundcloudClient.cleanupTrack(
 						job.soundcloudUrl,
 						{
-							accountId: followingsBeforeJob.get(job.id)?.accountId ?? null,
-							followed: (await gateFollowsOfJob.get(job.id))?.ids ?? null,
+							accountId: gate?.accountId ?? null,
+							followed: gate?.followed ?? null,
 						},
 					);
 					return jsonResponse({ success: true, ...result });
