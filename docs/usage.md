@@ -120,13 +120,22 @@ bun webui
 
 Once Astro is up, it prints its address, usually [`http://localhost:4321`](http://localhost:4321). If the gate browser's SoundCloud session expires later, choose **Initialize logins** from the menu next to the title to refresh it without restarting. `bun webui` runs Astro's dev server. For a production build, which you want on a server, use `bun run serve` as described in [Running on a server](server.md).
 
-You can paste a SoundCloud URL or type search terms to search SoundCloud with your account. In the results, a **Free download** badge marks a track the creator made downloadable on SoundCloud, and a **Gate** badge marks a track whose listing links a supported gate. Tracks without a badge can still hide a gate behind a short link, which sc-gate-dl checks when the job starts. When it finds no gate, you can paste a gate or direct file link, or download the SoundCloud stream with yt-dlp.
+You can paste a SoundCloud URL or type search terms to search SoundCloud with your account. A playlist or album link lists its tracks, so you can pick one. In the results, a **Free download** badge marks a track the creator made downloadable on SoundCloud, and a **Gate** badge marks a track whose listing links a supported gate. Tracks without a badge can still hide a gate behind a short link, which sc-gate-dl checks when the job starts. When it finds no gate, you can paste a gate or direct file link, or download the SoundCloud stream with yt-dlp.
 
 Links can start a job directly. `?url=` (or `?soundcloudUrl=`) sets the track, `outputFormat` the format (`mp3-320`, `m4a-aac`, `flac` or `original`), and `browserMode` the gate browser (`headless`, `xvfb` or `headed`):
 
 ```text
 http://localhost:4321/?url=https://soundcloud.com/artist/track&outputFormat=mp3-320
 ```
+
+After a gate ran in the browser, **Undo this gate on SoundCloud** on the finished screen unfollows the users that gate followed and removes your like, repost and comments on that track. The rest of the account stays as it is. **Clean up SoundCloud** in the menu undoes everything on the account instead.
+
+The menu next to the title also has:
+
+- **History**, a list of finished, failed and cancelled downloads that you can search, download again or clear. The server keeps it in `data/download-history.json`.
+- **Settings**, which shows whether the server's SoundCloud and Spotify logins work and signs in to them again in a browser on the server, which you can watch in the [browser view](server.md#-using-the-browser-view). It also edits the gate details, social handles, bitrate, proxies, the GPU switch and the history in `.env`. The next download uses the new values, without a restart. Proxy values never reach the browser. The library folder is not among these settings, so nobody with the Web UI can choose where the server writes files.
+
+If the server crashed and its service restarted it, the next page that opens says why.
 
 FLAC output keeps lossless sources lossless. Converting a lossy source to FLAC only changes the container and doesn't bring back the lost quality.
 

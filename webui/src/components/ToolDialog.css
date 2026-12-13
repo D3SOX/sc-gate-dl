@@ -1,0 +1,219 @@
+.tool-dialog {
+	width: min(36rem, calc(100vw - 2 * var(--space-md)));
+	max-height: min(48rem, calc(100dvh - 2 * var(--space-md)));
+	/* The global reset zeroes the margin that centres modal dialogs. */
+	margin: auto;
+	padding: 0;
+	color: var(--type);
+	background: var(--surface-raised);
+	border: 1px solid var(--rule);
+	border-radius: var(--radius);
+	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+}
+
+.tool-dialog[open] {
+	display: flex;
+	flex-direction: column;
+}
+
+.tool-dialog::backdrop {
+	background: rgb(0 0 0 / 60%);
+}
+
+.tool-dialog-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-md);
+	padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-lg);
+	border-bottom: 1px solid var(--hairline);
+}
+
+.tool-dialog-title {
+	font-size: 1.125rem;
+	font-weight: 700;
+}
+
+.tool-dialog-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-xl);
+	min-height: 0;
+	padding: var(--space-lg);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.tool-dialog-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--space-sm);
+	padding: var(--space-md) var(--space-lg);
+	border-top: 1px solid var(--hairline);
+}
+
+.tool-dialog-footer-note {
+	flex: 1 1 12rem;
+	font-size: 0.875rem;
+	color: var(--type-soft);
+}
+
+.tool-section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-md);
+	min-width: 0;
+	padding: 0;
+	border: 0;
+}
+
+.tool-groups {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-xl);
+}
+
+/* A legend is no flex item, so the section's gap skips it. */
+legend.tool-section-title {
+	margin-bottom: var(--space-md);
+}
+
+.tool-section-title {
+	padding: 0;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--type-soft);
+}
+
+.tool-status {
+	color: var(--type-soft);
+}
+
+/* Accounts */
+.account-list {
+	list-style: none;
+	border-top: 1px solid var(--hairline);
+}
+
+.account {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-sm) var(--space-md);
+	padding-block: var(--space-sm);
+	border-bottom: 1px solid var(--hairline);
+}
+
+.account-info {
+	display: flex;
+	flex: 1 1 10rem;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.account-name {
+	font-weight: 500;
+}
+
+.account-state {
+	font-size: 0.875rem;
+	color: var(--type-soft);
+}
+
+.account-state.is-ok {
+	color: var(--success);
+}
+
+.account-state.is-bad {
+	color: var(--warning);
+}
+
+/* A saved proxy: its value stays on the server. */
+.secret-row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-sm);
+}
+
+.secret-row > input {
+	flex: 1;
+	min-width: 0;
+}
+
+/* History */
+/* Also a .field, for the input styles, but in a row. */
+.history-filters.field {
+	flex-flow: row wrap;
+	gap: var(--space-sm);
+}
+
+.history-filters > input {
+	flex: 1 1 12rem;
+}
+
+.history-filters > select {
+	flex: 1 1 8rem;
+}
+
+.history-list {
+	list-style: none;
+	border-top: 1px solid var(--hairline);
+}
+
+.history-entry {
+	display: flex;
+	align-items: center;
+	gap: var(--space-md);
+	padding: var(--space-sm) 0;
+	border-bottom: 1px solid var(--hairline);
+}
+
+.history-entry-info {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.history-entry-title {
+	display: -webkit-box;
+	overflow: hidden;
+	font-weight: 500;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+}
+
+.history-entry-title a {
+	color: inherit;
+	text-decoration: none;
+}
+
+.history-entry-title a:hover {
+	text-decoration: underline;
+}
+
+.history-entry-meta {
+	font-size: 0.875rem;
+	color: var(--type-soft);
+	overflow-wrap: anywhere;
+}
+
+.history-entry-meta .is-error {
+	color: var(--error);
+}
+
+.history-entry-meta .is-cancelled {
+	color: var(--warning);
+}
+
+.history-entry-actions {
+	display: flex;
+	flex: none;
+}

@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import type { SoundcloudTrack } from 'soundcloud.ts';
+import type { SoundcloudPlaylist, SoundcloudTrack } from 'soundcloud.ts';
 import {
+	isSoundcloudPlaylistUrl,
 	isSoundcloudTrackUrl,
 	MAX_SEARCH_LIMIT,
 	parseArtworkUrl,
 	parseSearchQuery,
 	searchSoundcloud,
+	toPlaylistResponse,
 	toSearchResponse,
 	toSearchResult,
 } from './search';
@@ -224,6 +226,45 @@ describe('isSoundcloudTrackUrl', () => {
 				false,
 			);
 		}
+	});
+});
+
+describe('isSoundcloudPlaylistUrl', () => {
+	test('accepts public and private playlist links', () => {
+		expect(isSoundcloudPlaylistUrl('https://soundcloud.com/a/sets/x')).toBe(
+			true,
+		);
+		expect(
+			isSoundcloudPlaylistUrl('https://soundcloud.com/a/sets/x/s-AbC'),
+		).toBe(true);
+	});
+
+	test('rejects tracks and profile pages', () => {
+		for (const path of ['a', 'a/sets', 'a/track', 'a/sets/x/likes']) {
+			expect(isSoundcloudPlaylistUrl(`https://soundcloud.com/${path}`)).toBe(
+				false,
+			);
+		}
+	});
+});
+
+describe('toPlaylistResponse', () => {
+	test('lists the tracks SoundCloud returned in full', () => {
+		const playlist = {
+			title: 'Free DLs',
+			permalink_url: 'https://soundcloud.com/a/sets/free',
+			user: { username: 'curator' },
+			track_count: 3,
+			// A private or removed track comes back without its details.
+			tracks: [track(), { id: 43 }, track({ id: 44, title: 'Other' })],
+		} as unknown as SoundcloudPlaylist;
+		const response = toPlaylistResponse(playlist);
+		expect(response).toMatchObject({
+			title: 'Free DLs',
+			uploader: 'curator',
+			trackCount: 3,
+		});
+		expect(response.results.map((result) => result.id)).toEqual([42, 44]);
 	});
 });
 

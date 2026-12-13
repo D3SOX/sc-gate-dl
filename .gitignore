@@ -50,3 +50,6 @@ exports
 # local debug
 scripts
 *.mhtml
+
+# download history and crash notes
+/data/

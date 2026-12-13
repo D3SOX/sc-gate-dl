@@ -79,6 +79,16 @@ export interface SearchResponse {
 	nextOffset: number | null;
 }
 
+/** `GET /api/playlist`: a SoundCloud playlist or album and its tracks. */
+export interface PlaylistResponse {
+	title: string;
+	url: string;
+	uploader: string;
+	/** Tracks SoundCloud lists, including private or removed ones not in [results]. */
+	trackCount: number;
+	results: SearchResult[];
+}
+
 // Job system types for Web UI
 export type JobStage =
 	| 'pending'
@@ -184,4 +194,41 @@ export interface Job {
 	error: string | null;
 	createdAt: Date;
 	updatedAt: Date;
+}
+
+/** A `.env` setting the Web UI's Settings can change (`GET /api/settings`). */
+export interface SettingField {
+	key: string;
+	group: 'gate' | 'handles' | 'audio' | 'network' | 'history';
+	label: string;
+	kind: 'text' | 'email' | 'proxy' | 'switch' | 'bitrate';
+	hint?: string;
+	placeholder?: string;
+	/** A switch's state while the key is unset. */
+	defaultOn?: boolean;
+	/** Needed before a gate can run. */
+	required?: boolean;
+}
+
+/** A setting's current value. A proxy's value is never sent, only whether it is set. */
+export interface SettingValue {
+	key: string;
+	value: string | boolean | null;
+	set: boolean;
+}
+
+export type HistoryStatus = 'ready' | 'error' | 'cancelled';
+
+/** A finished download in `GET /api/history`. */
+export interface HistoryEntry {
+	/** The job's id; a job that finishes again replaces its entry. */
+	id: string;
+	soundcloudUrl: string;
+	title: string | null;
+	artist: string | null;
+	artworkUrl: string | null;
+	status: HistoryStatus;
+	error: string | null;
+	/** ISO time the job finished. */
+	finishedAt: string;
 }

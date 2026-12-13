@@ -9,19 +9,31 @@ import { BackyardmixDownloader } from './backyardmix';
 import type { BandcampGateOptions } from './bandcampGate';
 import { isXvfbSupported } from './browserLaunch';
 import { attachmentContentDisposition } from './contentDisposition';
+import { takeCrashReport, writeCrashReport } from './crashReport';
 import { DirectDownloader } from './directDownload';
 import { cleanupCancelledDownloadArtifacts } from './downloadCleanup';
 import { DownloadgaterDownloader } from './downloadgater';
+import {
+	DownloadHistory,
+	type HistoryEntry,
+	historyEnabledFromEnv,
+} from './downloadHistory';
 import { renameDownloadFileExclusive } from './downloadRename';
 import {
 	deleteAfterDownloadEnabled,
 	streamWithSuccessfulDownloadCleanup,
 } from './downloadRetention';
 import { DroploudDownloader } from './droploud';
-import { resolveGateIdentityEnv } from './envFile';
+import { resolveGateIdentityEnv, setEnvValues } from './envFile';
 import { FangateDownloader } from './fangate';
 import { findFirefox, firefoxDisabled } from './firefoxLogin';
 import { GaterushDownloader } from './gaterush';
+import {
+	checkSoundcloudLogin,
+	checkSpotifyCookies,
+	type LoginProvider,
+	runGuidedLogin,
+} from './guidedLogin';
 import { HypedditDownloader } from './hypeddit';
 import { HypedditHttpDownloader } from './hypedditHttp';
 import {
@@ -34,11 +46,23 @@ import { jobStore } from './jobStore';
 import { libraryDirFromEnv, moveIntoLibrary } from './libraryDestination';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
-import { parseArtworkUrl, parseSearchQuery, searchSoundcloud } from './search';
+import {
+	isSoundcloudPlaylistUrl,
+	parseArtworkUrl,
+	parseSearchQuery,
+	searchSoundcloud,
+	toPlaylistResponse,
+} from './search';
 import {
 	isAllowedCorsOrigin,
 	isForbiddenCrossOriginRequest,
+	isSoundcloudPageRequest,
 } from './serverCors';
+import {
+	parseSettingsUpdate,
+	SETTING_FIELDS,
+	settingsView,
+} from './serverSettings';
 import { SoundcloudClient } from './soundcloud';
 import { checkCreatorDownload } from './soundcloudDownload';
 import {
@@ -92,13 +116,24 @@ function getOptionalEnv(name: string): string | undefined {
 	return process.env[name] || undefined;
 }
 
-const SC_COMMENT = getRequiredEnv('SC_COMMENT');
-if (SC_COMMENT.trim().length < 2) {
+if (getRequiredEnv('SC_COMMENT').trim().length < 2) {
 	throw new Error(
 		'SC_COMMENT must be at least 2 characters (Droploud disables Connect otherwise).',
 	);
 }
-const { name: GATE_NAME, email: GATE_EMAIL } = await resolveGateIdentityEnv();
+// Renames legacy keys in .env once. The gates read the values when they run,
+// so changes saved in the Web UI's Settings apply to the next download.
+await resolveGateIdentityEnv();
+
+/** Name, email and comment for the gates, as they are set right now. */
+function gateDetails(): { name?: string; email?: string; comment: string } {
+	const env = process.env;
+	return {
+		name: env.GATE_NAME || env.HYPEDDIT_NAME || undefined,
+		email: env.GATE_EMAIL || env.HYPEDDIT_EMAIL || undefined,
+		comment: env.SC_COMMENT ?? '',
+	};
+}
 const BROWSER_VIEW_URL = getOptionalEnv('BROWSER_VIEW_URL');
 const DELETE_AFTER_DOWNLOAD = deleteAfterDownloadEnabled(
 	process.env.SC_GATE_DL_DELETE_AFTER_DOWNLOAD,
@@ -112,8 +147,22 @@ void serverVersion();
 const REVIEW_TAGS = reviewTagsFromEnv();
 /** Initialize logins runs one at a time; see its route. */
 let loginsInitializing = false;
+/** The account sign-in that is open, and how the last one ended. */
+let signingIn: LoginProvider | null = null;
+let lastSignIn: {
+	provider: LoginProvider;
+	ok: boolean;
+	message: string;
+} | null = null;
+/** The last checked login states, answered while a sign-in is open. */
+let loginStates: {
+	soundcloud: Awaited<ReturnType<typeof checkSoundcloudLogin>>;
+	spotify: Awaited<ReturnType<typeof checkSpotifyCookies>>;
+} | null = null;
 
-const soundcloudClient = new SoundcloudClient();
+/** Replaced after a SoundCloud sign-in in Settings, so it uses the new login. */
+let soundcloudClient = new SoundcloudClient();
+const downloadHistory = new DownloadHistory();
 const audioProcessor = new AudioProcessor(
 	ffmpegBin,
 	ffprobeBin,
@@ -497,6 +546,35 @@ function serializeTrack(track: SoundcloudTrack): Job['track'] {
 	};
 }
 
+/** Sources fetched without touching the SoundCloud account. */
+const BROWSERLESS_PROVIDERS = new Set(['bandcamp', 'soundcloud', 'direct']);
+
+/**
+ * Whom the account followed before each job's gate ran, so cleaning up one
+ * track unfollows only the users that gate added. Null when reading it failed.
+ */
+const followedBeforeJob = new Map<string, Set<number> | null>();
+
+/** Reads the followings once per job, giving up after 15 s. */
+async function rememberFollowings(jobId: string): Promise<void> {
+	if (followedBeforeJob.has(jobId)) return;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const ids = await Promise.race([
+		soundcloudClient.followingIds().catch((error) => {
+			console.warn(
+				'Could not read the SoundCloud followings:',
+				error instanceof Error ? error.message : error,
+			);
+			return null;
+		}),
+		new Promise<null>((resolve) => {
+			timer = setTimeout(() => resolve(null), 15_000);
+		}),
+	]);
+	clearTimeout(timer);
+	if (!followedBeforeJob.has(jobId)) followedBeforeJob.set(jobId, ids);
+}
+
 async function runDownloadProcess(jobId: string): Promise<void> {
 	const job = jobStore.get(jobId);
 	if (!job?.gateUrl) return;
@@ -515,6 +593,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			'Resolving download source...',
 			0,
 		);
+		const followings = rememberFollowings(jobId);
 		const resolved = await resolveGateUrlOrFollow(job.gateUrl);
 		throwIfCancelled();
 		if (!resolved) {
@@ -525,6 +604,11 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			jobStore.update(jobId, { gateUrl: resolved.url });
 		}
 		const { url: downloadSourceUrl, provider } = resolved;
+		// Read before a gate follows anyone; it ran while the link resolved.
+		if (!BROWSERLESS_PROVIDERS.has(provider)) {
+			await followings;
+			throwIfCancelled();
+		}
 
 		const emitProgress = (
 			stage: Job['progress']['stage'],
@@ -550,9 +634,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		};
 
 		const gateConfigBase = {
-			name: GATE_NAME,
-			email: GATE_EMAIL,
-			comment: SC_COMMENT,
+			...gateDetails(),
 			browserMode: job.browserMode,
 		};
 
@@ -837,7 +919,59 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 
 // Finished jobs hold artwork buffers; forget them after a day of inactivity.
 const JOB_RETENTION_MS = 24 * 60 * 60 * 1000;
-setInterval(() => jobStore.cleanup(JOB_RETENTION_MS), 60 * 60 * 1000).unref();
+setInterval(
+	() => {
+		jobStore.cleanup(JOB_RETENTION_MS);
+		for (const jobId of followedBeforeJob.keys()) {
+			if (!jobStore.get(jobId)) followedBeforeJob.delete(jobId);
+		}
+	},
+	60 * 60 * 1000,
+).unref();
+
+/** A finished job as History lists it; lookups that never found a track are left out. */
+function historyEntry(job: Job): HistoryEntry | null {
+	const stage = job.progress.stage;
+	if (
+		!job.track ||
+		(stage !== 'ready' && stage !== 'error' && stage !== 'cancelled')
+	) {
+		return null;
+	}
+	return {
+		id: job.id,
+		soundcloudUrl: job.soundcloudUrl,
+		title: job.track.title,
+		artist: job.defaultMetadata?.artist ?? job.track.user.username,
+		artworkUrl: job.track.artworkUrl ?? job.track.user.avatarUrl ?? null,
+		status: stage,
+		error: stage === 'error' ? (job.error ?? job.progress.message) : null,
+		finishedAt: new Date().toISOString(),
+	};
+}
+
+jobStore.onFinish((job) => {
+	if (!historyEnabledFromEnv()) return;
+	const entry = historyEntry(job);
+	if (!entry) return;
+	downloadHistory.add(entry).catch((error) => {
+		console.error('Could not save the download history:', error);
+	});
+});
+
+/** Settings and sign-ins answer the Web UI and scripts, not SoundCloud's pages. */
+function webUiOnly<R extends Request>(
+	handler: (req: R) => Response | Promise<Response>,
+): (req: R) => Response | Promise<Response> {
+	return (req) =>
+		isSoundcloudPageRequest(req)
+			? jsonResponse({ error: 'Origin not allowed' }, { status: 403 })
+			: handler(req);
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
 const requestAls = new AsyncLocalStorage<Request>();
 
@@ -1018,6 +1152,158 @@ const server = Bun.serve({
 			}),
 		'/api/version': async () => jsonResponse(await serverVersion()),
 
+		/** The .env settings the Web UI edits. Proxy values are never sent. */
+		'/api/settings': {
+			GET: webUiOnly(() =>
+				jsonResponse({
+					fields: SETTING_FIELDS,
+					values: settingsView(process.env),
+				}),
+			),
+			PUT: webUiOnly(async (req) => {
+				const body = await readJsonObject(req);
+				if (body instanceof Response) return body;
+				const parsed = parseSettingsUpdate(body);
+				if ('error' in parsed) {
+					return jsonResponse({ error: parsed.error }, { status: 400 });
+				}
+				try {
+					await setEnvValues('.env', parsed.values);
+				} catch (error) {
+					return jsonResponse(
+						{ error: `Could not save .env: ${errorText(error)}` },
+						{ status: 500 },
+					);
+				}
+				// Gates, proxies and the browser read these when they next run.
+				for (const [key, value] of Object.entries(parsed.values)) {
+					if (value) process.env[key] = value;
+					else delete process.env[key];
+				}
+				if ('SC_GATE_DL_BITRATE' in parsed.values) {
+					audioProcessor.setBitrate(outputBitrateFromEnv());
+				}
+				return jsonResponse({ values: settingsView(process.env) });
+			}),
+		},
+
+		'/api/history': {
+			GET: async () => jsonResponse({ entries: await downloadHistory.list() }),
+			DELETE: async (req) => {
+				const id = new URL(req.url).searchParams.get('id') || undefined;
+				await downloadHistory.remove(id);
+				return jsonResponse({ success: true });
+			},
+		},
+
+		'/api/playlist': {
+			GET: async (req) => {
+				const requested = new URL(req.url).searchParams.get('url')?.trim();
+				if (!requested || validateSoundcloudUrl(requested) !== true) {
+					return jsonResponse(
+						{ error: 'url must be a SoundCloud playlist link' },
+						{ status: 400 },
+					);
+				}
+				try {
+					const url = await resolveSoundcloudUrl(requested);
+					if (!isSoundcloudPlaylistUrl(url)) {
+						return jsonResponse(
+							{
+								error:
+									'Not a playlist or album link (soundcloud.com/artist/sets/name)',
+							},
+							{ status: 400 },
+						);
+					}
+					return jsonResponse(
+						toPlaylistResponse(await soundcloudClient.getPlaylist(url)),
+					);
+				} catch (error) {
+					return jsonResponse(
+						{ error: `Could not load the playlist: ${errorText(error)}` },
+						{ status: 502 },
+					);
+				}
+			},
+		},
+
+		/** Why the server last crashed, once; the Web UI shows it after a restart. */
+		'/api/last-crash': {
+			GET: () => jsonResponse({ crash: takeCrashReport() }),
+		},
+
+		'/api/logins': {
+			GET: async () => {
+				// While a sign-in is open the Web UI polls; keep SoundCloud out of it.
+				if (!signingIn || !loginStates) {
+					const [soundcloud, spotify] = await Promise.all([
+						checkSoundcloudLogin(),
+						checkSpotifyCookies(),
+					]);
+					loginStates = { soundcloud, spotify };
+				}
+				return jsonResponse({
+					...loginStates,
+					signingIn,
+					last: lastSignIn,
+					warning:
+						firefoxDisabled() || findFirefox() ? null : FIREFOX_MISSING_WARNING,
+				});
+			},
+		},
+
+		'/api/logins/:provider': {
+			// Opens the sign-in in a visible browser and answers at once: it can
+			// outlast a request, so the Web UI polls GET /api/logins.
+			POST: webUiOnly(async (req) => {
+				const provider = req.params.provider;
+				if (provider !== 'soundcloud' && provider !== 'spotify') {
+					return jsonResponse({ error: 'Unknown account' }, { status: 404 });
+				}
+				if (signingIn || loginsInitializing) {
+					return jsonResponse(
+						{
+							error:
+								'Finish the sign-in that is already open in the remote browser view first.',
+						},
+						{ status: 409 },
+					);
+				}
+				signingIn = provider;
+				lastSignIn = null;
+				let failure: string | null = null;
+				void runGuidedLogin([provider], {
+					log: (line) => {
+						console.log(line);
+						const failed = /^\w+ login failed: (.*)$/.exec(line);
+						if (failed) failure = failed[1] ?? null;
+					},
+				})
+					.then((done) => {
+						const ok = done.includes(provider);
+						if (ok && provider === 'soundcloud') {
+							soundcloudClient = new SoundcloudClient();
+						}
+						lastSignIn = {
+							provider,
+							ok,
+							message: ok
+								? 'Signed in'
+								: (failure ?? 'The sign-in did not finish.'),
+						};
+					})
+					.catch((error) => {
+						lastSignIn = { provider, ok: false, message: errorText(error) };
+					})
+					.finally(() => {
+						signingIn = null;
+						loginStates = null;
+					});
+				return jsonResponse({ started: true }, { status: 202 });
+			}),
+		},
+
 		'/api/search': {
 			GET: async (req) => {
 				const query = parseSearchQuery(new URL(req.url).searchParams);
@@ -1102,7 +1388,7 @@ const server = Bun.serve({
 			POST: async () => {
 				// A second browser on the same profile cannot start while the
 				// first sign-in still runs.
-				if (loginsInitializing) {
+				if (loginsInitializing || signingIn) {
 					return jsonResponse(
 						{
 							error:
@@ -1117,9 +1403,7 @@ const server = Bun.serve({
 					// Firefox first, so its window is the only one waiting for the user.
 					const signInCookies = (await soundcloudSessionFromFirefox()) ?? [];
 					loginDownloader = new HypedditDownloader({
-						name: GATE_NAME,
-						email: GATE_EMAIL,
-						comment: SC_COMMENT,
+						...gateDetails(),
 						browserMode: 'headed',
 					});
 
@@ -1229,6 +1513,17 @@ const server = Bun.serve({
 									error instanceof Error
 										? error.message
 										: 'Could not resolve the SoundCloud link',
+							},
+							{ status: 400 },
+						);
+					}
+					// The Web UI lists the tracks of a playlist for the user to pick.
+					if (isSoundcloudPlaylistUrl(soundcloudUrl)) {
+						return jsonResponse(
+							{
+								error:
+									'This is a playlist. Pick a track from it, or send a track link.',
+								playlistUrl: soundcloudUrl,
 							},
 							{ status: 400 },
 						);
@@ -1485,6 +1780,26 @@ const server = Bun.serve({
 						},
 						{ status: 500 },
 					);
+				}
+			},
+		},
+
+		/** Undoes what this job's gate did on SoundCloud, for its track only. */
+		'/api/job/:id/soundcloud-cleanup': {
+			POST: async (req) => {
+				const job = jobStore.get(req.params.id);
+				if (!job) {
+					return jsonResponse({ error: 'Job not found' }, { status: 404 });
+				}
+				server.timeout(req, 0);
+				try {
+					const result = await soundcloudClient.cleanupTrack(
+						job.soundcloudUrl,
+						followedBeforeJob.get(job.id) ?? null,
+					);
+					return jsonResponse({ success: true, ...result });
+				} catch (error) {
+					return jsonResponse({ error: errorText(error) }, { status: 500 });
 				}
 			},
 		},
@@ -1984,6 +2299,19 @@ async function shutdown(signal: string): Promise<void> {
 	await closeAllDownloaders();
 	process.exit(0);
 }
+
+// A stray browser promise, such as one for a page closed mid-step, must not
+// end every other download with it.
+process.on('unhandledRejection', (reason) => {
+	console.error('Unhandled rejection, still running:', reason);
+});
+// An exception outside a request leaves the server in an unknown state. Note
+// why, so the Web UI can say so after the service restarts it.
+process.on('uncaughtException', (error) => {
+	console.error('The server crashed:', error);
+	writeCrashReport(error);
+	process.exit(1);
+});
 
 process.on('SIGINT', () => {
 	void shutdown('SIGINT');

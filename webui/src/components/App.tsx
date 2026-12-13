@@ -8,7 +8,9 @@ import {
 	Ellipsis,
 	Eraser,
 	FileCheck,
+	History,
 	ImageUp,
+	ListMusic,
 	LockOpen,
 	LogIn,
 	Monitor,
@@ -17,6 +19,7 @@ import {
 	RotateCcw,
 	Save,
 	Search,
+	Settings,
 	Undo2,
 	X,
 } from 'lucide-react';
@@ -26,6 +29,7 @@ import { previewProcessedFilename } from '../../../src/outputFormat';
 import type {
 	BrowserMode,
 	OutputFormat,
+	PlaylistResponse,
 	SearchResponse,
 	SearchResult,
 } from '../../../src/types';
@@ -46,12 +50,21 @@ import {
 	shouldUseEmbeddedLayout,
 } from './deepLink';
 import { GateAttentionMessage } from './GateAttentionMessage';
+import { HistoryDialog } from './HistoryDialog';
 import { RecordSleeve } from './RecordSleeve';
 import { RemoteBrowserPanel } from './RemoteBrowserPanel';
 import { REMOTE_POINTER_RELEASE_EVENT } from './remoteBrowser';
+import { SettingsDialog } from './SettingsDialog';
+import {
+	type CleanupResult,
+	cleanupSummary,
+	type LoginProvider,
+	type Logins,
+} from './serverTools';
 import {
 	appendSearchResults,
 	formatDuration,
+	isPlaylistUrlInput,
 	isTrackUrlInput,
 	SEARCH_SOURCE_LABELS,
 	searchThumbnailUrl,
@@ -118,6 +131,8 @@ interface SearchState {
 	query: string;
 	results: SearchResult[];
 	nextOffset: number | null;
+	/** Set when the results are a playlist's tracks. */
+	playlist?: Omit<PlaylistResponse, 'results'>;
 }
 
 interface JobState {
@@ -579,6 +594,14 @@ export default function App() {
 	const [searchLoading, setSearchLoading] = useState<'new' | 'more' | null>(
 		null,
 	);
+	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [historyOpen, setHistoryOpen] = useState(false);
+	const [signingIn, setSigningIn] = useState<LoginProvider | null>(null);
+	/** A gate ran in the browser, so it may have followed, liked or reposted. */
+	const [gateTouchedAccount, setGateTouchedAccount] = useState(false);
+	const [trackCleanup, setTrackCleanup] = useState<'idle' | 'working' | 'done'>(
+		'idle',
+	);
 	const artworkInputRef = useRef<HTMLInputElement>(null);
 	const soundcloudInputRef = useRef<HTMLInputElement>(null);
 	const cleanupToastShownRef = useRef(false);
@@ -592,6 +615,24 @@ export default function App() {
 		jobId: null,
 	});
 	const formatPercent = (value?: number) => Math.round(value ?? 0);
+
+	// Told once, by the first page that asks after the service restarted it.
+	useEffect(() => {
+		void fetch(`${API_BASE}/api/last-crash`)
+			.then((response) => (response.ok ? response.json() : null))
+			.then(
+				(data: { crash?: { message: string; at: string } | null } | null) => {
+					const crash = data?.crash;
+					if (!crash) return;
+					const at = new Date(crash.at);
+					toast.warning('The server crashed and was restarted', {
+						description: `${Number.isNaN(at.getTime()) ? '' : `${at.toLocaleString()}: `}${crash.message}. Downloads that were running then stopped.`,
+						duration: Number.POSITIVE_INFINITY,
+					});
+				},
+			)
+			.catch(() => {});
+	}, []);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -677,44 +718,25 @@ export default function App() {
 				);
 			}
 
-			const parts: string[] = [];
-			if (data.unfollowed > 0) {
-				parts.push(
-					`${data.unfollowed} unfollow${data.unfollowed === 1 ? '' : 's'}`,
-				);
-			}
-			if (data.unliked > 0) {
-				parts.push(`${data.unliked} unlike${data.unliked === 1 ? '' : 's'}`);
-			}
-			if (data.deletedComments > 0) {
-				parts.push(
-					`${data.deletedComments} comment${data.deletedComments === 1 ? '' : 's'} deleted`,
-				);
-			}
-			if (data.deletedReposts > 0) {
-				parts.push(
-					`${data.deletedReposts} repost${data.deletedReposts === 1 ? '' : 's'} deleted`,
-				);
-			}
-
-			if (data.failed > 0) {
+			const result = data as CleanupResult;
+			const summary = cleanupSummary(result);
+			if (result.failed) {
 				toast.warning(
-					`SoundCloud refused ${data.failed} item${data.failed === 1 ? '' : 's'}`,
+					`SoundCloud refused ${result.failed} item${result.failed === 1 ? '' : 's'}`,
 					{
 						id: toastId,
-						description: [...parts, data.firstError].join('. '),
+						description: [summary, result.firstError]
+							.filter(Boolean)
+							.join('. '),
 						duration: 12_000,
 					},
 				);
 				return;
 			}
 
-			const description =
-				parts.length > 0 ? parts.join(', ') : 'Nothing needed cleaning up.';
-
 			toast.success('SoundCloud cleaned up', {
 				id: toastId,
-				description,
+				description: summary ?? 'Nothing needed cleaning up.',
 			});
 		} catch (err) {
 			toast.error('Cleanup failed', {
@@ -843,6 +865,7 @@ export default function App() {
 					) {
 						showCleanupSoundcloudToast();
 						cleanupToastShownRef.current = true;
+						setGateTouchedAccount(true);
 					}
 
 					if (progress.stage === 'ready') {
@@ -1009,6 +1032,31 @@ export default function App() {
 		return () => window.removeEventListener('message', onMessage);
 	}, [cancelDownload]);
 
+	/** Lists a playlist's tracks where search results go, to pick one. */
+	const showPlaylist = useCallback(async (url: string, query: string) => {
+		setSearchLoading('new');
+		setJob((prev) => ({ ...prev, error: null }));
+		try {
+			const response = await fetch(
+				`${API_BASE}/api/playlist?${new URLSearchParams({ url })}`,
+			);
+			const data = await response.json();
+			if (!response.ok) {
+				throw new Error(data.error || 'Could not load the playlist.');
+			}
+			const { results, ...playlist } = data as PlaylistResponse;
+			setSearch({ query, results, nextOffset: null, playlist });
+		} catch (err) {
+			setJob((prev) => ({
+				...prev,
+				error:
+					err instanceof Error ? err.message : 'The request failed. Try again.',
+			}));
+		} finally {
+			setSearchLoading(null);
+		}
+	}, []);
+
 	const createJob = useCallback(
 		async (url: string, formatOverride?: OutputFormat) => {
 			const trimmed = url.trim();
@@ -1017,6 +1065,8 @@ export default function App() {
 			const format = formatOverride ?? outputFormat;
 
 			setIsLoading(true);
+			setGateTouchedAccount(false);
+			setTrackCleanup('idle');
 			setJob((prev) => ({ ...prev, warning: null, error: null }));
 
 			try {
@@ -1032,6 +1082,11 @@ export default function App() {
 
 				const data = await response.json();
 
+				// A share link can turn out to be a playlist.
+				if (!response.ok && typeof data.playlistUrl === 'string') {
+					await showPlaylist(data.playlistUrl, trimmed);
+					return;
+				}
 				if (!response.ok) {
 					throw new Error(
 						data.error || 'Could not look up this track. Check the link.',
@@ -1079,7 +1134,7 @@ export default function App() {
 				setIsLoading(false);
 			}
 		},
-		[skipAutomaticGateFetch, outputFormat, startDownload],
+		[skipAutomaticGateFetch, outputFormat, startDownload, showPlaylist],
 	);
 
 	const runSearch = async (query: string, offset = 0) => {
@@ -1123,7 +1178,9 @@ export default function App() {
 	const handleSoundcloudSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
 		const value = soundcloudUrl.trim();
-		if (isTrackUrlInput(value)) {
+		if (isPlaylistUrlInput(value)) {
+			void showPlaylist(value, value);
+		} else if (isTrackUrlInput(value)) {
 			void createJob(value);
 		} else if (value) {
 			void runSearch(value);
@@ -1372,6 +1429,7 @@ export default function App() {
 	const canUndoCleanup =
 		tagCleanup !== null && metadataEquals(metadata, tagCleanup.after);
 	const inputIsTrackUrl = isTrackUrlInput(soundcloudUrl);
+	const inputIsPlaylistUrl = isPlaylistUrlInput(soundcloudUrl);
 	const outputFilenamePreview = job.downloadFilename
 		? previewProcessedFilename(job.downloadFilename, {
 				nameAsArtistTitle,
@@ -1403,6 +1461,8 @@ export default function App() {
 	const phaseIndex = phaseIndexFor(step);
 	const hasFailed = Boolean(job.jobId) && job.progress?.stage === 'error';
 	// Converting the download can fail after the UI reached the save step.
+	/** A download is under way or waits for the user, so History cannot start one. */
+	const jobIsActive = isLoading || (step !== 'url' && step !== 'complete');
 	const showRecovery =
 		(step === 'gate' && !isHandlingGate) ||
 		((step === 'download' || step === 'metadata') && hasFailed);
@@ -1486,6 +1546,8 @@ export default function App() {
 	// Reset and start over
 	const handleReset = () => {
 		cancelRequestedRef.current = false;
+		setGateTouchedAccount(false);
+		setTrackCleanup('idle');
 		notifyParent('new-download');
 		// Return to the last search so another result can be picked.
 		setSoundcloudUrl(search?.query ?? '');
@@ -1517,6 +1579,107 @@ export default function App() {
 		}
 		setBrowserViewOpen(false);
 		setStep('url');
+	};
+
+	/** Undoes this track's gate on SoundCloud: its follows, like, repost and comments. */
+	const cleanupTrack = async () => {
+		const jobId = job.jobId;
+		if (!jobId || trackCleanup === 'working') return;
+		setTrackCleanup('working');
+		const toastId = toast.loading('Undoing the gate on SoundCloud');
+		try {
+			const response = await fetch(
+				`${API_BASE}/api/job/${encodeURIComponent(jobId)}/soundcloud-cleanup`,
+				{ method: 'POST' },
+			);
+			const data = await response.json();
+			if (!response.ok) {
+				throw new Error(data.error || 'The server could not undo the gate.');
+			}
+			const result = data as CleanupResult;
+			const summary = cleanupSummary(result);
+			if (result.failed) {
+				toast.warning(
+					`SoundCloud refused ${result.failed} item${result.failed === 1 ? '' : 's'}`,
+					{
+						id: toastId,
+						description: [summary, result.firstError]
+							.filter(Boolean)
+							.join('. '),
+						duration: 12_000,
+					},
+				);
+				setTrackCleanup('idle');
+				return;
+			}
+			toast.success('Gate undone on SoundCloud', {
+				id: toastId,
+				description: summary ?? 'Nothing was left to undo.',
+			});
+			setTrackCleanup('done');
+		} catch (err) {
+			toast.error('Could not undo the gate', {
+				id: toastId,
+				description:
+					err instanceof Error ? err.message : 'Check the server log.',
+			});
+			setTrackCleanup('idle');
+		}
+	};
+
+	/** Starts a sign-in on the server and waits until it ends. */
+	const signIn = async (provider: LoginProvider) => {
+		const name = provider === 'soundcloud' ? 'SoundCloud' : 'Spotify';
+		setSettingsOpen(false);
+		if (browserViewUrl) setBrowserViewOpen(true);
+		const toastId = toast.loading(`Signing in to ${name}`, {
+			description: browserViewUrl
+				? 'Sign in in the remote browser view.'
+				: 'Sign in in the browser window on the server.',
+		});
+		setSigningIn(provider);
+		try {
+			const response = await fetch(`${API_BASE}/api/logins/${provider}`, {
+				method: 'POST',
+			});
+			if (!response.ok) {
+				const data = await response.json().catch(() => ({}));
+				throw new Error(
+					(data as { error?: string }).error ||
+						'The server could not start the sign-in.',
+				);
+			}
+			let logins: Logins | null = null;
+			let failedPolls = 0;
+			while (!logins || logins.signingIn) {
+				await new Promise((resolve) => setTimeout(resolve, 2000));
+				const poll = await fetch(`${API_BASE}/api/logins`);
+				if (poll.ok) {
+					logins = (await poll.json()) as Logins;
+					failedPolls = 0;
+				} else if (++failedPolls >= 5) {
+					throw new Error('The server stopped answering. Check its log.');
+				}
+			}
+			const last = logins.last;
+			if (last?.provider === provider && last.ok) {
+				toast.success(`Signed in to ${name}`, { id: toastId });
+			} else {
+				toast.error(`${name} sign-in did not finish`, {
+					id: toastId,
+					description: last?.message,
+				});
+			}
+		} catch (err) {
+			toast.error(`${name} sign-in did not finish`, {
+				id: toastId,
+				description:
+					err instanceof Error ? err.message : 'Check the server log.',
+			});
+		} finally {
+			setSigningIn(null);
+			setBrowserViewOpen(false);
+		}
 	};
 
 	const initializeLogins = async () => {
@@ -1606,6 +1769,28 @@ export default function App() {
 			>
 				<p>{CLEANUP_SOUNDCLOUD_DESCRIPTION}</p>
 			</ConfirmDialog>
+			<SettingsDialog
+				open={settingsOpen}
+				apiBase={API_BASE}
+				onClose={() => setSettingsOpen(false)}
+				onSignIn={(provider) => void signIn(provider)}
+				signingIn={signingIn}
+			/>
+			<HistoryDialog
+				open={historyOpen}
+				apiBase={API_BASE}
+				onClose={() => setHistoryOpen(false)}
+				onDownloadAgain={
+					jobIsActive
+						? null
+						: (url) => {
+								setHistoryOpen(false);
+								handleReset();
+								setSoundcloudUrl(url);
+								void createJob(url);
+							}
+				}
+			/>
 			{browserViewUrl ? (
 				<RemoteBrowserPanel
 					open={browserViewOpen}
@@ -1663,6 +1848,34 @@ export default function App() {
 							popover="auto"
 							className="menu"
 						>
+							<button
+								type="button"
+								className="menu-item"
+								onClick={() => {
+									closeServerMenu();
+									setHistoryOpen(true);
+								}}
+							>
+								<History />
+								History
+								<span className="menu-hint">
+									Finished, failed and cancelled downloads.
+								</span>
+							</button>
+							<button
+								type="button"
+								className="menu-item"
+								onClick={() => {
+									closeServerMenu();
+									setSettingsOpen(true);
+								}}
+							>
+								<Settings />
+								Settings
+								<span className="menu-hint">
+									Accounts, gate details, bitrate and proxies.
+								</span>
+							</button>
 							<button
 								type="button"
 								className="menu-item"
@@ -1782,7 +1995,12 @@ export default function App() {
 										) : searchLoading === 'new' ? (
 											<>
 												<span className="spinner" aria-hidden="true" />
-												Searching
+												{inputIsTrackUrl ? 'Loading' : 'Searching'}
+											</>
+										) : inputIsPlaylistUrl ? (
+											<>
+												<ListMusic />
+												Show tracks
 											</>
 										) : inputIsTrackUrl ? (
 											<>
@@ -1852,11 +2070,30 @@ export default function App() {
 					{step === 'url' && search && (
 						<section className="search-results" aria-label="Search results">
 							<div className="search-results-header">
-								<h2 className="step-heading search-results-heading">
-									{search.results.length > 0
-										? `Results for “${search.query}”`
-										: `No tracks found for “${search.query}”`}
-								</h2>
+								{search.playlist ? (
+									<div>
+										<h2 className="step-heading search-results-heading">
+											{search.playlist.title}
+										</h2>
+										<p className="field-hint">
+											{[
+												search.playlist.uploader,
+												`${search.playlist.trackCount} track${search.playlist.trackCount === 1 ? '' : 's'}`,
+												search.playlist.trackCount > search.results.length
+													? `${search.playlist.trackCount - search.results.length} not available`
+													: null,
+											]
+												.filter(Boolean)
+												.join(' · ')}
+										</p>
+									</div>
+								) : (
+									<h2 className="step-heading search-results-heading">
+										{search.results.length > 0
+											? `Results for “${search.query}”`
+											: `No tracks found for “${search.query}”`}
+									</h2>
+								)}
 								<button
 									type="button"
 									className="btn-text"
@@ -1916,7 +2153,9 @@ export default function App() {
 								</ul>
 							) : (
 								<p className="step-text">
-									Try other words, or paste the track link.
+									{search.playlist
+										? 'None of its tracks can be loaded. They may be private or removed.'
+										: 'Try other words, or paste the track link.'}
 								</p>
 							)}
 							{search.nextOffset !== null ? (
@@ -2566,6 +2805,27 @@ export default function App() {
 									Get another track
 								</button>
 							</div>
+							{gateTouchedAccount && trackCleanup !== 'done' ? (
+								<div className="track-cleanup">
+									<button
+										type="button"
+										className="btn-text"
+										disabled={trackCleanup === 'working'}
+										onClick={() => void cleanupTrack()}
+									>
+										{trackCleanup === 'working' ? (
+											<span className="spinner" aria-hidden="true" />
+										) : (
+											<Undo2 />
+										)}
+										Undo this gate on SoundCloud
+									</button>
+									<p className="field-hint">
+										Unfollows whom this gate followed, and removes your like,
+										repost and comments on this track.
+									</p>
+								</div>
+							) : null}
 						</div>
 					)}
 				</div>

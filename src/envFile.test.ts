@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+	formatEnvValue,
 	migrateEnvKeys,
 	resolveGateIdentityEnv,
 	setEnvValues,
@@ -111,6 +112,32 @@ describe('setEnvValues', () => {
 			'value',
 		);
 		expect(await readFile(file, 'utf8')).toBe('A=1\n');
+	});
+
+	test('quotes values so Bun reads them back unchanged', async () => {
+		const values = {
+			PLAIN: 'Great track!',
+			HASH: 'Fire #1',
+			DOLLAR: 'http://user:pa$$word@host:8080',
+			SINGLE: "it's $5",
+			BOTH: `say "it's" now`,
+			EDGES: '  padded  ',
+			EMPTY: '',
+		};
+		await setEnvValues(file, values);
+		const read = Bun.spawnSync([
+			process.execPath,
+			`--env-file=${file}`,
+			'-e',
+			`console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(Object.keys(values))}.map((k) => [k, process.env[k] ?? '']))))`,
+		]);
+		expect(JSON.parse(read.stdout.toString())).toEqual(values);
+		expect(await readFile(file, 'utf8')).toContain('PLAIN=Great track!\n');
+	});
+
+	test('refuses values Bun cannot read back', () => {
+		expect(formatEnvValue('a\\$b')).toBeNull();
+		expect(formatEnvValue(`'"\``)).toBeNull();
 	});
 
 	test('never puts the value in an error message', async () => {

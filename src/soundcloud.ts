@@ -210,6 +210,12 @@ export class SoundcloudClient {
 		);
 	}
 
+	/** A playlist or album, with the details of every track it lists. */
+	async getPlaylist(url: string) {
+		await this.refreshLogin();
+		return this.readQueue.run(() => this.soundcloud.playlists.get(url));
+	}
+
 	/**
 	 * Search is public, so it sends only the client ID. SoundCloud rejects the
 	 * whole request with 401 when the account token has expired.
@@ -830,24 +836,119 @@ export class SoundcloudClient {
 		};
 	}
 
-	/** Deletes each item, logs how it went and adds failures to [failures]. */
+	/** Ids of the users this account follows, to tell later which a gate added. */
+	async followingIds(): Promise<Set<number>> {
+		const me = await this.getMe();
+		const users = await this.getAllFollowedUsers(this.getMeId(me));
+		return new Set(users.map((user) => Number(user.id)));
+	}
+
+	/**
+	 * Undoes what a gate did for one track: unfollows the users followed since
+	 * [followedBefore] was read (only the uploader when it is null), and
+	 * removes this account's like, repost and comments on the track.
+	 */
+	async cleanupTrack(
+		trackUrl: string,
+		followedBefore: Set<number> | null,
+	): Promise<CleanupResult> {
+		const me = await this.getMe();
+		const meId = this.getMeId(me);
+		const track = await this.getTrack(trackUrl);
+		const failures: string[] = [];
+
+		const following = await this.getAllFollowedUsers(meId);
+		const unfollowed = await this.deleteEach(
+			{ items: 'users to unfollow', verb: 'unfollow', done: 'Unfollowed' },
+			following
+				.filter((user) =>
+					followedBefore
+						? !followedBefore.has(Number(user.id))
+						: Number(user.id) === Number(track.user.id),
+				)
+				.map((user) => ({
+					endpoint: `me/followings/${user.id}`,
+					label: `${user.username} (${user.id})`,
+				})),
+			failures,
+		);
+		const unliked = await this.deleteEach(
+			{ items: 'tracks to unlike', verb: 'unlike', done: 'Unliked' },
+			[
+				{
+					endpoint: `users/${meId}/track_likes/${track.id}`,
+					label: `${track.title} (${track.id})`,
+				},
+			],
+			failures,
+			false,
+		);
+		const comments = await this.paginateCollection<{
+			id: number;
+			track_id?: number;
+		}>(`users/${meId}/comments`, { limit: 200, offset: 0 });
+		const deletedComments = await this.deleteEach(
+			{
+				items: 'comments to delete',
+				verb: 'delete comment',
+				done: 'Deleted comment',
+			},
+			comments
+				.filter((comment) => Number(comment.track_id) === Number(track.id))
+				.map((comment) => ({
+					endpoint: `comments/${comment.id}`,
+					label: String(comment.id),
+				})),
+			failures,
+		);
+		const deletedReposts = await this.deleteEach(
+			{
+				items: 'reposts to delete',
+				verb: 'delete repost',
+				done: 'Deleted repost',
+			},
+			[{ endpoint: `me/track_reposts/${track.id}`, label: String(track.id) }],
+			failures,
+			false,
+		);
+
+		return {
+			unfollowed,
+			unliked,
+			deletedComments,
+			deletedReposts,
+			failed: failures.length,
+			firstError: failures[0] ?? null,
+		};
+	}
+
+	/**
+	 * Deletes each item, logs how it went and adds failures to [failures].
+	 * Without [countGone], an item that was already gone is not counted: one
+	 * track's like or repost may never have been there.
+	 */
 	private async deleteEach(
 		what: { items: string; verb: string; done: string },
 		items: { endpoint: string; label: string }[],
 		failures: string[],
+		countGone = true,
 	): Promise<number> {
 		if (!items.length) {
 			console.log(`No ${what.items}`);
 			return 0;
 		}
-		console.log(`Found ${items.length} ${what.items}`);
+		if (countGone) console.log(`Found ${items.length} ${what.items}`);
 
 		let count = 0;
 		for (const item of items) {
 			try {
 				const note = await this.deleteIfPresent(item.endpoint);
-				console.log(`✓ ${what.done} ${item.label}${note}`);
-				count++;
+				if (countGone || !note) {
+					console.log(`✓ ${what.done} ${item.label}${note}`);
+					count++;
+				} else {
+					console.log(`· Nothing to ${what.verb}: ${item.label}`);
+				}
 			} catch (error) {
 				const message = errorMessage(error);
 				console.error(`✗ Failed to ${what.verb} ${item.label}:`, message);

@@ -323,3 +323,94 @@ describe('SoundcloudClient.checkLogin', () => {
 		}
 	});
 });
+
+describe('SoundcloudClient.cleanupTrack', () => {
+	function clientWith(followings: { id: number; username: string }[]) {
+		const deleted: string[] = [];
+		const api = {
+			getV2: async (endpoint: string) => {
+				if (endpoint === 'me') return { id: 1 };
+				if (endpoint === 'users/1/followings')
+					return { collection: followings };
+				if (endpoint === 'users/1/comments') {
+					return {
+						collection: [
+							{ id: 30, track_id: 20 },
+							{ id: 31, track_id: 99 },
+						],
+					};
+				}
+				return { collection: [] };
+			},
+			getURL: async () => undefined,
+			deleteV2: async (endpoint: string) => {
+				// This account never reposted the track.
+				if (endpoint === 'me/track_reposts/20') {
+					throw new Error('Status code 404');
+				}
+				deleted.push(endpoint);
+				return '';
+			},
+		};
+		const tracks = {
+			get: async () => ({ id: 20, title: 'Song', user: { id: 7 } }),
+		};
+		const client = new SoundcloudClient({
+			credentials: { clientId: 'id', oauthToken: 'token' },
+		});
+		(
+			client as unknown as {
+				soundcloud: { api: typeof api; tracks: typeof tracks };
+			}
+		).soundcloud = { api, tracks };
+		return { client, deleted };
+	}
+
+	test('undoes only what came after the snapshot, on this track', async () => {
+		const { client, deleted } = clientWith([
+			{ id: 5, username: 'followed before' },
+			{ id: 7, username: 'uploader' },
+			{ id: 8, username: 'gate extra' },
+		]);
+		const log = spyOn(console, 'log').mockImplementation(() => {});
+		try {
+			expect(
+				await client.cleanupTrack(
+					'https://soundcloud.com/a/song',
+					new Set([5]),
+				),
+			).toEqual({
+				unfollowed: 2,
+				unliked: 1,
+				deletedComments: 1,
+				deletedReposts: 0,
+				failed: 0,
+				firstError: null,
+			});
+		} finally {
+			log.mockRestore();
+		}
+		expect(deleted).toEqual([
+			'me/followings/7',
+			'me/followings/8',
+			'users/1/track_likes/20',
+			'comments/30',
+		]);
+	});
+
+	test('unfollows only the uploader without a snapshot', async () => {
+		const { client, deleted } = clientWith([
+			{ id: 5, username: 'someone' },
+			{ id: 7, username: 'uploader' },
+		]);
+		const log = spyOn(console, 'log').mockImplementation(() => {});
+		try {
+			await client.cleanupTrack('https://soundcloud.com/a/song', null);
+		} finally {
+			log.mockRestore();
+		}
+		expect(deleted.filter((e) => e.startsWith('me/followings'))).toEqual([
+			'me/followings/7',
+		]);
+	});
+});

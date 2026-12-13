@@ -12,20 +12,42 @@ async function readEnvLines(
 	return { lines, eol: text.includes('\r\n') ? '\r\n' : '\n' };
 }
 
+/** Values Bun reads back unchanged without quotes. */
+const PLAIN_ENV_VALUE_RE = /^(?:[^\s#$'"`\\]+(?:[ \t]+[^\s#$'"`\\]+)*)?$/;
+
 /**
- * Set `KEY=value` lines in a dotenv file. Other lines, comments and blank lines
- * stay as they are, and so does an `export ` prefix. The file is replaced
- * atomically with mode 600, so a failed write keeps the old file. Errors never
- * contain a value.
+ * A value as Bun's dotenv loader reads it back. Unquoted, `#` starts a
+ * comment; in every quoting `$` expands a variable unless written `\$`, and
+ * `\n` in double quotes becomes a newline. Returns null for what it cannot
+ * write that way.
+ */
+export function formatEnvValue(value: string): string | null {
+	if (PLAIN_ENV_VALUE_RE.test(value)) return value;
+	if (/\\\$/.test(value)) return null;
+	const escaped = value.replaceAll('$', '\\$');
+	if (!value.includes("'")) return `'${escaped}'`;
+	if (!value.includes('"') && !value.includes('\\')) return `"${escaped}"`;
+	if (!value.includes('`')) return `\`${escaped}\``;
+	return null;
+}
+
+/**
+ * Set `KEY=value` lines in a dotenv file, quoted where Bun needs it. Other
+ * lines, comments and blank lines stay as they are, and so does an `export `
+ * prefix. The file is replaced atomically with mode 600, so a failed write
+ * keeps the old file. Errors never contain a value.
  */
 export async function setEnvValues(
 	path: string,
 	values: Record<string, string>,
 	ops: { rename?: typeof rename } = {},
 ): Promise<void> {
+	const formatted: Record<string, string> = {};
 	for (const [key, value] of Object.entries(values)) {
 		if (!KEY_RE.test(key)) throw new Error('Invalid env key.');
-		if (/[\r\n]/.test(value)) throw new Error(`Invalid env value for ${key}.`);
+		const text = /[\r\n]/.test(value) ? null : formatEnvValue(value);
+		if (text === null) throw new Error(`Invalid env value for ${key}.`);
+		formatted[key] = text;
 	}
 
 	let lines: string[] = [];
@@ -42,11 +64,11 @@ export async function setEnvValues(
 			/^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*=/,
 		);
 		const key = match?.[2];
-		if (!key || !Object.hasOwn(values, key)) return line;
+		if (!key || !Object.hasOwn(formatted, key)) return line;
 		missing.delete(key);
-		return `${match[1]}${key}=${values[key]}`;
+		return `${match[1]}${key}=${formatted[key]}`;
 	});
-	for (const key of missing) next.push(`${key}=${values[key]}`);
+	for (const key of missing) next.push(`${key}=${formatted[key]}`);
 
 	const temporary = `${path}.${crypto.randomUUID()}.tmp`;
 	try {

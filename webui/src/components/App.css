@@ -316,7 +316,8 @@
 	padding: 0;
 }
 
-.field input:is([type="url"], [type="text"]) {
+.field input:is([type="url"], [type="text"], [type="email"], [type="search"]),
+.field select {
 	width: 100%;
 	height: var(--control-height);
 	padding: 0 var(--space-md);
@@ -333,11 +334,13 @@
 	opacity: 1;
 }
 
-.field input:hover:not(:disabled, [readonly]) {
+.field input:hover:not(:disabled, [readonly]),
+.field select:hover:not(:disabled) {
 	border-color: var(--type-soft);
 }
 
-.field input:focus-visible {
+.field input:focus-visible,
+.field select:focus-visible {
 	border-color: var(--focus);
 	outline-offset: 2px;
 }
@@ -1205,6 +1208,13 @@
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--space-sm) var(--space-md);
+}
+
+.track-cleanup {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-xs);
 }
 
 /* Credits */
