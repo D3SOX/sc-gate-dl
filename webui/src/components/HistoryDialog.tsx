@@ -35,6 +35,8 @@ export function HistoryDialog({
 		let cancelled = false;
 		setLoadError(null);
 		setConfirmingClear(false);
+		// Show the fresh list only, so nothing removed meanwhile comes back.
+		setEntries(null);
 		void (async () => {
 			try {
 				const response = await fetch(`${apiBase}/api/history`);

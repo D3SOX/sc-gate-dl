@@ -122,6 +122,8 @@ describe('setEnvValues', () => {
 			SINGLE: "it's $5",
 			BOTH: `say "it's" now`,
 			EDGES: '  padded  ',
+			BACKSLASH: 'Alex\\',
+			QUOTED_BACKSLASH: 'C:\\Music #1',
 			EMPTY: '',
 		};
 		await setEnvValues(file, values);
@@ -137,7 +139,18 @@ describe('setEnvValues', () => {
 
 	test('refuses values Bun cannot read back', () => {
 		expect(formatEnvValue('a\\$b')).toBeNull();
+		// Quoted, a trailing backslash escapes the closing quote.
+		expect(formatEnvValue('Fire #1\\')).toBeNull();
 		expect(formatEnvValue(`'"\``)).toBeNull();
+	});
+
+	test('keeps both of two saves made at once', async () => {
+		await writeFile(file, 'A=1\n');
+		await Promise.all([
+			setEnvValues(file, { B: '2' }),
+			setEnvValues(file, { C: '3' }),
+		]);
+		expect(await readFile(file, 'utf8')).toBe('A=1\nB=2\nC=3\n');
 	});
 
 	test('never puts the value in an error message', async () => {

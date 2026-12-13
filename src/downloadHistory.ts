@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { switchIsOn } from './serverSettings';
 import type { HistoryEntry } from './types';
@@ -54,12 +54,9 @@ export class DownloadHistory {
 			const parsed: unknown = JSON.parse(await readFile(this.path, 'utf8'));
 			this.entries = Array.isArray(parsed) ? parsed.filter(isHistoryEntry) : [];
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-				console.warn(
-					`Could not read the download history in ${this.path}; it starts empty:`,
-					error instanceof Error ? error.message : error,
-				);
-			}
+			// Anything but a missing file is left alone, so a save cannot replace
+			// a history that was only unreadable for now.
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 			this.entries = [];
 		}
 		return this.entries;
@@ -68,10 +65,14 @@ export class DownloadHistory {
 	private async save(entries: HistoryEntry[]): Promise<void> {
 		await mkdir(dirname(this.path), { recursive: true });
 		const temp = `${this.path}.${crypto.randomUUID()}.tmp`;
-		await writeFile(temp, `${JSON.stringify(entries, null, '\t')}\n`, {
-			mode: 0o600,
-		});
-		await rename(temp, this.path);
+		try {
+			await writeFile(temp, `${JSON.stringify(entries, null, '\t')}\n`, {
+				mode: 0o600,
+			});
+			await rename(temp, this.path);
+		} finally {
+			await rm(temp, { force: true }).catch(() => {});
+		}
 		this.entries = entries;
 	}
 

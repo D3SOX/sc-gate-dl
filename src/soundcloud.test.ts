@@ -366,19 +366,20 @@ describe('SoundcloudClient.cleanupTrack', () => {
 		return { client, deleted };
 	}
 
-	test('undoes only what came after the snapshot, on this track', async () => {
+	test('unfollows only whom the gate followed, and undoes this track', async () => {
 		const { client, deleted } = clientWith([
 			{ id: 5, username: 'followed before' },
 			{ id: 7, username: 'uploader' },
 			{ id: 8, username: 'gate extra' },
+			{ id: 9, username: 'followed after the gate' },
 		]);
 		const log = spyOn(console, 'log').mockImplementation(() => {});
 		try {
 			expect(
-				await client.cleanupTrack(
-					'https://soundcloud.com/a/song',
-					new Set([5]),
-				),
+				await client.cleanupTrack('https://soundcloud.com/a/song', {
+					accountId: '1',
+					ids: new Set([7, 8]),
+				}),
 			).toEqual({
 				unfollowed: 2,
 				unliked: 1,
@@ -386,6 +387,7 @@ describe('SoundcloudClient.cleanupTrack', () => {
 				deletedReposts: 0,
 				failed: 0,
 				firstError: null,
+				unfollowsSkipped: false,
 			});
 		} finally {
 			log.mockRestore();
@@ -398,19 +400,25 @@ describe('SoundcloudClient.cleanupTrack', () => {
 		]);
 	});
 
-	test('unfollows only the uploader without a snapshot', async () => {
-		const { client, deleted } = clientWith([
-			{ id: 5, username: 'someone' },
-			{ id: 7, username: 'uploader' },
-		]);
+	test.each([
+		['nothing was recorded', null],
+		[
+			'the record is for another account',
+			{ accountId: '2', ids: new Set([7]) },
+		],
+	])('unfollows nobody when %s', async (_, gateFollowed) => {
+		const { client, deleted } = clientWith([{ id: 7, username: 'uploader' }]);
 		const log = spyOn(console, 'log').mockImplementation(() => {});
 		try {
-			await client.cleanupTrack('https://soundcloud.com/a/song', null);
+			expect(
+				await client.cleanupTrack(
+					'https://soundcloud.com/a/song',
+					gateFollowed,
+				),
+			).toMatchObject({ unfollowed: 0, unliked: 1, unfollowsSkipped: true });
 		} finally {
 			log.mockRestore();
 		}
-		expect(deleted.filter((e) => e.startsWith('me/followings'))).toEqual([
-			'me/followings/7',
-		]);
+		expect(deleted.some((e) => e.startsWith('me/followings'))).toBe(false);
 	});
 });

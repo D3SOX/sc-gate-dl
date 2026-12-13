@@ -71,6 +71,8 @@ export function SettingsDialog({
 		let cancelled = false;
 		setLoadError(null);
 		setLogins(null);
+		// Load before editing, so the response never overwrites what was typed.
+		setFields(null);
 		void (async () => {
 			try {
 				const response = await fetch(`${apiBase}/api/settings`);

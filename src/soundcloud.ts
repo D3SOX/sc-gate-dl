@@ -88,6 +88,14 @@ export interface CleanupResult {
 	failed: number;
 	/** Why the first refused item failed. */
 	firstError: string | null;
+	/** One track's cleanup could not tell whom its gate followed, so it unfollowed nobody. */
+	unfollowsSkipped?: boolean;
+}
+
+/** Users an account follows, or that a gate made it follow. */
+export interface AccountFollowings {
+	accountId: string;
+	ids: Set<number>;
 }
 
 export class SoundcloudClient {
@@ -836,36 +844,40 @@ export class SoundcloudClient {
 		};
 	}
 
-	/** Ids of the users this account follows, to tell later which a gate added. */
-	async followingIds(): Promise<Set<number>> {
+	/** The users this account follows, to tell later which a gate added. */
+	async followings(): Promise<AccountFollowings> {
 		const me = await this.getMe();
-		const users = await this.getAllFollowedUsers(this.getMeId(me));
-		return new Set(users.map((user) => Number(user.id)));
+		const accountId = this.getMeId(me);
+		const users = await this.getAllFollowedUsers(accountId);
+		return { accountId, ids: new Set(users.map((user) => Number(user.id))) };
 	}
 
 	/**
-	 * Undoes what a gate did for one track: unfollows the users followed since
-	 * [followedBefore] was read (only the uploader when it is null), and
-	 * removes this account's like, repost and comments on the track.
+	 * Undoes what a gate did for one track: unfollows [gateFollowed], the
+	 * users its gate made this account follow, and removes the account's like,
+	 * repost and comments on the track. Without [gateFollowed], or when it
+	 * belongs to another account, nobody is unfollowed.
 	 */
 	async cleanupTrack(
 		trackUrl: string,
-		followedBefore: Set<number> | null,
+		gateFollowed: AccountFollowings | null,
 	): Promise<CleanupResult> {
 		const me = await this.getMe();
 		const meId = this.getMeId(me);
 		const track = await this.getTrack(trackUrl);
 		const failures: string[] = [];
 
-		const following = await this.getAllFollowedUsers(meId);
+		const added = gateFollowed?.accountId === meId ? gateFollowed.ids : null;
+		if (!added) {
+			console.log(
+				'Not unfollowing anyone: whom this gate followed for this account is unknown',
+			);
+		}
+		const following = added ? await this.getAllFollowedUsers(meId) : [];
 		const unfollowed = await this.deleteEach(
 			{ items: 'users to unfollow', verb: 'unfollow', done: 'Unfollowed' },
 			following
-				.filter((user) =>
-					followedBefore
-						? !followedBefore.has(Number(user.id))
-						: Number(user.id) === Number(track.user.id),
-				)
+				.filter((user) => added?.has(Number(user.id)))
 				.map((user) => ({
 					endpoint: `me/followings/${user.id}`,
 					label: `${user.username} (${user.id})`,
@@ -919,6 +931,7 @@ export class SoundcloudClient {
 			deletedReposts,
 			failed: failures.length,
 			firstError: failures[0] ?? null,
+			unfollowsSkipped: !added,
 		};
 	}
 

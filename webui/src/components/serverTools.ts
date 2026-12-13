@@ -120,6 +120,8 @@ export interface CleanupResult {
 	deletedReposts: number;
 	failed?: number;
 	firstError?: string | null;
+	/** One track's cleanup did not know whom its gate followed. */
+	unfollowsSkipped?: boolean;
 }
 
 function counted(count: number, one: string, many: string): string {

@@ -63,7 +63,7 @@ import {
 	SETTING_FIELDS,
 	settingsView,
 } from './serverSettings';
-import { SoundcloudClient } from './soundcloud';
+import { type AccountFollowings, SoundcloudClient } from './soundcloud';
 import { checkCreatorDownload } from './soundcloudDownload';
 import {
 	FIREFOX_MISSING_WARNING,
@@ -549,21 +549,23 @@ function serializeTrack(track: SoundcloudTrack): Job['track'] {
 /** Sources fetched without touching the SoundCloud account. */
 const BROWSERLESS_PROVIDERS = new Set(['bandcamp', 'soundcloud', 'direct']);
 
+/** The account's followings before each job's gate ran; null when unreadable. */
+const followingsBeforeJob = new Map<string, AccountFollowings | null>();
 /**
- * Whom the account followed before each job's gate ran, so cleaning up one
- * track unfollows only the users that gate added. Null when reading it failed.
+ * The users each job's gate made the account follow, read once the gate is
+ * done, so undoing one track never unfollows what another gate or the user
+ * followed later.
  */
-const followedBeforeJob = new Map<string, Set<number> | null>();
+const gateFollowsOfJob = new Map<string, Promise<AccountFollowings | null>>();
 
-/** Reads the followings once per job, giving up after 15 s. */
-async function rememberFollowings(jobId: string): Promise<void> {
-	if (followedBeforeJob.has(jobId)) return;
+/** The account's followings, or null when SoundCloud does not answer within 15 s. */
+async function readFollowings(): Promise<AccountFollowings | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const ids = await Promise.race([
-		soundcloudClient.followingIds().catch((error) => {
+	const followings = await Promise.race([
+		soundcloudClient.followings().catch((error) => {
 			console.warn(
 				'Could not read the SoundCloud followings:',
-				error instanceof Error ? error.message : error,
+				errorText(error),
 			);
 			return null;
 		}),
@@ -572,7 +574,36 @@ async function rememberFollowings(jobId: string): Promise<void> {
 		}),
 	]);
 	clearTimeout(timer);
-	if (!followedBeforeJob.has(jobId)) followedBeforeJob.set(jobId, ids);
+	return followings;
+}
+
+/** Reads the followings once per job, before its first gate attempt. */
+async function rememberFollowings(jobId: string): Promise<void> {
+	if (followingsBeforeJob.has(jobId)) return;
+	const followings = await readFollowings();
+	if (!followingsBeforeJob.has(jobId)) {
+		followingsBeforeJob.set(jobId, followings);
+	}
+}
+
+/** Notes whom the gate followed, comparing with the followings before it ran. */
+function recordGateFollows(jobId: string): void {
+	const before = followingsBeforeJob.get(jobId);
+	gateFollowsOfJob.set(
+		jobId,
+		before
+			? readFollowings().then((after) =>
+					after?.accountId === before.accountId
+						? {
+								accountId: after.accountId,
+								ids: new Set(
+									[...after.ids].filter((id) => !before.ids.has(id)),
+								),
+							}
+						: null,
+				)
+			: Promise.resolve(null),
+	);
 }
 
 async function runDownloadProcess(jobId: string): Promise<void> {
@@ -808,6 +839,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			jobStore.setError(jobId, 'Download failed - no file received');
 			return;
 		}
+		if (!BROWSERLESS_PROVIDERS.has(provider)) recordGateFollows(jobId);
 
 		// A retry must not finalize the output of an earlier failed attempt.
 		jobStore.update(jobId, {
@@ -922,8 +954,10 @@ const JOB_RETENTION_MS = 24 * 60 * 60 * 1000;
 setInterval(
 	() => {
 		jobStore.cleanup(JOB_RETENTION_MS);
-		for (const jobId of followedBeforeJob.keys()) {
-			if (!jobStore.get(jobId)) followedBeforeJob.delete(jobId);
+		for (const jobId of followingsBeforeJob.keys()) {
+			if (jobStore.get(jobId)) continue;
+			followingsBeforeJob.delete(jobId);
+			gateFollowsOfJob.delete(jobId);
 		}
 	},
 	60 * 60 * 1000,
@@ -1180,6 +1214,9 @@ const server = Bun.serve({
 					if (value) process.env[key] = value;
 					else delete process.env[key];
 				}
+				// A legacy key must not come back once its new key was cleared.
+				if ('GATE_NAME' in parsed.values) delete process.env.HYPEDDIT_NAME;
+				if ('GATE_EMAIL' in parsed.values) delete process.env.HYPEDDIT_EMAIL;
 				if ('SC_GATE_DL_BITRATE' in parsed.values) {
 					audioProcessor.setBitrate(outputBitrateFromEnv());
 				}
@@ -1385,7 +1422,7 @@ const server = Bun.serve({
 		},
 
 		'/api/logins/initialize': {
-			POST: async () => {
+			POST: webUiOnly(async () => {
 				// A second browser on the same profile cannot start while the
 				// first sign-in still runs.
 				if (loginsInitializing || signingIn) {
@@ -1427,7 +1464,7 @@ const server = Bun.serve({
 				} finally {
 					loginsInitializing = false;
 				}
-			},
+			}),
 		},
 
 		'/api/job': {
@@ -1795,7 +1832,7 @@ const server = Bun.serve({
 				try {
 					const result = await soundcloudClient.cleanupTrack(
 						job.soundcloudUrl,
-						followedBeforeJob.get(job.id) ?? null,
+						(await gateFollowsOfJob.get(job.id)) ?? null,
 					);
 					return jsonResponse({ success: true, ...result });
 				} catch (error) {

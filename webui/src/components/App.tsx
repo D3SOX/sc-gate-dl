@@ -605,6 +605,7 @@ export default function App() {
 	const artworkInputRef = useRef<HTMLInputElement>(null);
 	const soundcloudInputRef = useRef<HTMLInputElement>(null);
 	const cleanupToastShownRef = useRef(false);
+	const playlistRequestRef = useRef(0);
 	const reviewTagsRef = useRef(true);
 	const browserViewAutoClosedRef = useRef(false);
 	const browserViewAutoOpenedRef = useRef(false);
@@ -1034,6 +1035,8 @@ export default function App() {
 
 	/** Lists a playlist's tracks where search results go, to pick one. */
 	const showPlaylist = useCallback(async (url: string, query: string) => {
+		const request = ++playlistRequestRef.current;
+		const current = () => playlistRequestRef.current === request;
 		setSearchLoading('new');
 		setJob((prev) => ({ ...prev, error: null }));
 		try {
@@ -1045,15 +1048,16 @@ export default function App() {
 				throw new Error(data.error || 'Could not load the playlist.');
 			}
 			const { results, ...playlist } = data as PlaylistResponse;
-			setSearch({ query, results, nextOffset: null, playlist });
+			if (current()) setSearch({ query, results, nextOffset: null, playlist });
 		} catch (err) {
+			if (!current()) return;
 			setJob((prev) => ({
 				...prev,
 				error:
 					err instanceof Error ? err.message : 'The request failed. Try again.',
 			}));
 		} finally {
-			setSearchLoading(null);
+			if (current()) setSearchLoading(null);
 		}
 	}, []);
 
@@ -1194,6 +1198,9 @@ export default function App() {
 	};
 
 	const clearSearch = () => {
+		// A playlist still loading must not bring the results back.
+		playlistRequestRef.current++;
+		setSearchLoading(null);
 		setSearch(null);
 		setSoundcloudUrl('');
 		soundcloudInputRef.current?.focus();
@@ -1586,6 +1593,10 @@ export default function App() {
 		const jobId = job.jobId;
 		if (!jobId || trackCleanup === 'working') return;
 		setTrackCleanup('working');
+		// Another track may have started meanwhile; its state stays its own.
+		const settle = (state: 'idle' | 'done') => {
+			if (unloadJobRef.current.jobId === jobId) setTrackCleanup(state);
+		};
 		const toastId = toast.loading('Undoing the gate on SoundCloud');
 		try {
 			const response = await fetch(
@@ -1609,21 +1620,28 @@ export default function App() {
 						duration: 12_000,
 					},
 				);
-				setTrackCleanup('idle');
+				settle('idle');
 				return;
 			}
 			toast.success('Gate undone on SoundCloud', {
 				id: toastId,
-				description: summary ?? 'Nothing was left to undo.',
+				description: [
+					summary ?? 'Nothing was left to undo.',
+					result.unfollowsSkipped
+						? 'Nobody was unfollowed: the server could not tell whom this gate followed.'
+						: null,
+				]
+					.filter(Boolean)
+					.join('. '),
 			});
-			setTrackCleanup('done');
+			settle('done');
 		} catch (err) {
 			toast.error('Could not undo the gate', {
 				id: toastId,
 				description:
 					err instanceof Error ? err.message : 'Check the server log.',
 			});
-			setTrackCleanup('idle');
+			settle('idle');
 		}
 	};
 

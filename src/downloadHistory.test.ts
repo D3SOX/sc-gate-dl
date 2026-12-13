@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DownloadHistory, historyEnabledFromEnv } from './downloadHistory';
@@ -54,6 +54,21 @@ describe('DownloadHistory', () => {
 		expect(JSON.parse(await readFile(file, 'utf8'))).toEqual([]);
 	});
 
+	test('never replaces a file it could not read', async () => {
+		// Root reads any file, and Windows has no Unix permission bits.
+		if (process.getuid?.() === 0 || process.platform === 'win32') return;
+		await new DownloadHistory(file).add(entry('a'));
+		await chmod(file, 0o000);
+		try {
+			await expect(new DownloadHistory(file).add(entry('b'))).rejects.toThrow();
+		} finally {
+			await chmod(file, 0o600);
+		}
+		expect((await new DownloadHistory(file).list()).map((e) => e.id)).toEqual([
+			'a',
+		]);
+	});
+
 	test('skips entries it cannot read', async () => {
 		await writeFile(
 			join(dir, 'h.json'),
@@ -65,7 +80,7 @@ describe('DownloadHistory', () => {
 });
 
 test('history is on unless turned off', () => {
-	expect(historyEnabledFromEnv(undefined)).toBe(true);
+	expect(historyEnabledFromEnv('')).toBe(true);
 	expect(historyEnabledFromEnv('false')).toBe(false);
 	expect(historyEnabledFromEnv('0')).toBe(false);
 });
