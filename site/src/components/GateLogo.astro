@@ -1,0 +1,95 @@
+---
+import { Image } from 'astro:assets';
+/**
+ * The logo of a supported source, as a small tile. Logos are self-hosted
+ * copies of each site's own icon; sources without a usable one get an icon.
+ */
+import Fence from '@lucide/astro/icons/fence';
+import Link from '@lucide/astro/icons/link';
+import { siBandcamp, siSoundcloud } from 'simple-icons';
+import downloadgater from '../assets/logos/downloadgater.png';
+import droploud from '../assets/logos/droploud.png';
+import fangate from '../assets/logos/fangate.png';
+import gaterush from '../assets/logos/gaterush.png';
+import hypeddit from '../assets/logos/hypeddit.png';
+import mypresskit from '../assets/logos/mypresskit.png';
+import stillhype from '../assets/logos/stillhype.png';
+import BrandIcon from './BrandIcon.astro';
+
+interface Props {
+	name: string;
+}
+
+// PumpYourSound's mark, a pumpkin with a play button, only exists as a 16 px
+// favicon, so it is redrawn below.
+
+/** `fill` logos bring their own square background and cover the tile. */
+const images = {
+	Hypeddit: { src: hypeddit },
+	Droploud: { src: droploud, fill: true },
+	GateRush: { src: gaterush },
+	DownloadGater: { src: downloadgater },
+	StillHype: { src: stillhype, fill: true },
+	MyPressKit: { src: mypresskit },
+	Fangate: { src: fangate },
+} as const;
+
+const { name } = Astro.props;
+const image = images[name as keyof typeof images];
+---
+
+<span class:list={['gate-logo', { fill: image && 'fill' in image }]} aria-hidden="true">
+	{
+		image ? (
+			<Image src={image.src} alt="" width={32} height={32} densities={[1, 2, 3]} />
+		) : name === 'PumpYourSound' ? (
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+				<path d="M12 6.2V3.8m0 0c.8-.6 1.7-.8 2.6-.6" />
+				<path d="M12 6.4c-1.6-.9-4.2-.9-6 .4-2.4 1.7-3 5-1.9 7.8 1.1 2.9 3.9 4.8 7.9 4.8s6.8-1.9 7.9-4.8c1.1-2.8.5-6.1-1.9-7.8-1.8-1.3-4.4-1.3-6-.4Z" />
+				<path d="M8.2 7.2c-1.5 2.6-1.5 7.4.3 11.4M15.8 7.2c1.5 2.6 1.5 7.4-.3 11.4" />
+				<path d="M10.8 10.6v4.8l3.8-2.4Z" fill="currentColor" stroke-width="1" />
+			</svg>
+		) : name === 'Backyard Mix' ? (
+			<Fence size={18} />
+		) : name === 'Bandcamp' ? (
+			<BrandIcon icon={siBandcamp} size={18} brandColor />
+		) : name === 'SoundCloud' ? (
+			<BrandIcon icon={siSoundcloud} size={20} brandColor />
+		) : (
+			<Link size={17} />
+		)
+	}
+</span>
+
+<style>
+	.gate-logo {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 2rem;
+		aspect-ratio: 1;
+		overflow: hidden;
+		border-radius: 7px;
+		background: var(--surface-raised);
+		box-shadow: inset 0 0 0 1px var(--hairline);
+		color: var(--type);
+	}
+
+	.gate-logo :global(img) {
+		width: 1.4rem;
+		height: auto;
+	}
+
+	.gate-logo.fill {
+		box-shadow: none;
+	}
+
+	.gate-logo.fill :global(img) {
+		width: 100%;
+	}
+
+	.gate-logo > svg {
+		width: 1.25rem;
+		height: 1.25rem;
+	}
+</style>

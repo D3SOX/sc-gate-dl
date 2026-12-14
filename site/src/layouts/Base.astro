@@ -1,0 +1,146 @@
+---
+import '../styles/global.css';
+import BookOpen from '@lucide/astro/icons/book-open';
+import Bug from '@lucide/astro/icons/bug';
+import Scale from '@lucide/astro/icons/scale';
+import { siGithub } from 'simple-icons';
+import BrandIcon from '../components/BrandIcon.astro';
+import CodeCopy from '../components/CodeCopy.astro';
+import { repoUrl } from '../docs';
+
+interface Props {
+	title?: string;
+	description: string;
+}
+
+const { title, description } = Astro.props;
+const fullTitle = title
+	? `${title} | sc-gate-dl`
+	: 'sc-gate-dl | Download gated SoundCloud tracks';
+const path = Astro.url.pathname;
+const inDocs = path.startsWith('/docs');
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="icon" href="/favicon.ico" sizes="32x32" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<link rel="canonical" href={new URL(path, Astro.site)} />
+		<meta name="generator" content={Astro.generator} />
+		<title>{fullTitle}</title>
+		<meta name="description" content={description} />
+		<meta property="og:title" content={fullTitle} />
+		<meta property="og:description" content={description} />
+		<meta property="og:type" content="website" />
+		<meta name="theme-color" content="#0a0a0f" />
+	</head>
+	<body>
+		<header class="site-header">
+			<a class="wordmark" href="/">
+				<img src="/favicon.svg" alt="" width="28" height="28" />
+				sc-gate-dl
+			</a>
+			<nav aria-label="Site">
+				<a href="/docs/" aria-current={inDocs ? 'page' : undefined}><BookOpen size={18} aria-hidden="true" /> Docs</a>
+				<a href={repoUrl}><BrandIcon icon={siGithub} size={17} /> GitHub</a>
+			</nav>
+		</header>
+		<main id="main">
+			<slot />
+		</main>
+		<footer class="site-footer">
+			<p>
+				<Scale size={16} aria-hidden="true" /> <span class="nowrap">sc-gate-dl</span> is free software under <a href={`${repoUrl}/blob/master/LICENSE`}>AGPL-3.0</a>.
+				Not affiliated with SoundCloud or any gate site.
+			</p>
+			<p>
+				<Bug size={16} aria-hidden="true" /><a href={`${repoUrl}/issues`}>Report an issue</a>
+			</p>
+		</footer>
+		<CodeCopy />
+	</body>
+</html>
+
+<style>
+	.site-header {
+		position: sticky;
+		top: 0;
+		z-index: 10;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 0.85rem var(--gutter);
+		background: color-mix(in srgb, var(--bg) 88%, transparent);
+		backdrop-filter: blur(10px);
+		border-bottom: 1px solid var(--hairline);
+	}
+
+	.wordmark {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.6rem;
+		font-size: var(--text-md);
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		text-decoration: none;
+	}
+
+	.wordmark img {
+		border-radius: 6px;
+	}
+
+	nav {
+		display: flex;
+		gap: clamp(1rem, 3vw, 2rem);
+	}
+
+	nav a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		text-decoration: none;
+		color: var(--type-soft);
+		font-weight: 500;
+	}
+
+	nav a:hover,
+	nav a[aria-current='page'] {
+		color: var(--type);
+	}
+
+	nav a[aria-current='page'] {
+		text-decoration: underline;
+		text-decoration-color: var(--label);
+		text-decoration-thickness: 2px;
+		text-underline-offset: 0.45em;
+	}
+
+	.site-footer {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0.75rem 2rem;
+		padding: 2rem var(--gutter) 2.5rem;
+		border-top: 1px solid var(--hairline);
+		color: var(--type-soft);
+		font-size: var(--text-sm);
+	}
+
+	/* Inline, not flex: flex gaps would also split "AGPL-3.0" from its period. */
+	.site-footer svg {
+		vertical-align: -0.2em;
+		margin-right: 0.35rem;
+	}
+
+	/* On the narrowest phones the nav keeps its words and drops its icons. */
+	@media (max-width: 24rem) {
+		nav :global(svg) {
+			display: none;
+		}
+	}
+</style>

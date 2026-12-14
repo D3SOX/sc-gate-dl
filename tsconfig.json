@@ -28,5 +28,5 @@
 		"noUnusedParameters": false,
 		"noPropertyAccessFromIndexSignature": false
 	},
-	"exclude": ["webui", "scripts", "node_modules"]
+	"exclude": ["webui", "site", "scripts", "node_modules"]
 }

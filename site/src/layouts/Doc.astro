@@ -1,0 +1,432 @@
+---
+import ChevronLeft from '@lucide/astro/icons/chevron-left';
+import ChevronRight from '@lucide/astro/icons/chevron-right';
+import List from '@lucide/astro/icons/list';
+import Pencil from '@lucide/astro/icons/pencil';
+import type { MarkdownHeading } from 'astro';
+import DocIcon from '../components/DocIcon.astro';
+import InlineCode from '../components/InlineCode.astro';
+import { getDocs, repoUrl } from '../docs';
+import Base from './Base.astro';
+
+interface Props {
+	title: string;
+	description: string;
+	/** Omitted on the overview page. */
+	slug?: string;
+	headings?: MarkdownHeading[];
+}
+
+const { title, description, slug, headings = [] } = Astro.props;
+const docs = await getDocs();
+const index = docs.findIndex((doc) => doc.id === slug);
+const current = docs[index];
+const previous = index > 0 ? docs[index - 1] : undefined;
+const next = index === -1 ? docs[0] : docs[index + 1];
+const sections = headings.filter((heading) => heading.depth === 2);
+---
+
+<Base title={title} description={description.replaceAll('`', '')}>
+	<div class="doc-shell">
+		<details class="doc-nav" open>
+			<summary>
+				<DocIcon slug={slug} />
+				<span>{current ? `Page ${index + 1} of ${docs.length}: ${current.data.title}` : 'All pages'}</span>
+			</summary>
+			<nav aria-label="Documentation">
+				<a href="/docs/" aria-current={slug ? undefined : 'page'}><DocIcon /> Overview</a>
+				<ol>
+					{
+						docs.map((doc) => (
+							<li>
+								<a href={`/docs/${doc.id}/`} aria-current={doc.id === slug ? 'page' : undefined}>
+									<DocIcon slug={doc.id} /> {doc.data.title}
+								</a>
+							</li>
+						))
+					}
+				</ol>
+			</nav>
+		</details>
+
+		<article class="doc">
+			<h1>{title}</h1>
+			<p class="doc-lede"><InlineCode text={description} /></p>
+			<div class="prose">
+				<slot />
+			</div>
+
+			<nav class="pager" aria-label="Previous and next page">
+				{
+					previous && (
+						<a class="pager-previous" href={`/docs/${previous.id}/`}>
+							<ChevronLeft aria-hidden="true" />
+							<span class="pager-text">
+								<span>Previous</span>
+								{previous.data.title}
+							</span>
+						</a>
+					)
+				}
+				{
+					next ? (
+						<a class="pager-next" href={`/docs/${next.id}/`}>
+							<span class="pager-text">
+								<span>{current ? 'Next' : 'Start here'}</span>
+								{next.data.title}
+							</span>
+							<ChevronRight aria-hidden="true" />
+						</a>
+					) : (
+						<a class="pager-next" href="/docs/">
+							<span class="pager-text">
+								<span>End of docs</span>
+								Back to overview
+							</span>
+							<ChevronRight aria-hidden="true" />
+						</a>
+					)
+				}
+			</nav>
+			{
+				slug && (
+					<p class="edit">
+						<a href={`${repoUrl}/edit/master/site/src/content/docs/${slug}.md`}><Pencil size={15} aria-hidden="true" /> Edit this page on GitHub</a>
+					</p>
+				)
+			}
+		</article>
+
+		{
+			sections.length > 1 && (
+				<aside class="toc" aria-labelledby="toc-title">
+					<h2 id="toc-title"><List size={16} aria-hidden="true" /> On this page</h2>
+					<ul>
+						{sections.map((heading) => (
+							<li>
+								<a href={`#${heading.slug}`}>{heading.text}</a>
+							</li>
+						))}
+					</ul>
+				</aside>
+			)
+		}
+	</div>
+</Base>
+
+<script>
+	// The page list starts open for wide screens; on narrow ones it is a menu.
+	const nav = document.querySelector<HTMLDetailsElement>('.doc-nav');
+	const narrow = window.matchMedia('(max-width: 60rem)');
+	const sync = () => {
+		if (nav) nav.open = !narrow.matches;
+	};
+	sync();
+	narrow.addEventListener('change', sync);
+
+	// "On this page" marks the section you are reading: the last heading that
+	// has scrolled past the sticky header, or the last one at the page end.
+	const links = [...document.querySelectorAll<HTMLAnchorElement>('.toc a')];
+	const headings = links
+		.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))))
+		.filter((heading) => heading !== null);
+	let frame = 0;
+	const markCurrent = () => {
+		frame = 0;
+		const offset = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+		const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+		let current = atEnd ? headings.length - 1 : -1;
+		if (!atEnd) {
+			headings.forEach((heading, index) => {
+				if (heading.getBoundingClientRect().top <= offset + 1) current = index;
+			});
+		}
+		links.forEach((link, index) => {
+			if (index === current) link.setAttribute('aria-current', 'location');
+			else link.removeAttribute('aria-current');
+		});
+	};
+	if (headings.length) {
+		markCurrent();
+		window.addEventListener('scroll', () => {
+			frame ||= requestAnimationFrame(markCurrent);
+		}, { passive: true });
+	}
+</script>
+
+<style>
+	.doc-shell {
+		display: grid;
+		grid-template-columns: 14rem minmax(0, var(--measure)) 13rem;
+		justify-content: center;
+		gap: clamp(2rem, 4vw, 4rem);
+		padding: 3rem var(--gutter) 5rem;
+	}
+
+	/* Page list */
+
+	.doc-nav {
+		position: sticky;
+		top: 5.5rem;
+		align-self: start;
+	}
+
+	.doc-nav summary {
+		display: none;
+	}
+
+	.doc-nav nav > a {
+		display: flex;
+		padding: 0.35rem 0;
+		margin-bottom: 0.5rem;
+		font-weight: 500;
+	}
+
+	.doc-nav ol {
+		list-style: none;
+		border-left: 1px solid var(--hairline);
+	}
+
+
+	.doc-nav a {
+		display: flex;
+		gap: 0.7rem;
+		padding: 0.4rem 0 0.4rem 1rem;
+		margin-left: -1px;
+		border-left: 2px solid transparent;
+		color: var(--type-soft);
+		text-decoration: none;
+		line-height: 1.35;
+	}
+
+	.doc-nav nav > a {
+		padding-left: 0;
+		border: 0;
+	}
+
+	.doc-nav a :global(.doc-icon) {
+		flex: none;
+		margin-top: 0.1em;
+		color: var(--type-soft);
+	}
+
+	.doc-nav a:hover {
+		color: var(--type);
+	}
+
+	.doc-nav a[aria-current='page'] {
+		color: var(--type);
+		font-weight: 500;
+	}
+
+	.doc-nav li a[aria-current='page'] {
+		border-left-color: var(--label);
+	}
+
+	.doc-nav a[aria-current='page'] :global(.doc-icon) {
+		color: var(--accent);
+	}
+
+	/* Article */
+
+	.doc h1 {
+		font-size: var(--text-2xl);
+		letter-spacing: -0.025em;
+	}
+
+	.doc-lede {
+		margin-top: 0.75rem;
+		font-size: var(--text-md);
+		color: var(--type-soft);
+	}
+
+	/* On this page */
+
+	.toc {
+		position: sticky;
+		top: 5.5rem;
+		align-self: start;
+		font-size: var(--text-sm);
+	}
+
+	.toc h2 {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		font-size: var(--text-sm);
+		font-weight: 500;
+		color: var(--type-soft);
+		letter-spacing: 0;
+		margin-bottom: 0.6rem;
+	}
+
+	.toc ul {
+		list-style: none;
+		border-left: 1px solid var(--hairline);
+	}
+
+	.toc a {
+		display: block;
+		padding: 0.25rem 0 0.25rem 0.75rem;
+		margin-left: -1px;
+		border-left: 2px solid transparent;
+		text-decoration: none;
+		color: var(--type-soft);
+		line-height: 1.35;
+	}
+
+	.toc a:hover {
+		color: var(--type);
+	}
+
+	/* Marked by the script above as you scroll, like the page list. */
+	.toc a[aria-current] {
+		color: var(--type);
+		border-left-color: var(--accent);
+	}
+
+	/* Pager */
+
+	.pager {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 1rem;
+		margin-top: 4rem;
+		padding-top: 2rem;
+		border-top: 1px solid var(--hairline);
+	}
+
+	.pager a {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 1rem 1.25rem;
+		border: 1px solid var(--hairline);
+		border-radius: 4px;
+		font-size: var(--text-md);
+		font-weight: 500;
+		text-decoration: none;
+	}
+
+	.pager a:hover {
+		border-color: var(--label);
+		color: var(--type);
+	}
+
+	.pager-text {
+		display: grid;
+		gap: 0.2rem;
+	}
+
+	.pager-text span {
+		font-size: var(--text-sm);
+		font-weight: 400;
+		color: var(--type-soft);
+	}
+
+	.pager a > :global(svg) {
+		flex: none;
+		color: var(--type-soft);
+		transition: transform 150ms var(--ease-out);
+	}
+
+	.pager-previous:hover > :global(svg) {
+		transform: translateX(-3px);
+	}
+
+	.pager-next:hover > :global(svg) {
+		transform: translateX(3px);
+	}
+
+	.pager-next {
+		grid-column: 2;
+		text-align: right;
+	}
+
+	.edit a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
+	.edit {
+		margin-top: 1.5rem;
+		font-size: var(--text-sm);
+		color: var(--type-soft);
+	}
+
+	@media (max-width: 75rem) {
+		.doc-shell {
+			grid-template-columns: 13rem minmax(0, var(--measure));
+		}
+
+		.toc {
+			display: none;
+		}
+	}
+
+	@media (max-width: 60rem) {
+		.doc-shell {
+			grid-template-columns: minmax(0, 1fr);
+			padding-top: 1.25rem;
+			gap: 1.75rem;
+		}
+
+		.doc-nav {
+			position: static;
+			border: 1px solid var(--hairline);
+			border-radius: 4px;
+		}
+
+		.doc-nav summary {
+			display: flex;
+			align-items: center;
+			gap: 0.6rem;
+			gap: 1rem;
+			padding: 0.75rem 1rem;
+			min-height: 3rem;
+			font-weight: 500;
+			cursor: pointer;
+			list-style: none;
+		}
+
+		.doc-nav summary > span {
+			flex: 1;
+		}
+
+		.doc-nav summary :global(.doc-icon) {
+			color: var(--accent);
+		}
+
+		.doc-nav summary::-webkit-details-marker {
+			display: none;
+		}
+
+		.doc-nav summary::after {
+			content: "";
+			width: 0.5rem;
+			aspect-ratio: 1;
+			border-right: 2px solid var(--type-soft);
+			border-bottom: 2px solid var(--type-soft);
+			transform: translateY(-25%) rotate(45deg);
+			transition: transform 150ms var(--ease-out);
+		}
+
+		.doc-nav[open] summary::after {
+			transform: translateY(25%) rotate(-135deg);
+		}
+
+		.doc-nav nav {
+			padding: 0 1rem 1rem;
+		}
+
+		.pager {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.pager-next {
+			grid-column: 1;
+		}
+	}
+</style>

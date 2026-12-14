@@ -3,7 +3,7 @@
  * so a person knows what to do next and a script can branch on the failure.
  */
 
-/** Exit codes; documented in `bun start --help` and docs/usage.md. */
+/** Exit codes; documented in `bun start --help` and https://sc-gate-dl.d3sox.me/docs/usage/. */
 export const EXIT = {
 	ok: 0,
 	failure: 1,

@@ -1,0 +1,30 @@
+---
+/** The icon of a doc page, matching the emoji the README used for it. */
+import BookOpen from '@lucide/astro/icons/book-open';
+import Brain from '@lucide/astro/icons/brain';
+import Package from '@lucide/astro/icons/package';
+import Plug from '@lucide/astro/icons/plug';
+import Rocket from '@lucide/astro/icons/rocket';
+import Server from '@lucide/astro/icons/server';
+import Wrench from '@lucide/astro/icons/wrench';
+
+interface Props {
+	/** A doc page id, or omitted for the overview. */
+	slug?: string;
+	size?: number;
+}
+
+const icons = {
+	installation: Package,
+	usage: Rocket,
+	configuration: Wrench,
+	'how-it-works': Brain,
+	server: Server,
+	api: Plug,
+};
+
+const { slug, size = 18 } = Astro.props;
+const Icon = (slug && icons[slug as keyof typeof icons]) || BookOpen;
+---
+
+<Icon size={size} aria-hidden="true" class="doc-icon" />

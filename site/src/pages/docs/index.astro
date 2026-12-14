@@ -1,0 +1,72 @@
+---
+import DocIcon from '../../components/DocIcon.astro';
+import InlineCode from '../../components/InlineCode.astro';
+import { getDocs } from '../../docs';
+import Doc from '../../layouts/Doc.astro';
+
+const docs = await getDocs();
+---
+
+<Doc
+	title="Documentation"
+	description="Start with Installation and Usage to run your first download; the rest cover configuration, internals, server setups, and the HTTP API."
+>
+	<ol class="overview">
+		{
+			docs.map((doc) => (
+				<li>
+					<a href={`/docs/${doc.id}/`}><DocIcon slug={doc.id} size={20} /> {doc.data.title}</a>
+					<p>
+						<InlineCode text={doc.data.description} />
+					</p>
+				</li>
+			))
+		}
+	</ol>
+</Doc>
+
+<style>
+	.overview {
+		list-style: none;
+		counter-reset: page;
+		margin-top: 2.5rem;
+		border-top: 1px solid var(--hairline);
+	}
+
+	.overview li {
+		counter-increment: page;
+		display: grid;
+		grid-template-columns: 2.5rem minmax(0, 1fr);
+		gap: 0.2rem 0;
+		padding-block: 1.1rem;
+		border-bottom: 1px solid var(--hairline);
+	}
+
+	.overview li::before {
+		content: counter(page);
+		grid-row: span 2;
+		font-size: var(--text-lg);
+		line-height: 1.2;
+		color: var(--label);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.overview a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.6rem;
+		justify-self: start;
+		font-size: var(--text-lg);
+		font-weight: 500;
+		line-height: 1.2;
+		text-decoration: none;
+	}
+
+	.overview p {
+		color: var(--type-soft);
+	}
+
+	.overview a :global(.doc-icon) {
+		color: var(--type-soft);
+	}
+</style>

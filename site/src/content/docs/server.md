@@ -1,23 +1,22 @@
-# 🏠 Running on a server
-
-- [📡 Network access](#-network-access)
-- [👀 Remote headed browser with noVNC](#-remote-headed-browser-with-novnc)
-- [🔒 Private access with Tailscale](#-private-access-with-tailscale)
-- [🪟 Using the browser view](#-using-the-browser-view)
+---
+title: Running on a server
+description: "Deploy with `bun run serve` and systemd, watch a remote browser over noVNC, and expose it privately with Tailscale."
+order: 5
+---
 
 `bun webui` runs Astro's dev server and restarts the API when its code changes. On a server, use `bun run serve` instead. It builds the Web UI and serves it on port 4321 next to the API on port 3000.
 
-## 📡 Network access
+## Network access
 
 The Web UI listens on all network interfaces and calls the API on port 3000 of the same host. A Web UI opened at `http://192.168.1.50:4321` uses `http://192.168.1.50:3000`. If the API runs elsewhere, set `PUBLIC_API_BASE_URL`.
 
 The API rejects `POST` requests from browser pages on other origins with a 403, so a website you visit can't start downloads or clean up your SoundCloud account. If a reverse proxy serves the Web UI from a different origin, add it to `SC_GATE_DL_ALLOWED_ORIGINS`. Clients that send no `Origin` header, such as scripts, aren't affected.
 
-## 👀 Remote headed browser with noVNC
+## Remote headed browser with noVNC
 
 With this setup, a server without a screen runs the gate browser (and Firefox for SoundCloud sign-in and Droploud reposts) in headed mode on a virtual display, and you watch and control it from the Web UI. You need it for **Initialize logins**, OAuth consent, captchas, and manual gate steps such as Bandcamp email forms or missing social handles.
 
-### ⚡ Install script
+### Install script
 
 On Arch Linux or Debian, this command does all the steps below. Run it as the user the services should run as:
 
@@ -25,19 +24,19 @@ On Arch Linux or Debian, this command does all the steps below. Run it as the us
 curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/install-server.sh | bash
 ```
 
-It installs the packages and Bun, clones sc-gate-dl to `~/sc-gate-dl` (set `SC_GATE_DL_DIR` for another folder), creates `.env`, asks for the VNC password, and starts the systemd user services. The API only starts once you're logged in to SoundCloud, so the script then runs `bun start --login` and you sign in through noVNC at `http://SERVER:6080/vnc.html`. Afterwards, check the gate values in `.env` as described in [Installation](installation.md#-1-create-the-env-file) and restart the app service.
+It installs the packages and Bun, clones sc-gate-dl to `~/sc-gate-dl` (set `SC_GATE_DL_DIR` for another folder), creates `.env`, asks for the VNC password, and starts the systemd user services. The API only starts once you're logged in to SoundCloud, so the script then runs `bun start --login` and you sign in through noVNC at `http://SERVER:6080/vnc.html`. Afterwards, check the gate values in `.env` as described in [Installation](/docs/installation/#1-create-the-env-file) and restart the app service.
 
 Running it again updates sc-gate-dl and restarts the stack. It keeps `.env` and the VNC password, but rewrites the unit files. On Debian, the services use yt-dlp's standalone build in `~/.local/share/sc-gate-dl/bin` instead of Debian's `yt-dlp`, because it bundles the `curl_cffi` backend Bandcamp needs. A rerun updates it.
 
-### ✅ What you need
+### What you need
 
 - A Linux host with systemd user services and a stable hostname or IP address.
-- sc-gate-dl [installed](installation.md) and set up for the service user. These steps assume it is in `~/sc-gate-dl`.
+- sc-gate-dl [installed](/docs/installation/) and set up for the service user. These steps assume it is in `~/sc-gate-dl`.
 - Xvfb, `xauth`, x11vnc and noVNC.
 - LAN or reverse proxy access to the API (3000), Web UI (4321) and noVNC (6080) ports. Keep the raw VNC port (5900) on localhost.
 - A VNC password. VNC authentication only uses the first eight characters and doesn't encrypt the connection.
 
-### 📥 Install
+### Install
 
 On Arch Linux and Arch Linux ARM:
 
@@ -82,7 +81,7 @@ BROWSER_VIEW_URL="http://{host}:6080/vnc.html?autoconnect=true&resize=scale"
 
 sc-gate-dl replaces `{host}` with the hostname or IP address you opened the Web UI with, so the viewer works through both a LAN address and Tailscale. A fixed address works too if the viewer is only reachable one way. You can leave out `SC_GATE_DL_DISABLE_DEV_SHM` when Chromium can use `/dev/shm` normally.
 
-### 🛠️ systemd user services
+### systemd user services
 
 Create these files in `~/.config/systemd/user/` and replace `YOUR_USER` and `/home/YOUR_USER/sc-gate-dl` with your values.
 
@@ -236,7 +235,7 @@ systemctl --user stop sc-gate-dl.target
 systemctl --user start sc-gate-dl.target
 ```
 
-## 🔒 Private access with Tailscale
+## Private access with Tailscale
 
 To reach the API, Web UI and noVNC from your tailnet while keeping the LAN addresses:
 
@@ -271,7 +270,7 @@ The services on the host must listen on an interface the Docker bridge can reach
 
 With `{host}` in `BROWSER_VIEW_URL`, both `http://192.168.1.50:4321` and `http://SERVER_NAME:4321` work without further changes.
 
-## 🪟 Using the browser view
+## Using the browser view
 
 With `BROWSER_VIEW_URL` set, the Web UI shows a monitor icon in the top right corner. It opens the remote browser in a floating panel that doesn't block the Web UI behind it.
 
@@ -283,12 +282,3 @@ With `BROWSER_VIEW_URL` set, the Web UI shows a monitor icon in the top right co
 - On touchscreens, drag with one finger to move the pointer, tap to left-click, hold still to right-click, and drag with two fingers to pan while zoomed in.
 
 VNC authentication doesn't encrypt the connection. Keep port 6080 on a trusted LAN, or put the Web UI, API and noVNC behind a reverse proxy with HTTPS and authentication. When the Web UI uses HTTPS, `BROWSER_VIEW_URL` must use HTTPS too, so the viewer connects over `wss://`.
-
----
-
-## 👉 Read next
-
-**[🔌 HTTP API](api.md)**  
-Write your own client: jobs, tag review, search and artwork.
-
-<sub>⬅️ Previous: [How it works](how-it-works.md) · 📚 [All docs](README.md)</sub>

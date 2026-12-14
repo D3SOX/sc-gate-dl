@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sets up sc-gate-dl with the remote headed browser stack from docs/server.md:
+# Sets up sc-gate-dl with the remote headed browser stack from
+# https://sc-gate-dl.d3sox.me/docs/server/:
 # Xvfb, x11vnc, noVNC and the app as systemd user services.
 #
 #   curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/install-server.sh | bash
@@ -145,8 +146,8 @@ sc-gate-dl is running. The Web UI builds on each start, which takes a moment.
 $app_dir/.env holds the gate settings. Restart the app after changing it:
   systemctl --user restart sc-gate-app.service
 
-Keep ports 4321, 3000 and 6080 on a trusted network. docs/server.md explains
-private access with Tailscale.
+Keep ports 4321, 3000 and 6080 on a trusted network. Private access with
+Tailscale: https://sc-gate-dl.d3sox.me/docs/server/#private-access-with-tailscale
 EOF
 }
 

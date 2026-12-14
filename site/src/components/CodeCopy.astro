@@ -1,0 +1,76 @@
+---
+/** Adds a copy button to every code block on the page. */
+---
+
+<script>
+	const copyIcon =
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16V5a2 2 0 0 1 2-2h11"/></svg>';
+	const doneIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+	/** Copies text, also on plain http, where browsers leave out navigator.clipboard. */
+	async function copyText(text: string): Promise<boolean> {
+		if (window.isSecureContext && navigator.clipboard) {
+			try {
+				await navigator.clipboard.writeText(text);
+				return true;
+			} catch {
+				// Blocked by a permission policy: try the copy command below.
+			}
+		}
+		// The old copy command still works during a click in insecure contexts.
+		const area = document.createElement('textarea');
+		area.value = text;
+		area.readOnly = true;
+		area.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none';
+		document.body.append(area);
+		area.select();
+		let copied = false;
+		try {
+			copied = document.execCommand('copy');
+		} catch {
+			copied = false;
+		}
+		area.remove();
+		return copied;
+	}
+
+	for (const pre of document.querySelectorAll('pre')) {
+		// The button sits on a wrapper so it stays put when the code scrolls sideways.
+		const block = document.createElement('div');
+		block.className = 'code-block';
+		pre.replaceWith(block);
+		block.append(pre);
+
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'copy-code';
+		button.title = 'Copy';
+		button.setAttribute('aria-label', 'Copy code');
+		button.innerHTML = copyIcon;
+		let reset = 0;
+		button.addEventListener('click', async () => {
+			const code = pre.querySelector('code') ?? pre;
+			const copied = await copyText(code.textContent?.trimEnd() ?? '');
+			button.focus();
+			window.clearTimeout(reset);
+			if (!copied) {
+				// No way to copy: select the code so Ctrl+C copies it, and drop
+				// the check mark an earlier copy may still show.
+				getSelection()?.selectAllChildren(code);
+				button.innerHTML = copyIcon;
+				button.title = 'Code selected. Press Ctrl+C to copy it.';
+				button.setAttribute('aria-label', 'Code selected. Press Ctrl+C to copy it.');
+				return;
+			}
+			button.innerHTML = doneIcon;
+			button.title = 'Copied';
+			button.setAttribute('aria-label', 'Copied');
+			reset = window.setTimeout(() => {
+				button.innerHTML = copyIcon;
+				button.title = 'Copy';
+				button.setAttribute('aria-label', 'Copy code');
+			}, 2000);
+		});
+		block.append(button);
+	}
+</script>
