@@ -1207,32 +1207,55 @@ export function RemoteBrowserPanel({
 							event.preventDefault();
 							sendClipboardText(clipboardText);
 						}}
+						onKeyDown={(event) => {
+							if (event.key === 'Escape') {
+								// Close only this form, not the whole panel.
+								event.stopPropagation();
+								setClipboardOpen(false);
+							} else if (
+								event.key === 'Enter' &&
+								(event.ctrlKey || event.metaKey)
+							) {
+								event.preventDefault();
+								sendClipboardText(clipboardText);
+							}
+						}}
 					>
 						<label htmlFor="remote-browser-clipboard-text">
-							Paste text to send to the remote browser
+							Paste into the remote browser
 						</label>
+						<p className="remote-browser-clipboard-hint">
+							The Web UI can't read your clipboard here. Paste the text below
+							and send it.
+						</p>
 						<textarea
 							id="remote-browser-clipboard-text"
 							value={clipboardText}
 							onChange={(event) => setClipboardText(event.target.value)}
+							// biome-ignore lint/a11y/noAutofocus: the form opens on request to take a paste.
+							autoFocus
 						/>
-						{clipboardError ? <p>{clipboardError}</p> : null}
-						<div>
-							<button
-								type="submit"
-								className="is-send"
-								disabled={!clipboardText}
-							>
-								<Send />
-								Send
-							</button>
+						{clipboardError ? (
+							<p className="remote-browser-error" role="alert">
+								{clipboardError}
+							</p>
+						) : null}
+						<div className="remote-browser-clipboard-actions">
 							<button
 								type="button"
-								className="is-cancel"
+								className="btn-secondary btn-small"
 								onClick={() => setClipboardOpen(false)}
 							>
 								<X />
 								Cancel
+							</button>
+							<button
+								type="submit"
+								className="btn-primary btn-small"
+								disabled={!clipboardText}
+							>
+								<Send />
+								Send
 							</button>
 						</div>
 					</form>

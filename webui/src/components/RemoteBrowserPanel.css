@@ -543,79 +543,62 @@
 .remote-browser-clipboard {
 	position: absolute;
 	z-index: 3;
-	top: calc(var(--remote-browser-toolbar-height) + var(--space-sm));
-	right: var(--space-md);
-	display: grid;
+	top: calc(var(--remote-browser-toolbar-height) + var(--space-xs));
+	right: var(--space-sm);
+	display: flex;
+	flex-direction: column;
 	gap: var(--space-sm);
-	width: min(360px, calc(100% - 2 * var(--space-md)));
+	width: min(22rem, calc(100% - 2 * var(--space-sm)));
+	max-height: calc(
+		100% -
+		var(--remote-browser-toolbar-height) -
+		2 *
+		var(--space-xs)
+	);
 	padding: var(--space-md);
-	background: rgb(18 18 26 / 94%);
+	overflow: auto;
+	cursor: auto;
+	background: var(--surface-raised);
 	border: 1px solid var(--rule);
-	border-radius: 8px;
-	box-shadow: 0 12px 48px rgb(0 0 0 / 60%);
+	border-radius: var(--radius);
+	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+}
+
+.remote-browser-clipboard label {
+	font-weight: 700;
+}
+
+.remote-browser-clipboard-hint {
+	font-size: 0.875rem;
+	color: var(--type-soft);
 }
 
 .remote-browser-clipboard textarea {
-	min-height: 72px;
-	resize: vertical;
+	min-height: 5.5rem;
+	padding: var(--space-sm) var(--space-md);
+	font: inherit;
 	color: var(--type);
-	background: var(--bg);
-	border: 1px solid var(--rule);
-	border-radius: 6px;
+	resize: vertical;
+	background: var(--surface);
+	border: 1.5px solid var(--rule);
+	border-radius: var(--radius);
+	transition: border-color var(--transition-fast);
 }
 
-.remote-browser-clipboard p {
-	color: var(--error);
-	font-size: 0.8rem;
+.remote-browser-clipboard textarea:hover {
+	border-color: var(--type-soft);
 }
 
-.remote-browser-clipboard > div {
+.remote-browser-clipboard textarea:focus-visible {
+	border-color: var(--focus);
+	outline: none;
+}
+
+.remote-browser-clipboard-actions {
 	display: flex;
 	justify-content: flex-end;
-	gap: var(--space-xs);
-}
-
-.remote-browser-clipboard button {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: var(--space-xs);
-	min-width: 72px;
-	padding: var(--space-xs) var(--space-md);
-	font: inherit;
-	font-weight: 600;
-	color: var(--type-soft);
-	background: transparent;
-	border: 1px solid var(--rule);
-	border-radius: 6px;
-	cursor: pointer;
-}
-
-.remote-browser-clipboard button > .lucide {
-	flex: none;
-	width: 1em;
-	height: 1em;
-}
-
-.remote-browser-clipboard button:hover:not(:disabled, .is-send) {
-	color: var(--type);
-	border-color: var(--type);
-}
-
-.remote-browser-clipboard button.is-send {
-	color: var(--bg);
-	background: var(--type);
-	border-color: var(--type);
-}
-
-.remote-browser-clipboard button.is-send:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--type) 82%, var(--bg));
-	border-color: color-mix(in srgb, var(--type) 82%, var(--bg));
-}
-
-.remote-browser-clipboard button:disabled {
-	opacity: 0.45;
-	cursor: default;
+	gap: var(--space-sm);
+	margin-top: var(--space-xs);
 }
 
 .remote-browser-resize-handle {
