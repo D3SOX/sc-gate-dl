@@ -1,4 +1,4 @@
-<h1><picture><img src=".github/banner.webp" alt="sc-gate-dl: Unlock gated SoundCloud tracks." width="1280"></picture></h1>
+<picture><img src=".github/banner.webp" alt="sc-gate-dl: Unlock gated SoundCloud tracks." width="1280"></picture>
 
 <a href="https://sc-gate-dl.d3sox.me/docs/"><img src=".github/badge-docs.webp" alt="Read the docs" height="40"></a> <a href="https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js"><img src=".github/badge-userscript.webp" alt="Install the userscript" height="40"></a> <a href="LICENSE"><img src=".github/badge-license.webp" alt="License: AGPL-3.0" height="40"></a>
 
