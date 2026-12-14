@@ -2577,7 +2577,11 @@ export default function App() {
 								<div className="artwork-row">
 									<div className="artwork-thumb">
 										{customArtworkUrl ? (
-											<img src={customArtworkUrl} alt="Custom artwork" />
+											<img
+												key={customArtworkUrl}
+												src={customArtworkUrl}
+												alt="Custom artwork"
+											/>
 										) : job.jobId ? (
 											<img
 												src={`${API_BASE}/api/job/${job.jobId}/artwork`}

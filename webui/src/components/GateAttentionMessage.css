@@ -31,6 +31,9 @@
 	border: 0;
 	border-radius: 999px;
 	cursor: pointer;
+	transition:
+		background-color var(--transition-fast),
+		scale var(--transition-fast);
 }
 
 .gate-attention-message button > .lucide {
@@ -43,7 +46,22 @@
 	background: var(--accent-hover);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	.gate-attention-message button:active {
+		scale: 0.97;
+	}
+}
+
 .gate-attention-message button:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 3px;
+}
+
+/* Rises in, then rings a few times so it is not missed. */
+@media (prefers-reduced-motion: no-preference) {
+	.gate-attention-message {
+		animation:
+			rise-in var(--transition-normal) backwards,
+			attention-ring 1.4s var(--ease-out) 250ms 3;
+	}
 }

@@ -105,6 +105,7 @@
 	border: 0;
 	border-radius: var(--radius);
 	cursor: pointer;
+	transition: background-color var(--transition-fast);
 }
 
 .menu-item:hover,
@@ -200,6 +201,10 @@
 	font-variant-numeric: tabular-nums;
 	border: 1px solid var(--rule);
 	border-radius: 50%;
+	transition:
+		color var(--transition-normal),
+		background-color var(--transition-normal),
+		border-color var(--transition-normal);
 }
 
 .tracklist-item.is-done .tracklist-number {
@@ -411,6 +416,7 @@
 	border-radius: 999px;
 	transition:
 		border-color var(--transition-fast),
+		background-color var(--transition-fast),
 		color var(--transition-fast);
 }
 
@@ -420,6 +426,9 @@
 	content: "";
 	border: 1.5px solid currentColor;
 	border-radius: 50%;
+	transition:
+		background-color var(--transition-fast),
+		border-color var(--transition-fast);
 }
 
 .choice input:checked + span {
@@ -522,32 +531,37 @@
 	height: 1.25rem;
 	margin-top: 0.125rem;
 	appearance: none;
-	background: var(--surface) center / 0.875rem no-repeat;
+	background: var(--surface) center / 0 no-repeat;
 	border: 1.5px solid var(--rule);
 	cursor: pointer;
+	transition:
+		background-color var(--transition-fast),
+		border-color var(--transition-fast);
 }
 
+/* The marks are always drawn at size 0, so checking can grow them in. */
 .mode input {
-	border-radius: 50%;
-}
-
-.checkbox-row input {
-	border-radius: 3px;
-}
-
-.mode input:checked {
 	background-image: radial-gradient(
 		circle,
 		var(--accent) 0 40%,
 		transparent 45%
 	);
+	border-radius: 50%;
+}
+
+.checkbox-row input {
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='%230a0a0f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	border-radius: 3px;
+}
+
+.mode input:checked {
 	background-size: 100%;
 	border-color: var(--accent);
 }
 
 .checkbox-row input:checked {
 	background-color: var(--accent);
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='%230a0a0f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-size: 0.875rem;
 	border-color: var(--accent);
 }
 
@@ -588,7 +602,8 @@
 	cursor: pointer;
 	transition:
 		background-color var(--transition-fast),
-		border-color var(--transition-fast);
+		border-color var(--transition-fast),
+		scale var(--transition-fast);
 }
 
 .btn-primary {
@@ -661,6 +676,10 @@
 	border: 1.5px solid transparent;
 	border-radius: 50%;
 	cursor: pointer;
+	transition:
+		border-color var(--transition-fast),
+		color var(--transition-fast),
+		scale var(--transition-fast);
 }
 
 .btn-icon:hover:not(:disabled) {
@@ -853,6 +872,7 @@
 	background: none;
 	border: 0;
 	cursor: pointer;
+	transition: background-color var(--transition-fast);
 }
 
 .picklist-option::before {
@@ -928,6 +948,7 @@
 	background: none;
 	border: 0;
 	cursor: pointer;
+	transition: background-color var(--transition-fast);
 }
 
 .search-result:hover:not(:disabled) {
@@ -1327,6 +1348,70 @@
 .is-embedded .title-artist {
 	margin-top: var(--space-xs);
 	font-size: 1.0625rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	/* The menu button turns while its menu is open. */
+	.masthead-menu-button > .lucide {
+		transition: rotate var(--transition-normal);
+	}
+
+	.masthead-menu-button:has(+ .menu:popover-open) > .lucide {
+		rotate: 90deg;
+	}
+
+	/* Each step, and anything that turns up above it, eases in. */
+	:is(.title-block, .banner, .step-block, .search-results) {
+		animation: rise-in var(--transition-normal) backwards;
+	}
+
+	.tracklist-item.is-current .tracklist-number {
+		animation: pop-in var(--transition-normal) backwards;
+	}
+
+	.gate-log-item.is-done .gate-log-mark > .lucide {
+		animation: pop-in var(--transition-normal) backwards;
+	}
+
+	.artwork-thumb img {
+		animation: fade-in var(--transition-normal) backwards;
+	}
+
+	/* Pressed buttons give a little. */
+	:is(.btn-primary, .btn-secondary):active:not(:disabled) {
+		scale: 0.97;
+	}
+
+	.btn-icon:active:not(:disabled) {
+		scale: 0.92;
+	}
+
+	.mode input,
+	.checkbox-row input {
+		transition:
+			background-color var(--transition-fast),
+			background-size var(--transition-fast),
+			border-color var(--transition-fast);
+	}
+
+	/* The options fold open instead of jumping. */
+	@supports (interpolate-size: allow-keywords) {
+		.options {
+			interpolate-size: allow-keywords;
+		}
+
+		.options::details-content {
+			block-size: 0;
+			overflow: clip;
+			transition:
+				block-size var(--transition-normal),
+				content-visibility var(--transition-normal) allow-discrete;
+		}
+
+		.options[open]::details-content {
+			block-size: auto;
+		}
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {

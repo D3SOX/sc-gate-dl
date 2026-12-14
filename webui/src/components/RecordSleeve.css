@@ -234,6 +234,17 @@
 	line-clamp: 2;
 }
 
+/* The sleeve settles in, and new artwork fades in. */
+@media (prefers-reduced-motion: no-preference) {
+	.sleeve-object {
+		animation: rise-in 600ms var(--ease-out) backwards;
+	}
+
+	.sleeve-face img {
+		animation: fade-in 400ms var(--ease-out) backwards;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.record {
 		transition: none;

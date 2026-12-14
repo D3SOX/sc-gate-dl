@@ -106,7 +106,8 @@ export function RecordSleeve({
 			<div className="sleeve">
 				<div className={`sleeve-face${artworkUrl ? ' has-artwork' : ''}`}>
 					{artworkUrl ? (
-						<img src={artworkUrl} alt="" />
+						// Keyed so changed artwork mounts again and fades in.
+						<img key={artworkUrl} src={artworkUrl} alt="" />
 					) : (
 						<span className="sleeve-wordmark">sc-gate-dl</span>
 					)}
