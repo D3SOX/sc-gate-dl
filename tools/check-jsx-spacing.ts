@@ -76,6 +76,26 @@ const DEFAULT_GLOBS = [
 const TEXT_THEN_BREAK = /\S[ \t]*\r?\n\s*$/;
 /** A line break and indentation, then a visible character. */
 const BREAK_THEN_TEXT = /^\s*\r?\n[ \t]*\S/;
+/** Spaces written as entities, such as `&#32;`, survive the line break. */
+const SPACE_ENTITY = /&(?:#32|#x20|nbsp|#160|#xa0|ensp|emsp|thinsp);/i;
+/** Text that may sit right after an element, such as `</a>.` or `</code>)`. */
+const STARTS_WITH_CLOSING_PUNCTUATION = /^\s*[.,;:!?)\]}»’”…]/;
+/** Text that may sit right before an element, such as `(<code>`. */
+const ENDS_WITH_OPENING_PUNCTUATION = /[([{«‘“]\s*$/;
+
+/** Whether the line break before an inline element swallows a space that should show. */
+function missingSpaceBefore(text: string): boolean {
+	if (!TEXT_THEN_BREAK.test(text) || ENDS_WITH_OPENING_PUNCTUATION.test(text))
+		return false;
+	return !new RegExp(`${SPACE_ENTITY.source}\\s*$`, 'i').test(text);
+}
+
+/** Whether the line break after an inline element swallows a space that should show. */
+function missingSpaceAfter(text: string): boolean {
+	if (!BREAK_THEN_TEXT.test(text) || STARTS_WITH_CLOSING_PUNCTUATION.test(text))
+		return false;
+	return !new RegExp(`^\\s*${SPACE_ENTITY.source}`, 'i').test(text);
+}
 
 function isNode(value: unknown): value is Node {
 	return typeof value === 'object' && value !== null && 'type' in value;
@@ -116,13 +136,13 @@ function checkChildren(
 		const text = child.value;
 		const next = children[index + 1];
 		const previous = children[index - 1];
-		if (isInline(next) && TEXT_THEN_BREAK.test(text)) {
+		if (isInline(next) && missingSpaceBefore(text)) {
 			const word = text.trimEnd().split(/\s+/).at(-1);
 			problems.push(
 				`${file}:${lineOf(source, next.start)}: "${word}" runs into the next element: the line break between them renders as nothing.`,
 			);
 		}
-		if (isInline(previous) && BREAK_THEN_TEXT.test(text)) {
+		if (isInline(previous) && missingSpaceAfter(text)) {
 			const word = text.trimStart().split(/\s+/)[0];
 			problems.push(
 				`${file}:${lineOf(source, child.start)}: "${word}" runs into the element before it: the line break between them renders as nothing.`,
