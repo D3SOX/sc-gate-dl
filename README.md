@@ -1,5 +1,7 @@
 <h1><picture><img src=".github/banner.webp" alt="sc-gate-dl: Unlock gated SoundCloud tracks." width="1280"></picture></h1>
 
+<a href="https://sc-gate-dl.d3sox.me/docs/"><img src=".github/badge-docs.webp" alt="Read the docs" height="40"></a> <a href="https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js"><img src=".github/badge-userscript.webp" alt="Install the userscript" height="40"></a> <a href="LICENSE"><img src=".github/badge-license.webp" alt="License: AGPL-3.0" height="40"></a>
+
 sc-gate-dl downloads SoundCloud tracks that sit behind a download gate and tags them with the track's SoundCloud metadata and artwork. You give it a SoundCloud link, and it finds the gate, unlocks it, and saves the file. It works from the command line, from a Web UI, and from a userscript on soundcloud.com.
 
 <picture><img src=".github/gates.webp" alt="Supported sources: Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Bandcamp, direct file links, and SoundCloud's own downloads." width="1280"></picture>
@@ -15,6 +17,8 @@ sc-gate-dl downloads SoundCloud tracks that sit behind a download gate and tags 
 - 🔎 Web UI with SoundCloud search.
 - 🧩 Userscript that adds a download button next to SoundCloud's buy links and opens the Web UI in a floating panel.
 - 🔌 HTTP API for other clients, such as [Nevumi](https://github.com/D3SOX/Nevumi).
+
+<picture><img src=".github/webui.webp" alt="The Web UI with a finished download, ready to review its artwork, title, artist, album and genre before writing the tags." width="1280"></picture>
 
 ## 🚀 Getting started
 
