@@ -29,6 +29,7 @@
 	pointer-events: none;
 	content: "";
 	box-shadow: inset 0 0 0 1px rgb(240 240 245 / 9%);
+	border-radius: var(--radius-sm);
 }
 
 .sleeve-face {
@@ -37,6 +38,7 @@
 	height: 100%;
 	overflow: hidden;
 	background: var(--surface-raised);
+	border-radius: var(--radius-sm);
 	/* Plain company sleeve: die-cut hole shows the label inside. */
 	mask: radial-gradient(
 		circle at 50% 50%,

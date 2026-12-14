@@ -40,7 +40,10 @@
 	--space-2xl: 3rem;
 	--space-3xl: 4rem;
 
-	--radius: 4px;
+	/* Small marks and thumbnails, controls, and the surfaces that hold them */
+	--radius-sm: 6px;
+	--radius: 10px;
+	--radius-lg: 16px;
 	--control-height: 3rem;
 
 	--ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -133,7 +136,7 @@ a:where(:hover) {
 /* Toasts */
 html [data-sonner-toaster] {
 	font-family: var(--font);
-	--border-radius: var(--radius);
+	--border-radius: var(--radius-lg);
 }
 
 html [data-sonner-toaster][data-sonner-theme="dark"] {

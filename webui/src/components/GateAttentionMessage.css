@@ -6,7 +6,7 @@
 	padding: var(--space-md);
 	background: var(--surface);
 	border: 1.5px solid var(--accent);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 }
 
 .gate-attention-message strong {

@@ -92,7 +92,7 @@
 		var(--remote-browser-origin-y);
 	background: var(--surface);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 22px 90px rgb(0 0 0 / 70%);
 	transition:
 		opacity 180ms ease,
@@ -127,7 +127,7 @@
 	user-select: none;
 	background: var(--surface-raised);
 	border-bottom: 1px solid var(--hairline);
-	border-radius: var(--radius) var(--radius) 0 0;
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 	cursor: grab;
 }
 
@@ -316,7 +316,7 @@
 	cursor: auto;
 	background: var(--surface-raised);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: calc(var(--radius) + var(--space-xs));
 	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
 }
 
@@ -381,7 +381,7 @@
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	border-bottom-width: 2px;
-	border-radius: 3px;
+	border-radius: var(--radius-sm);
 }
 
 .remote-browser-screen {
@@ -391,7 +391,7 @@
 	touch-action: none;
 	overscroll-behavior: contain;
 	background: #000;
-	border-radius: 0 0 var(--radius) var(--radius);
+	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 
 .remote-browser-viewport,
@@ -442,7 +442,7 @@
 		radial-gradient(ellipse at top, rgb(255 107 53 / 6%), transparent 60%),
 		rgb(10 10 15 / 88%);
 	backdrop-filter: blur(6px);
-	border-radius: 0 0 var(--radius) var(--radius);
+	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 	container-type: size;
 }
 
@@ -518,7 +518,7 @@
 	color: var(--error);
 	background: rgb(255 107 107 / 8%);
 	border-left: 2px solid var(--error);
-	border-radius: var(--radius);
+	border-radius: var(--radius-sm);
 }
 
 @container (max-height: 330px) {
@@ -560,7 +560,7 @@
 	cursor: auto;
 	background: var(--surface-raised);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
 }
 

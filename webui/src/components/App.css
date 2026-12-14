@@ -75,7 +75,8 @@
 	color: var(--type);
 	background: var(--surface-raised);
 	border: 1px solid var(--rule);
-	border-radius: var(--radius);
+	/* Concentric with the menu items inside the padding */
+	border-radius: calc(var(--radius) + var(--space-xs));
 	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
 }
 
@@ -232,7 +233,7 @@
 	padding: var(--space-md) var(--space-xs) var(--space-md) var(--space-md);
 	background: var(--surface);
 	border: 1.5px solid;
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 }
 
 .banner-error {
@@ -551,7 +552,7 @@
 
 .checkbox-row input {
 	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='%230a0a0f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-	border-radius: 3px;
+	border-radius: var(--radius-sm);
 }
 
 .mode input:checked {
@@ -871,6 +872,7 @@
 	text-align: left;
 	background: none;
 	border: 0;
+	border-radius: var(--radius);
 	cursor: pointer;
 	transition: background-color var(--transition-fast);
 }
@@ -947,6 +949,7 @@
 	text-align: left;
 	background: none;
 	border: 0;
+	border-radius: var(--radius);
 	cursor: pointer;
 	transition: background-color var(--transition-fast);
 }
@@ -970,7 +973,7 @@
 	height: 3.5rem;
 	object-fit: cover;
 	background: var(--surface-raised);
-	border-radius: 2px;
+	border-radius: var(--radius-sm);
 }
 
 .search-result-info {
@@ -1054,7 +1057,7 @@
 	font-size: 0.8125rem;
 	color: var(--type-soft);
 	background: var(--surface);
-	border-radius: 2px;
+	border-radius: var(--radius-sm);
 }
 
 .artwork-thumb img {
@@ -1103,7 +1106,7 @@
 	width: 2rem;
 	height: 2rem;
 	object-fit: cover;
-	border-radius: 2px;
+	border-radius: var(--radius-sm);
 }
 
 .artwork-upload:has(input:disabled) {
