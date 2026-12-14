@@ -15,15 +15,15 @@ const viewport = { width: 1200, height: 800 };
 describe('remote browser panel geometry', () => {
 	test('fits the native remote view below the top-right launcher', () => {
 		const geometry = defaultPanelGeometry(viewport);
-		expect(geometry.x).toBe(12);
+		expect(geometry.x).toBe(16);
 		expect(geometry.y).toBe(68);
-		expect(geometry.width).toBe(1176);
-		expect(geometry.height).toBeCloseTo(710.5);
+		expect(geometry.width).toBe(1168);
+		expect(geometry.height).toBeCloseTo(706);
 	});
 
 	test('uses the native dimensions when they fit', () => {
 		expect(defaultPanelGeometry({ width: 1920, height: 1080 })).toEqual({
-			x: 628,
+			x: 624,
 			y: 68,
 			width: 1280,
 			height: 769,

@@ -1,5 +1,19 @@
 import type RFB from '@novnc/novnc';
-import { Plug, Send, X } from 'lucide-react';
+import {
+	CircleQuestionMark,
+	ClipboardPaste,
+	Ellipsis,
+	KeyRound,
+	Maximize2,
+	Minimize2,
+	Minus,
+	Monitor,
+	Plug,
+	Plus,
+	Send,
+	Unplug,
+	X,
+} from 'lucide-react';
 import {
 	type CSSProperties,
 	type PointerEvent as ReactPointerEvent,
@@ -38,6 +52,13 @@ import {
 import './RemoteBrowserPanel.css';
 
 type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
+
+const STATUS_LABELS: Record<ConnectionStatus, string> = {
+	idle: 'Not connected',
+	connecting: 'Connecting…',
+	connected: 'Connected',
+	error: 'Connection failed',
+};
 
 type RemoteBrowserPanelProps = {
 	open: boolean;
@@ -109,36 +130,19 @@ export function RemoteBrowserPanel({
 	const [remember, setRemember] = useState(true);
 	const [status, setStatus] = useState<ConnectionStatus>('idle');
 	const [error, setError] = useState<string | null>(null);
-	const [controlsHelpOpen, setControlsHelpOpen] = useState(false);
-	const controlsHelpRef = useRef<HTMLDivElement>(null);
+	const [hasStoredPassword, setHasStoredPassword] = useState(false);
+	const menuRef = useRef<HTMLDivElement>(null);
+	const connectionActive = status === 'connected' || status === 'connecting';
 
+	// Popovers live in the top layer, so the closed panel's inert and hidden
+	// state doesn't hide them.
 	useEffect(() => {
-		if (!controlsHelpOpen) return;
-		const closeHelp = (event: Event) => {
-			const root = controlsHelpRef.current;
-			if (
-				root &&
-				event.target instanceof Node &&
-				!root.contains(event.target)
-			) {
-				setControlsHelpOpen(false);
-			}
-		};
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== 'Escape') return;
-			event.stopImmediatePropagation();
-			setControlsHelpOpen(false);
-		};
-		window.addEventListener('pointerdown', closeHelp, true);
-		window.addEventListener('keydown', onKeyDown, true);
-		return () => {
-			window.removeEventListener('pointerdown', closeHelp, true);
-			window.removeEventListener('keydown', onKeyDown, true);
-		};
-	}, [controlsHelpOpen]);
-
-	useEffect(() => {
-		if (!open) setControlsHelpOpen(false);
+		if (open) return;
+		for (const popover of panelRef.current?.querySelectorAll<HTMLElement>(
+			':popover-open',
+		) ?? []) {
+			popover.hidePopover();
+		}
 	}, [open]);
 
 	// noVNC fits the screen to its getBoundingClientRect(), which includes the
@@ -264,7 +268,7 @@ export function RemoteBrowserPanel({
 			if (
 				!edges &&
 				event.target instanceof Element &&
-				event.target.closest('button')
+				event.target.closest('button, [popover]')
 			) {
 				return;
 			}
@@ -404,6 +408,7 @@ export function RemoteBrowserPanel({
 						} else {
 							localStorage.removeItem(browserPasswordStorageKey(viewUrl));
 						}
+						setHasStoredPassword(rememberCredential);
 					} catch {
 						// Storage may be unavailable in a restricted browser context.
 					}
@@ -411,6 +416,7 @@ export function RemoteBrowserPanel({
 				rfb.addEventListener('securityfailure', () => {
 					if (generation !== connectionGenerationRef.current) return;
 					authenticationFailed = true;
+					setHasStoredPassword(false);
 					try {
 						localStorage.removeItem(browserPasswordStorageKey(viewUrl));
 					} catch {
@@ -506,13 +512,19 @@ export function RemoteBrowserPanel({
 		}
 		setPassword(remembered);
 		setRemember(rememberPreference);
+		setHasStoredPassword(Boolean(remembered));
 		if (remembered) void connect(remembered, true);
 	}, [connect, open, viewUrl]);
 
 	useEffect(() => {
 		if (!open) return;
 		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') onClose();
+			if (
+				event.key === 'Escape' &&
+				!panelRef.current?.querySelector(':popover-open')
+			) {
+				onClose();
+			}
 			setShiftHeld(event.shiftKey);
 			setAltHeld(event.altKey);
 		};
@@ -553,6 +565,7 @@ export function RemoteBrowserPanel({
 		}
 		setPassword('');
 		setRemember(false);
+		setHasStoredPassword(false);
 		disconnect();
 		setStatus('idle');
 		setError(null);
@@ -560,6 +573,7 @@ export function RemoteBrowserPanel({
 
 	const updateRememberPreference = (value: boolean) => {
 		setRemember(value);
+		if (!value) setHasStoredPassword(false);
 		try {
 			localStorage.setItem(browserRememberStorageKey(viewUrl), String(value));
 			if (!value) {
@@ -988,6 +1002,8 @@ export function RemoteBrowserPanel({
 		'--remote-browser-origin-x': `${launcherCenter.x - geometry.x}px`,
 		'--remote-browser-origin-y': `${launcherCenter.y - geometry.y}px`,
 		'--remote-browser-toolbar-height': `${chromeHeight}px`,
+		'--remote-browser-top': `${geometry.y}px`,
+		'--remote-browser-right': `${geometry.x + geometry.width}px`,
 	} as CSSProperties;
 
 	const resizeHandles: Array<{ className: string; edges: ResizeEdges }> = [
@@ -1007,10 +1023,7 @@ export function RemoteBrowserPanel({
 				aria-controls="remote-browser-panel"
 				title={open ? 'Close remote browser' : 'Open remote browser'}
 			>
-				<svg viewBox="0 0 24 24" aria-hidden="true">
-					<rect x="3" y="4" width="18" height="13" rx="2" />
-					<path d="M8 21h8M12 17v4" />
-				</svg>
+				<Monitor aria-hidden="true" />
 				<span className={`remote-browser-launcher-dot is-${status}`} />
 			</button>
 
@@ -1033,7 +1046,7 @@ export function RemoteBrowserPanel({
 					onDoubleClick={(event) => {
 						if (
 							event.target instanceof Element &&
-							event.target.closest('button')
+							event.target.closest('button, [popover]')
 						) {
 							return;
 						}
@@ -1041,168 +1054,173 @@ export function RemoteBrowserPanel({
 					}}
 				>
 					<div className="remote-browser-toolbar-heading">
-						<h2 id="remote-browser-title">Remote Browser</h2>
-						<div
-							ref={controlsHelpRef}
-							className={`remote-browser-help${controlsHelpOpen ? ' is-open' : ''}`}
+						<h2 id="remote-browser-title">Remote browser</h2>
+						<button
+							type="button"
+							className="remote-browser-icon-button remote-browser-help-trigger"
+							popoverTarget="remote-browser-controls-help"
+							aria-label="How to control the remote browser"
+							title="Controls help"
 						>
-							<button
-								type="button"
-								className="remote-browser-help-trigger"
-								aria-label="How to control the remote browser"
-								aria-expanded={controlsHelpOpen}
-								aria-controls="remote-browser-controls-help"
-								title="Controls help"
-								onClick={(event) => {
-									event.stopPropagation();
-									setControlsHelpOpen((value) => !value);
-								}}
-								onPointerDown={(event) => event.stopPropagation()}
-							>
-								?
-							</button>
-							<div
-								id="remote-browser-controls-help"
-								className="remote-browser-help-panel"
-								role="tooltip"
-							>
-								<p>
-									<strong>Mouse</strong>
-								</p>
-								<ul>
-									<li>Click or drag to use the remote desktop</li>
-									<li>Shift-drag to pan the view</li>
-									<li>Alt-scroll or Alt-drag vertically to zoom</li>
-								</ul>
-								<p>
-									<strong>Touch</strong>
-								</p>
-								<ul>
-									<li>Drag to move the remote pointer</li>
-									<li>Tap to click at the pointer</li>
-									<li>Hold and release to right-click</li>
-									<li>Hold, then drag vertically to zoom</li>
-									<li>Two fingers to pan while zoomed</li>
-								</ul>
-							</div>
+							<CircleQuestionMark />
+						</button>
+						<div
+							id="remote-browser-controls-help"
+							className="remote-browser-popover remote-browser-help-panel"
+							popover="auto"
+						>
+							<p className="remote-browser-help-heading">Mouse</p>
+							<dl>
+								<dt>Click or drag</dt>
+								<dd>Use the remote browser</dd>
+								<dt>
+									<kbd>Shift</kbd> + drag
+								</dt>
+								<dd>Pan the view</dd>
+								<dt>
+									<kbd>Alt</kbd> + scroll or drag
+								</dt>
+								<dd>Zoom</dd>
+							</dl>
+							<p className="remote-browser-help-heading">Touch</p>
+							<dl>
+								<dt>Drag</dt>
+								<dd>Move the pointer</dd>
+								<dt>Tap</dt>
+								<dd>Click at the pointer</dd>
+								<dt>Hold and release</dt>
+								<dd>Right-click</dd>
+								<dt>Hold, then drag</dt>
+								<dd>Zoom</dd>
+								<dt>Two fingers</dt>
+								<dd>Pan while zoomed</dd>
+							</dl>
 						</div>
 						<span
 							className={`remote-browser-status is-${status}`}
 							role="status"
-							title={`Browser ${status}`}
-							aria-label={`Browser ${status}`}
+							title={STATUS_LABELS[status]}
 						>
-							<span>{status}</span>
+							<span className="remote-browser-status-dot" aria-hidden="true" />
+							<span className="remote-browser-status-label">
+								{STATUS_LABELS[status]}
+							</span>
 						</span>
 					</div>
 					<div className="remote-browser-toolbar-actions">
 						<fieldset className="remote-browser-zoom" aria-label="Browser zoom">
 							<button
 								type="button"
+								className="remote-browser-icon-button"
 								onClick={() => updateZoom(zoomRef.current - ZOOM_STEP)}
 								disabled={zoom <= MIN_ZOOM}
 								aria-label="Zoom out"
 								title="Zoom out"
 							>
-								<svg viewBox="0 0 16 16" aria-hidden="true">
-									<path d="M3 8h10" />
-								</svg>
+								<Minus />
 							</button>
 							<button
 								type="button"
+								className="remote-browser-zoom-reset"
 								onClick={resetBrowserView}
-								aria-label="Reset zoom"
+								aria-label={`Zoom ${Math.round(zoom * 100)}%, reset`}
 								title="Reset zoom"
 							>
 								{Math.round(zoom * 100)}%
 							</button>
 							<button
 								type="button"
+								className="remote-browser-icon-button"
 								onClick={() => updateZoom(zoomRef.current + ZOOM_STEP)}
 								disabled={zoom >= MAX_ZOOM}
 								aria-label="Zoom in"
 								title="Zoom in"
 							>
-								<svg viewBox="0 0 16 16" aria-hidden="true">
-									<path d="M3 8h10M8 3v10" />
-								</svg>
+								<Plus />
 							</button>
 						</fieldset>
-						{status === 'connected' || status === 'connecting' ? (
+						{connectionActive ? (
 							<button
 								type="button"
-								className="remote-browser-action-button"
+								className="remote-browser-icon-button remote-browser-paste"
 								onClick={() => void pasteIntoRemoteBrowser()}
 								disabled={status !== 'connected'}
 								aria-label="Paste clipboard into remote browser"
 								title="Paste clipboard into remote browser"
 							>
-								<svg viewBox="0 0 16 16" aria-hidden="true">
-									<path d="M6 3.5h4M6 2h4v3H6zM4 3.5H3v10h10v-10h-1" />
-								</svg>
+								<ClipboardPaste />
 								<span className="remote-browser-button-label">Paste</span>
 							</button>
 						) : null}
-						{status === 'connected' || status === 'connecting' ? (
-							<button
-								type="button"
-								className="remote-browser-action-button"
-								onClick={disconnectFromViewer}
-								aria-label="Disconnect remote browser"
-								title="Disconnect"
-							>
-								<svg viewBox="0 0 16 16" aria-hidden="true">
-									<path d="M8 2v5M4.5 4.5a5 5 0 1 0 7 0" />
-								</svg>
-								<span className="remote-browser-button-label">Disconnect</span>
-							</button>
+						{connectionActive || hasStoredPassword ? (
+							<>
+								<button
+									type="button"
+									className="remote-browser-icon-button remote-browser-more"
+									popoverTarget="remote-browser-menu"
+									aria-label="More connection actions"
+									title="More"
+								>
+									<Ellipsis />
+								</button>
+								<div
+									id="remote-browser-menu"
+									ref={menuRef}
+									className="remote-browser-popover remote-browser-menu"
+									popover="auto"
+								>
+									{connectionActive ? (
+										<button
+											type="button"
+											className="menu-item"
+											onClick={() => {
+												menuRef.current?.hidePopover();
+												disconnectFromViewer();
+											}}
+										>
+											<Unplug />
+											Disconnect
+										</button>
+									) : null}
+									{hasStoredPassword ? (
+										<button
+											type="button"
+											className="menu-item"
+											onClick={() => {
+												menuRef.current?.hidePopover();
+												forgetPassword();
+											}}
+										>
+											<KeyRound />
+											Forget saved password
+											<span className="menu-hint">
+												Also disconnects this device.
+											</span>
+										</button>
+									) : null}
+								</div>
+							</>
 						) : null}
-						{password ? (
-							<button
-								type="button"
-								className="remote-browser-action-button"
-								onClick={forgetPassword}
-								aria-label="Forget viewer credentials"
-								title="Forget credentials"
-							>
-								<svg viewBox="0 0 16 16" aria-hidden="true">
-									<path d="M3.5 5h9M6 5V3.5h4V5m-5 0 .6 8h4.8l.6-8M7 7.5v3M9 7.5v3" />
-								</svg>
-								<span className="remote-browser-button-label">
-									Forget credentials
-								</span>
-							</button>
-						) : null}
+						<span className="remote-browser-toolbar-divider" />
 						<button
 							type="button"
-							className="remote-browser-window-control"
+							className="remote-browser-icon-button"
 							onClick={toggleMaximized}
 							aria-label={
 								maximized ? 'Restore browser window' : 'Maximize browser window'
 							}
 							title={maximized ? 'Restore' : 'Maximize'}
 						>
-							<svg viewBox="0 0 16 16" aria-hidden="true">
-								{maximized ? (
-									<>
-										<rect x="3" y="5" width="8" height="8" />
-										<path d="M5 5V3h8v8h-2" />
-									</>
-								) : (
-									<rect x="2.5" y="2.5" width="11" height="11" />
-								)}
-							</svg>
+							{maximized ? <Minimize2 /> : <Maximize2 />}
 						</button>
 						<button
 							type="button"
-							className="remote-browser-window-control"
+							className="remote-browser-icon-button"
 							onClick={onClose}
 							aria-label="Close browser"
 							title="Close"
 						>
-							<svg viewBox="0 0 16 16" aria-hidden="true">
-								<path d="M3.5 3.5l9 9m0-9-9 9" />
-							</svg>
+							<X />
 						</button>
 					</div>
 				</header>
@@ -1290,46 +1308,66 @@ export function RemoteBrowserPanel({
 				</div>
 
 				{status !== 'connected' ? (
-					<form
-						className="remote-browser-login"
-						onSubmit={(event) => {
-							event.preventDefault();
-							void connect(password, remember);
-						}}
-					>
-						<label htmlFor="remote-browser-password">Viewer password</label>
-						<input
-							id="remote-browser-password"
-							type="password"
-							autoComplete="current-password"
-							value={password}
-							onChange={(event) => setPassword(event.target.value)}
-							disabled={status === 'connecting'}
-						/>
-						<label className="checkbox-row">
-							<input
-								type="checkbox"
-								checked={remember}
-								onChange={(event) =>
-									updateRememberPreference(event.target.checked)
-								}
-							/>
-							<span>Remember on this device</span>
-						</label>
-						{error ? <p className="remote-browser-error">{error}</p> : null}
-						<button
-							type="submit"
-							className="btn-primary"
-							disabled={!password || status === 'connecting'}
+					<div className="remote-browser-login">
+						<form
+							className="remote-browser-login-card"
+							onSubmit={(event) => {
+								event.preventDefault();
+								void connect(password, remember);
+							}}
 						>
-							{status === 'connecting' ? (
-								<span className="spinner" aria-hidden="true" />
-							) : (
-								<Plug />
-							)}
-							{status === 'connecting' ? 'Connecting…' : 'Connect'}
-						</button>
-					</form>
+							<span className="remote-browser-login-icon" aria-hidden="true">
+								<Monitor />
+							</span>
+							<h3>Watch the server's browser</h3>
+							<p className="remote-browser-login-hint">
+								Connect with the VNC password you set on the server.
+							</p>
+							<label
+								className="remote-browser-login-label"
+								htmlFor="remote-browser-password"
+							>
+								Viewer password
+							</label>
+							<div className="remote-browser-login-row">
+								<input
+									id="remote-browser-password"
+									type="password"
+									autoComplete="current-password"
+									value={password}
+									onChange={(event) => setPassword(event.target.value)}
+									disabled={status === 'connecting'}
+								/>
+								<button
+									type="submit"
+									className="btn-primary"
+									disabled={!password || status === 'connecting'}
+								>
+									{status === 'connecting' ? (
+										<span className="spinner" aria-hidden="true" />
+									) : (
+										<Plug />
+									)}
+									{status === 'connecting' ? 'Connecting…' : 'Connect'}
+								</button>
+							</div>
+							<label className="checkbox-row">
+								<input
+									type="checkbox"
+									checked={remember}
+									onChange={(event) =>
+										updateRememberPreference(event.target.checked)
+									}
+								/>
+								<span>Remember on this device</span>
+							</label>
+							{error ? (
+								<p className="remote-browser-error" role="alert">
+									{error}
+								</p>
+							) : null}
+						</form>
+					</div>
 				) : null}
 
 				{!maximized &&

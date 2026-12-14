@@ -19,7 +19,7 @@ export type ResizeEdges = {
 
 const MIN_WIDTH = 320;
 const MIN_HEIGHT = 240;
-const VIEWPORT_GAP = 12;
+const VIEWPORT_GAP = 16;
 const LAUNCHER_STACK_HEIGHT = 68;
 export const DEFAULT_REMOTE_ASPECT_RATIO = 16 / 9;
 export const DEFAULT_PANEL_CHROME_HEIGHT = 49;

@@ -263,5 +263,5 @@ docker exec tailscaled tailscale serve --bg --http=6080 http://host.docker.inter
 When `BROWSER_VIEW_URL` is configured, a monitor icon appears in the top-right corner of the Web UI to open the remote display in a floating panel.
 
 - **Auto-open:** Opens automatically when a headed gate or login flow needs interaction, and closes when done.
-- **VNC password:** Prompted on first connect. **Remember on this device** stores it in your browser's `localStorage` only (never sent to the API or logs).
+- **VNC password:** Prompted on first connect. **Remember on this device** stores it in your browser's `localStorage` only (never sent to the API or logs). **Forget saved password** in the panel's **⋯** menu removes it.
 - **Security:** VNC is unencrypted. Keep port `6080` on a trusted LAN or Tailscale, or put the stack behind an HTTPS reverse proxy with auth. If the Web UI is served over HTTPS, `BROWSER_VIEW_URL` must also use HTTPS (`wss://`).
