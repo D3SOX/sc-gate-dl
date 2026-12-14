@@ -1166,17 +1166,20 @@
 }
 
 /* The save buttons stay in reach while the tags scroll. */
+/* A rounded bar that floats above the fields while they scroll under it. */
 .form-actions {
 	position: sticky;
-	bottom: 0;
+	bottom: var(--space-md);
 	z-index: 1;
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--space-sm) var(--space-md);
-	padding-block: var(--space-md);
-	background: var(--bg);
+	padding: var(--space-sm);
+	background: var(--surface);
 	container-type: inline-size;
-	border-top: 1px solid var(--hairline);
+	border: 1px solid var(--hairline);
+	border-radius: calc(var(--control-height) / 2 + var(--space-sm));
+	box-shadow: 0 var(--space-sm) var(--space-lg) rgb(0 0 0 / 40%);
 }
 
 /* Edits the fields, so it sits apart from the buttons that save. */
