@@ -878,31 +878,6 @@ export function RemoteBrowserPanel({
 		};
 	}, [updateZoom]);
 
-	const resetBrowserView = () => {
-		const canvas = screenRef.current?.querySelector('canvas');
-		if (canvas?.width && canvas.height) {
-			remoteSizeRef.current = { width: canvas.width, height: canvas.height };
-			aspectRatioRef.current = canvas.width / canvas.height;
-		}
-		const nextGeometry = defaultPanelGeometry(
-			viewport(),
-			remoteSizeRef.current.width,
-			remoteSizeRef.current.height,
-			chromeHeightRef.current,
-		);
-		zoomAnchorRef.current = null;
-		zoomRef.current = 1;
-		setZoom(1);
-		restoredGeometryRef.current = nextGeometry;
-		if (maximizedRef.current) {
-			updateGeometry(maximizedPanelGeometry(viewport()));
-		} else {
-			updateGeometry(nextGeometry);
-			rememberGeometry();
-		}
-		requestAnimationFrame(() => screenContainerRef.current?.scrollTo(0, 0));
-	};
-
 	const beginViewportPan = (event: ReactPointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0) return;
 		const screen = screenContainerRef.current;
@@ -1122,7 +1097,7 @@ export function RemoteBrowserPanel({
 							<button
 								type="button"
 								className="remote-browser-zoom-reset"
-								onClick={resetBrowserView}
+								onClick={() => updateZoom(1)}
 								aria-label={`Zoom ${Math.round(zoom * 100)}%, reset`}
 								title="Reset zoom"
 							>
