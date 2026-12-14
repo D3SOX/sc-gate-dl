@@ -83,7 +83,8 @@ main {
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
 	font-weight: 500;
 	line-height: 1.15;
 	letter-spacing: -0.015em;
@@ -276,7 +277,12 @@ pre {
 	font-size: var(--text-lg);
 }
 
-.prose :is(h2, h3) + * {
+.prose h4 {
+	margin-top: 1.75rem;
+	font-size: var(--text-md);
+}
+
+.prose :is(h2, h3, h4) + * {
 	margin-top: 1rem;
 }
 

@@ -4,62 +4,66 @@ description: "Reference for every `.env` variable and `config.json` key: account
 order: 3
 ---
 
-All settings go in `.env`, which you create from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/master/.env.example). The Web UI's **Settings** edits some of them, as described in [Usage](/docs/usage/#web-ui). A variable set in the environment, such as a systemd unit's `Environment=`, wins over `.env` when the server starts. Settings marked "server" apply to the API that `bun webui` and `bun run serve` start. The CLI also reads `config.json` for the answers it would otherwise ask for.
+Create `.env` from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/master/.env.example).
+
+- **Precedence:** Shell/systemd environment variables override `.env`.
+- **Web UI editing:** Most gate, audio, and proxy settings can also be edited live in [Web UI Settings](/docs/usage/#web-ui).
+- **Server settings:** Variables marked *(server)* apply to `bun webui` and `bun run serve`.
 
 ## Gates and accounts
 
 | Variable | Meaning |
 | --- | --- |
-| `GATE_NAME`, `GATE_EMAIL` | Name and email for any gate with a name or email step (optional until a gate asks for them). The email has to look valid. Legacy `HYPEDDIT_NAME` and `HYPEDDIT_EMAIL` keys are migrated in `.env` automatically and still accepted as fallbacks. |
-| `SC_COMMENT` | Text for SoundCloud comment gates. Required, at least two characters. |
-| `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE`, `YOUTUBE_HANDLE` | Your handles for StillHype follow steps that ask for them. Unset ones are asked for in the headed browser. |
-| `SC_CLIENT_ID`, `SC_REFRESH_TOKEN`, `SC_OAUTH_TOKEN` | The SoundCloud login. `bun start --login` fills them in. See [Installation](/docs/installation/#2-log-in). |
-| `MANAGED_SC_CLIENT_ID`, `MANAGED_SC_OAUTH_TOKEN` | A separate account for [`bun manage-acc`](/docs/usage/#exporting-a-second-account). The downloader doesn't use it. |
+| `GATE_NAME`, `GATE_EMAIL` | Name and email for gate forms (optional until a gate asks; email must look valid). |
+| `SC_COMMENT` | Text for SoundCloud comment gates *(required, at least 2 characters)*. |
+| `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE`, `YOUTUBE_HANDLE` | Handles for StillHype follow checks. Unset ones are prompted in the headed browser. |
+| `SC_CLIENT_ID`, `SC_REFRESH_TOKEN`, `SC_OAUTH_TOKEN` | SoundCloud login credentials, filled by `bun start --login` ([Installation](/docs/installation/#2-log-in)). |
+| `MANAGED_SC_CLIENT_ID`, `MANAGED_SC_OAUTH_TOKEN` | Separate account for [`bun manage-acc`](/docs/usage/#exporting-a-second-account). Unused by the downloader. |
 
 ## Output
 
 | Variable | Meaning |
 | --- | --- |
-| `SC_GATE_DL_CLI_FORMAT` | CLI output format: `mp3` (default), `m4a-aac`, `flac`, or `original` (no conversion or tagging). |
-| `SC_GATE_DL_CLI_DIR` | Folder the CLI moves finished files to, for example `~/Music/SoundCloud`. It never replaces a file and names a second copy `Name (2)`. |
-| `SC_GATE_DL_NO_INPUT` | Disables CLI prompts, like `--no-input`. Any value except `0` or `false` (for example `1`) turns it on. |
-| `SC_GATE_DL_REVIEW_TAGS` | `false` skips the tag review in the CLI and Web UI and uses SoundCloud's tags. |
-| `SC_GATE_DL_BITRATE` | MP3 and AAC bitrate in kbps for lossless sources, 64 to 320 (default 320). Lossy sources keep their own bitrate, up to this value. |
+| `SC_GATE_DL_CLI_FORMAT` | CLI format: `mp3` *(default)*, `m4a-aac`, `flac`, or `original` (no conversion/tagging). |
+| `SC_GATE_DL_CLI_DIR` | Destination folder for finished CLI files (e.g. `~/Music/SoundCloud`). Never overwrites existing files; duplicates get ` (2)`. |
+| `SC_GATE_DL_NO_INPUT` | Set to `1` or `true` to disable CLI prompts (same as `--no-input`). |
+| `SC_GATE_DL_REVIEW_TAGS` | Set to `false` to skip tag review in the CLI and Web UI and use SoundCloud's tags directly. |
+| `SC_GATE_DL_BITRATE` | MP3/AAC bitrate in kbps for lossless sources, `64`–`320` *(default `320`)*. Lossy sources keep their own bitrate, up to this cap. |
 
 ## Sign-in, browser and network
 
 | Variable | Meaning |
 | --- | --- |
-| `SC_GATE_DL_FIREFOX` | Firefox build for SoundCloud sign-ins and Droploud reposts, as a path or command (for example `librewolf`), or `off` to do both in CloakBrowser. |
-| `SC_API_PROXY`, `CLOAKBROWSER_PROXY`, `PROXY_URL` | Residential proxy for when SoundCloud blocks your IP. The gate browser uses `CLOAKBROWSER_PROXY` (SOCKS5 preferred) or `PROXY_URL`. SoundCloud API requests use the first one set, in this order. SoundCloud only blocks reposts, likes and comments this way, so cleanup works without a proxy. |
-| `CLOAKBROWSER_GEOIP` | `false` stops matching the browser's timezone and locale to the proxy's location. |
-| `SC_GATE_DL_CLI_BROWSER` | CLI gate browser mode: `headless`, `xvfb` (Linux only), `headed`, or `ask`. When unset or `ask`, the CLI uses `config.json`, asks once per run in a terminal, or picks `headless` when non-interactive. |
-| `SC_GATE_DL_PYS_FAST` | Set `false` (or `0`, `no`, `off`) to load PumpYourSound gate pages in full. By default, the gate tab blocks images, audio/video, fonts, and analytics so steps load sooner; popups and Bandcamp still load in full. |
-| `BROWSER_HEADLESS` | Server: `false` makes headed the default browser mode for jobs that don't choose one. |
-| `SC_GATE_DL_DISABLE_GPU` | `true` turns off GPU access for Chromium, for virtual displays without a GPU. |
-| `SC_GATE_DL_DISABLE_DEV_SHM` | `true` keeps Chromium off `/dev/shm`, for containers where it is too small. |
-| `BROWSER_VIEW_URL` | Server: address of a noVNC viewer for a [remote headed browser](/docs/server/#remote-headed-browser-with-novnc). |
+| `SC_GATE_DL_FIREFOX` | Path or command for Firefox (e.g. `librewolf`), used for SoundCloud sign-ins and Droploud reposts. Set to `off` to use CloakBrowser for both. |
+| `SC_API_PROXY`, `CLOAKBROWSER_PROXY`, `PROXY_URL` | Residential proxy for when SoundCloud blocks your IP. The gate browser uses `CLOAKBROWSER_PROXY` (SOCKS5 preferred) or `PROXY_URL`; SoundCloud API requests use the first set in this order. Cleanup doesn't need a proxy. |
+| `CLOAKBROWSER_GEOIP` | Set to `false` to stop matching browser timezone/locale to the proxy's location. |
+| `SC_GATE_DL_CLI_BROWSER` | CLI gate browser mode: `headless`, `xvfb` (Linux), `headed`, or `ask` *(default: uses `config.json`, or prompts in a terminal)*. |
+| `SC_GATE_DL_PYS_FAST` | Set to `false` to load PumpYourSound pages in full (by default, images, media, fonts, and analytics are blocked for speed). |
+| `BROWSER_HEADLESS` | *(Server)* Set to `false` to default jobs to headed mode. |
+| `SC_GATE_DL_DISABLE_GPU` | Set to `true` to disable Chromium GPU access (for virtual displays without a GPU). |
+| `SC_GATE_DL_DISABLE_DEV_SHM` | Set to `true` to avoid `/dev/shm` in Chromium (for containers with a small `/dev/shm`). |
+| `BROWSER_VIEW_URL` | *(Server)* noVNC URL for the [remote headed browser](/docs/server/#remote-headed-browser-with-novnc). |
 
 ## Server
 
 | Variable | Meaning |
 | --- | --- |
-| `SC_GATE_DL_PORT` | API port (default 3000). If you change it, set `PUBLIC_API_BASE_URL` and update the address in the userscript. |
-| `PUBLIC_API_BASE_URL` | API address for the Web UI, when it isn't port 3000 on the Web UI's host. |
-| `SC_GATE_DL_ALLOWED_ORIGINS` | Comma-separated extra origins allowed to send `POST` requests, for example a reverse proxy's address for the Web UI. |
-| `SC_GATE_DL_DELETE_AFTER_DOWNLOAD` | `true` deletes a finished file once its download has been fully transferred. Interrupted or failed transfers keep the file for a retry. |
-| `SC_GATE_DL_LIBRARY_DIR` | Folder in your music library for [library jobs](/docs/api/#jobs), for example `/home/YOUR_USER/Music/SoundCloud`. |
-| `SC_GATE_DL_KEEP_HISTORY` | `false` (or `0`, `no`, `off`) stops adding finished downloads to the Web UI's **History**. Earlier entries stay until you clear them there. |
-| `SC_GATE_DL_HISTORY_FILE` | Where the history is kept (default `data/download-history.json`). |
+| `SC_GATE_DL_PORT` | API port *(default `3000`)*. Also update `PUBLIC_API_BASE_URL` and the userscript if changed. |
+| `PUBLIC_API_BASE_URL` | API URL for the Web UI when it isn't on port `3000` of the same host. |
+| `SC_GATE_DL_ALLOWED_ORIGINS` | Comma-separated extra origins allowed to send `POST` requests (e.g. a reverse-proxied Web UI). |
+| `SC_GATE_DL_DELETE_AFTER_DOWNLOAD` | Set to `true` to delete finished files after a completed transfer. |
+| `SC_GATE_DL_LIBRARY_DIR` | Music library folder for [library jobs](/docs/api/#jobs) (e.g. `/home/YOUR_USER/Music/SoundCloud`). |
+| `SC_GATE_DL_KEEP_HISTORY` | Set to `false` to stop recording downloads in Web UI history. |
+| `SC_GATE_DL_HISTORY_FILE` | Path to the history file *(default `data/download-history.json`)*. |
 
 ## `config.json`
 
-Without this file, the CLI asks these questions on every run. Copy [`config.example.json`](https://github.com/D3SOX/sc-gate-dl/blob/master/config.example.json) to `config.json` to answer them once.
+Copy [`config.example.json`](https://github.com/D3SOX/sc-gate-dl/blob/master/config.example.json) to `config.json` so the CLI doesn't prompt for these answers on every run:
 
 | Key | Meaning |
 | --- | --- |
-| `headless` | Run the gate browser without a window. |
-| `xvfb` | When `headless` is on, run a normal browser on an invisible Xvfb display instead. Sites can detect Chromium's headless mode, but not this. Needs `xorg-server-xvfb` (Arch Linux) or `xvfb` (Debian/Ubuntu). Optional, defaults to `false`. |
-| `initializeLogins` | Sign in again in the gate browser before the gate runs, for when its saved login stopped working. `bun start` already checks the logins from `bun start --login`, so leave this `false` normally. Needs `headless` set to `false`, and the CLI sets it back to `false` after the sign-in. |
-| `deleteLosslessAfterConversion` | Delete the lossless source file after converting it. |
-| `cleanupSoundCloudAccount` | Undo follows, likes, comments and reposts after a browser gate. |
+| `headless` | Run the gate browser without a visible window. |
+| `xvfb` | When `headless` is `true`, run a normal browser on an invisible Xvfb display to avoid headless detection *(Linux; requires `xorg-server-xvfb` / `xvfb`; default `false`)*. |
+| `initializeLogins` | Re-sign in inside the gate browser before running a gate *(requires `headless: false`; resets to `false` afterwards)*. Leave `false` normally. |
+| `deleteLosslessAfterConversion` | Delete the lossless source file after converting. |
+| `cleanupSoundCloudAccount` | Undo follows, likes, comments, and reposts after a browser gate. |
