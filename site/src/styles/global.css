@@ -1,0 +1,402 @@
+/* The Web UI's look: liner notes on a dark page, the record label in orange. */
+@import "@fontsource-variable/jost";
+@import "@fontsource/fragment-mono";
+
+:root {
+	color-scheme: dark;
+
+	/* The Web UI's palette (webui/src/styles/global.css) */
+	--bg: #0a0a0f;
+	--surface: #12121a;
+	--surface-raised: #1a1a26;
+
+	--type: #f0f0f5;
+	--type-soft: #8888a0;
+	--rule: #5a5a70;
+	--hairline: #2a2a3a;
+
+	--accent: #ff6b35;
+	--accent-hover: #ff8a5c;
+	--on-accent: #0a0a0f;
+	--focus: #00d9ff;
+
+	/* The record and its label */
+	--label: #ff6b35;
+	--vinyl: #17171d;
+
+	--font: "Jost Variable", "Jost", ui-sans-serif, system-ui, sans-serif;
+	--mono: "Fragment Mono", ui-monospace, monospace;
+
+	/* Classic scale: 14 16 18 21 24 36 48 72 */
+	--text-sm: 0.875rem;
+	--text-base: 1.0625rem;
+	--text-md: 1.3125rem;
+	--text-lg: 1.5rem;
+	--text-xl: 2.25rem;
+	--text-2xl: 3rem;
+	--text-3xl: clamp(2.75rem, 1.5rem + 4.2vw, 4.5rem);
+
+	--gutter: clamp(1.25rem, 4vw, 3rem);
+	--page: 76rem;
+	--measure: 68ch;
+
+	--ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+	scroll-padding-top: 5rem;
+}
+
+body {
+	font-family: var(--font);
+	font-size: var(--text-base);
+	line-height: 1.55;
+	color: var(--type);
+	background-color: var(--bg);
+	background-image:
+		radial-gradient(ellipse at top, rgb(255 107 53 / 3%) 0%, transparent 50%),
+		radial-gradient(
+			ellipse at bottom right,
+			rgb(0 217 255 / 2%) 0%,
+			transparent 50%
+		),
+		url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+	background-attachment: fixed;
+	min-height: 100svh;
+	display: flex;
+	flex-direction: column;
+	-webkit-font-smoothing: antialiased;
+}
+
+main {
+	flex: 1;
+}
+
+h1,
+h2,
+h3 {
+	font-weight: 500;
+	line-height: 1.15;
+	letter-spacing: -0.015em;
+	text-wrap: balance;
+}
+
+p {
+	text-wrap: pretty;
+}
+
+a {
+	color: inherit;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+	text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+a:where(:hover) {
+	color: var(--label);
+	text-decoration-color: currentColor;
+}
+
+:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 3px;
+}
+
+::selection {
+	background: var(--label);
+	color: var(--on-accent);
+}
+
+code,
+pre,
+kbd {
+	font-family: var(--mono);
+	font-size: 0.88em;
+	/* Commands must show what they say: no >= turning into ≥. */
+	font-variant-ligatures: none;
+	font-feature-settings:
+		"calt" 0,
+		"liga" 0;
+}
+
+:not(pre) > code {
+	padding: 0.08em 0.25em;
+	border-radius: 3px;
+	background: var(--surface);
+	overflow-wrap: anywhere;
+}
+
+pre {
+	padding: 1rem 1.25rem;
+	border-radius: 4px;
+	background: var(--surface);
+	border: 1px solid var(--hairline);
+	overflow-x: auto;
+	line-height: 1.6;
+	tab-size: 2;
+}
+
+/* Code blocks get a copy button from CodeCopy.astro. */
+.code-block {
+	position: relative;
+}
+
+.code-block pre {
+	padding-right: 3.5rem;
+}
+
+.copy-code {
+	position: absolute;
+	top: 0.5rem;
+	right: 0.5rem;
+	display: grid;
+	place-items: center;
+	width: 2.25rem;
+	aspect-ratio: 1;
+	border: 1px solid var(--hairline);
+	border-radius: 4px;
+	background: var(--surface-raised);
+	/* Hides long lines that scroll under the button, up to the block's border. */
+	box-shadow: 0 0 0 calc(0.5rem - 1px) var(--surface);
+	color: var(--type-soft);
+	cursor: pointer;
+	transition:
+		color 150ms var(--ease-out),
+		border-color 150ms var(--ease-out);
+}
+
+.copy-code:hover {
+	color: var(--type);
+	border-color: var(--rule);
+}
+
+.copy-code svg {
+	width: 1.05rem;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.copy-code[aria-label="Copied"] {
+	color: var(--accent);
+}
+
+/*
+ * Shiki's css-variables theme, in the Web UI's colors: commands in the accent
+ * orange, keys in a muted take on the focus cyan, quoted strings in a light
+ * peach, everything else close to plain text. Unquoted shell arguments count
+ * as strings, so --astro-code-token-string stays near the text color.
+ */
+:root {
+	--astro-code-foreground: #dcdce6;
+	--astro-code-background: var(--surface);
+	--astro-code-token-function: #ff8a5c;
+	--astro-code-token-keyword: #8ccfe0;
+	--astro-code-token-string: #dcdce6;
+	--astro-code-token-string-expression: #ffc6a6;
+	--astro-code-token-constant: #f5b86b;
+	--astro-code-token-parameter: #dcdce6;
+	--astro-code-token-punctuation: #8888a0;
+	--astro-code-token-comment: #83839d;
+	--astro-code-token-link: var(--accent);
+}
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5em;
+	min-height: 3rem;
+	padding: 0.65rem 1.4rem;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 500;
+	text-decoration: none;
+	transition: background-color 150ms var(--ease-out);
+}
+
+.button:hover {
+	background: var(--accent-hover);
+	color: var(--on-accent);
+}
+
+.button.quiet {
+	background: transparent;
+	color: var(--type);
+	box-shadow: inset 0 0 0 1.5px var(--rule);
+}
+
+.button.quiet:hover {
+	box-shadow: inset 0 0 0 1.5px var(--type);
+}
+
+.nowrap {
+	white-space: nowrap;
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* Doc pages: Markdown content */
+
+.prose {
+	margin-top: 2.5rem;
+}
+
+.prose > * + * {
+	margin-top: 1.1rem;
+}
+
+.prose h2 {
+	margin-top: 3.5rem;
+	padding-top: 1.75rem;
+	border-top: 1px solid var(--hairline);
+	font-size: var(--text-xl);
+}
+
+.prose h3 {
+	margin-top: 2.25rem;
+	font-size: var(--text-lg);
+}
+
+.prose :is(h2, h3) + * {
+	margin-top: 1rem;
+}
+
+.prose > :first-child {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+}
+
+.prose :is(ul, ol):not([class]) {
+	padding-left: 1.4rem;
+}
+
+.prose li + li {
+	margin-top: 0.4rem;
+}
+
+.prose li::marker {
+	color: var(--type-soft);
+}
+
+.prose strong {
+	font-weight: 600;
+}
+
+.prose pre {
+	font-size: var(--text-sm);
+}
+
+.prose pre code {
+	font-size: inherit;
+}
+
+.prose table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.97rem;
+	line-height: 1.5;
+}
+
+.prose th {
+	text-align: left;
+	font-weight: 500;
+	color: var(--type-soft);
+	border-bottom: 1px solid var(--rule);
+}
+
+.prose :is(th, td) {
+	padding: 0.6rem 1rem 0.6rem 0;
+	vertical-align: top;
+}
+
+.prose td {
+	border-bottom: 1px solid var(--hairline);
+}
+
+.prose td:first-child {
+	min-width: 9rem;
+}
+
+/* Variable and key names wrap between names, never inside one. */
+.prose td:first-child code {
+	white-space: nowrap;
+	overflow-wrap: normal;
+}
+
+.prose details {
+	border: 1px solid var(--hairline);
+	border-radius: 4px;
+	padding: 0 1rem;
+}
+
+.prose details[open] {
+	padding-bottom: 1rem;
+}
+
+.prose details > * + * {
+	margin-top: 1rem;
+}
+
+.prose summary {
+	padding: 0.7rem 0;
+	cursor: pointer;
+	font-weight: 500;
+}
+
+.prose details + details {
+	margin-top: 0.6rem;
+}
+
+.prose .button {
+	margin-block: 0.25rem;
+}
+
+/* Narrow screens: rows stack instead of scrolling sideways. */
+@media (max-width: 40rem) {
+	.prose :is(table, tbody, tr, td) {
+		display: block;
+	}
+
+	.prose thead {
+		display: none;
+	}
+
+	.prose tr {
+		padding: 0.75rem 0;
+		border-bottom: 1px solid var(--hairline);
+	}
+
+	.prose td {
+		border: 0;
+		padding: 0;
+	}
+
+	.prose td:first-child {
+		font-weight: 500;
+	}
+
+	.prose td:not(:first-child) {
+		margin-top: 0.3rem;
+		color: var(--type-soft);
+	}
+}

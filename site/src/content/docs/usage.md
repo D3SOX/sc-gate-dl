@@ -1,13 +1,12 @@
-# 🚀 Usage
+---
+title: Usage
+description: "Download tracks from the CLI, Web UI, or SoundCloud userscript, plus scripting flags and batch queues."
+order: 2
+---
 
-- [💻 CLI](#-cli)
-- [🌐 Web UI](#-web-ui)
-- [🧩 Userscript](#-userscript)
-- [📤 Exporting a second account](#-exporting-a-second-account)
+Set up sc-gate-dl as described in [Installation](/docs/installation/) first.
 
-Set up sc-gate-dl as described in [Installation](installation.md) first.
-
-## 💻 CLI
+## CLI
 
 ```bash
 bun start                                   # open the interactive menu
@@ -108,9 +107,9 @@ sc-gate-dl leaves exit code 3 unused. On Windows, a Bun runtime crash exits with
 
 Share links from the SoundCloud app (`https://on.soundcloud.com/…`) and mobile links (`m.soundcloud.com`) work too, in the CLI, the Web UI, and the API.
 
-The finished file lands in `./downloads` with tags and artwork. The [output settings](configuration.md#-output) change the format, the folder, and whether the CLI asks you to review the tags. When the track has no gate, the CLI offers to download it from SoundCloud with yt-dlp, or asks you for a gate, Bandcamp or direct file link.
+The finished file lands in `./downloads` with tags and artwork. The [output settings](/docs/configuration/#output) change the format, the folder, and whether the CLI asks you to review the tags. When the track has no gate, the CLI offers to download it from SoundCloud with yt-dlp, or asks you for a gate, Bandcamp or direct file link.
 
-## 🌐 Web UI
+## Web UI
 
 Start the Web UI with:
 
@@ -118,7 +117,7 @@ Start the Web UI with:
 bun webui
 ```
 
-Once Astro is up, it prints its address, usually [`http://localhost:4321`](http://localhost:4321). If the gate browser's SoundCloud session expires later, choose **Initialize logins** from the menu next to the title to refresh it without restarting. `bun webui` runs Astro's dev server. For a production build, which you want on a server, use `bun run serve` as described in [Running on a server](server.md).
+Once Astro is up, it prints its address, usually [`http://localhost:4321`](http://localhost:4321). If the gate browser's SoundCloud session expires later, choose **Initialize logins** from the menu next to the title to refresh it without restarting. `bun webui` runs Astro's dev server. For a production build, which you want on a server, use `bun run serve` as described in [Running on a server](/docs/server/).
 
 You can paste a SoundCloud URL or type search terms to search SoundCloud with your account. A playlist or album link lists its tracks, so you can pick one. In the results, a **Free download** badge marks a track the creator made downloadable on SoundCloud, and a **Gate** badge marks a track whose listing links a supported gate. Tracks without a badge can still hide a gate behind a short link, which sc-gate-dl checks when the job starts. When it finds no gate, you can paste a gate or direct file link, or download the SoundCloud stream with yt-dlp.
 
@@ -133,19 +132,19 @@ After a gate ran in the browser, **Undo this gate on SoundCloud** on the finishe
 The menu next to the title also has:
 
 - **History**, a list of finished, failed and cancelled downloads that you can search, download again or clear. The server keeps it in `data/download-history.json`.
-- **Settings**, which shows whether the server's SoundCloud and Spotify logins work and signs in to them again in a browser on the server, which you can watch in the [browser view](server.md#-using-the-browser-view). It also edits the gate details, social handles, bitrate, proxies, the GPU switch and the history in `.env`. The next download uses the new values, without a restart. Proxy values never reach the browser. The library folder is not among these settings, so nobody with the Web UI can choose where the server writes files.
+- **Settings**, which shows whether the server's SoundCloud and Spotify logins work and signs in to them again in a browser on the server, which you can watch in the [browser view](/docs/server/#using-the-browser-view). It also edits the gate details, social handles, bitrate, proxies, the GPU switch and the history in `.env`. The next download uses the new values, without a restart. Proxy values never reach the browser. The library folder is not among these settings, so nobody with the Web UI can choose where the server writes files.
 
 If the server crashed and its service restarted it, the next page that opens says why.
 
 FLAC output keeps lossless sources lossless. Converting a lossy source to FLAC only changes the container and doesn't bring back the lost quality.
 
-The Web UI also listens on your local network. To open it from other devices or through a reverse proxy, see [Network access](server.md#-network-access).
+The Web UI also listens on your local network. To open it from other devices or through a reverse proxy, see [Network access](/docs/server/#network-access).
 
-## 🧩 Userscript
+## Userscript
 
 The userscript adds a download icon next to the store and buy links on SoundCloud's feed and track pages. Clicking it opens the Web UI in a floating panel that you can move and resize, while the page behind stays usable. Clicking another track's download icon while a download is running adds it to a queue that starts automatically once the current download finishes.
 
-[![Install userscript](https://img.shields.io/badge/Install%20userscript-Violentmonkey-3b3b3b?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js)
+<a class="button" href="https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js">Install userscript</a>
 
 1. Install [Violentmonkey](https://violentmonkey.github.io/). Tampermonkey works too.
 2. Click **Install userscript** above, or open [`userscript/sc-gate-dl.user.js`](https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js), and confirm.
@@ -162,7 +161,7 @@ The panel toolbar and the Violentmonkey menu (**Choose output format…**, **Cho
 
 Closing the panel (× or Escape) or clicking **Cancel download** stops a running job and closes its browser.
 
-### 🔗 Using a Web UI on another machine
+### Using a Web UI on another machine
 
 Click the gear button in the panel header, or choose **Configure server…** in the Violentmonkey menu, and enter one or more Web UI addresses, one per line:
 
@@ -182,15 +181,6 @@ localStorage.setItem(
 )
 ```
 
-## 📤 Exporting a second account
+## Exporting a second account
 
-`bun manage-acc` exports the followed users, liked tracks, reposted tracks and playlists of the account in `MANAGED_SC_CLIENT_ID` and `MANAGED_SC_OAUTH_TOKEN`. Get those values the [manual way](installation.md#-logging-in-manually). The export goes to a timestamped folder in `./exports` and includes `playlists.json` with the playlists' tracks and `reposted-playlists.json`. The downloader doesn't use this account.
-
----
-
-## 👉 Read next
-
-**[🔧 Configuration](configuration.md)**  
-Change the output format or folder, add a proxy, or look up any `.env` variable or `config.json` key.
-
-<sub>⬅️ Previous: [Installation](installation.md) · 📚 [All docs](README.md)</sub>
+`bun manage-acc` exports the followed users, liked tracks, reposted tracks and playlists of the account in `MANAGED_SC_CLIENT_ID` and `MANAGED_SC_OAUTH_TOKEN`. Get those values the [manual way](/docs/installation/#logging-in-manually). The export goes to a timestamped folder in `./exports` and includes `playlists.json` with the playlists' tracks and `reposted-playlists.json`. The downloader doesn't use this account.

@@ -1,0 +1,29 @@
+---
+import type { SimpleIcon } from 'simple-icons';
+
+/** A brand mark from Simple Icons, in the current text color unless `brandColor` is set. */
+interface Props {
+	icon: SimpleIcon;
+	size?: number | string;
+	brandColor?: boolean;
+	class?: string;
+}
+
+const {
+	icon,
+	size = '1em',
+	brandColor = false,
+	class: className,
+} = Astro.props;
+---
+
+<svg
+	class:list={['brand-icon', className]}
+	viewBox="0 0 24 24"
+	width={size}
+	height={size}
+	fill={brandColor ? `#${icon.hex}` : 'currentColor'}
+	aria-hidden="true"
+>
+	<path d={icon.path}></path>
+</svg>

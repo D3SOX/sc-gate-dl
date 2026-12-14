@@ -1,0 +1,49 @@
+---
+import Disc3 from '@lucide/astro/icons/disc-3';
+import House from '@lucide/astro/icons/house';
+import DocIcon from '../components/DocIcon.astro';
+import Base from '../layouts/Base.astro';
+---
+
+<Base title="Page not found" description="This page doesn't exist.">
+	<section class="not-found">
+		<Disc3 class="lost" size={56} aria-hidden="true" />
+		<h1>This page isn't on the record.</h1>
+		<p>Nothing lives at this URL. If you followed an old link from the repository, the docs live here now.</p>
+		<div class="actions">
+			<a class="button" href="/docs/"><DocIcon /> Browse the docs</a>
+			<a class="button quiet" href="/"><House size={18} aria-hidden="true" /> Back to home</a>
+		</div>
+	</section>
+</Base>
+
+<style>
+	.not-found {
+		max-width: var(--page);
+		margin-inline: auto;
+		padding: clamp(4rem, 12vw, 9rem) var(--gutter);
+	}
+
+	.not-found :global(.lost) {
+		display: block;
+		margin-bottom: 1.5rem;
+		color: var(--accent);
+	}
+
+	h1 {
+		font-size: var(--text-2xl);
+		max-width: 16ch;
+	}
+
+	p {
+		margin-top: 1rem;
+		color: var(--type-soft);
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		margin-top: 2rem;
+	}
+</style>

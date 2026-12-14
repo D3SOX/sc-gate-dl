@@ -4,7 +4,8 @@
 	"type": "module",
 	"private": true,
 	"workspaces": [
-		"webui"
+		"webui",
+		"site"
 	],
 	"repository": {
 		"type": "git",
@@ -24,18 +25,22 @@
 		"webui": "bun run --parallel dev:server dev:webui",
 		"build:webui": "cd webui && bun run build",
 		"start:webui": "bun run ./src/webuiServer.ts",
+		"dev:site": "cd site && bun run dev",
+		"build:site": "cd site && bun run build",
 		"serve": "bun run build:webui && bun run --parallel start:server start:webui",
-		"lint": "biome check .",
-		"lint:fix": "biome check --fix .",
-		"typecheck": "tsc --noEmit && tsc --noEmit -p webui",
+		"lint": "biome check . && bun tools/check-jsx-spacing.ts",
+		"lint:fix": "biome check --fix . && bun tools/check-jsx-spacing.ts",
+		"typecheck": "tsc --noEmit && tsc --noEmit -p webui && bun run --cwd site astro sync && tsc --noEmit -p site",
 		"test": "bun test --path-ignore-patterns='**/*.browser.test.ts' --path-ignore-patterns='**/*.live.test.ts'",
 		"test:browser": "bun test browser.test",
 		"test:live": "LIVE_TESTS=1 bun test live.test"
 	},
 	"devDependencies": {
+		"@astrojs/compiler-rs": "^0.6.0",
 		"@biomejs/biome": "^2.6.10",
 		"@types/bun": "^1.4.5",
 		"@types/cli-progress": "^3.11.6",
+		"oxc-parser": "^0.162.0",
 		"typescript": "^7.0.2"
 	},
 	"dependencies": {

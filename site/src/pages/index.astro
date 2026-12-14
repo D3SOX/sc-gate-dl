@@ -1,0 +1,467 @@
+---
+import { Image } from 'astro:assets';
+import { Code } from 'astro:components';
+import AppWindow from '@lucide/astro/icons/app-window';
+import AudioLines from '@lucide/astro/icons/audio-lines';
+import Disc3 from '@lucide/astro/icons/disc-3';
+import Download from '@lucide/astro/icons/download';
+import FileMusic from '@lucide/astro/icons/file-music';
+import LockOpen from '@lucide/astro/icons/lock-open';
+import Package from '@lucide/astro/icons/package';
+import Puzzle from '@lucide/astro/icons/puzzle';
+import Rocket from '@lucide/astro/icons/rocket';
+import SquareTerminal from '@lucide/astro/icons/square-terminal';
+import Tag from '@lucide/astro/icons/tag';
+import Undo2 from '@lucide/astro/icons/undo-2';
+import Webhook from '@lucide/astro/icons/webhook';
+import { siGithub } from 'simple-icons';
+import vinyl from '../assets/vinyl.webp';
+import BrandIcon from '../components/BrandIcon.astro';
+import DocIcon from '../components/DocIcon.astro';
+import GateLogo from '../components/GateLogo.astro';
+import { repoUrl } from '../docs';
+import Base from '../layouts/Base.astro';
+
+const userscriptUrl =
+	'https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js';
+
+const sources = [
+	{
+		name: 'Hypeddit',
+		how: 'Plain HTTP for most gates, no browser needed. Uses the browser for Spotify and OAuth.',
+	},
+	{
+		name: 'Droploud',
+		how: 'In the browser. On Linux with X11, the SoundCloud repost runs in regular Firefox.',
+	},
+	{
+		name: 'GateRush',
+		how: 'In the browser, including gates leading to Bandcamp.',
+	},
+	{
+		name: 'DownloadGater',
+		how: 'In the browser, handling SoundCloud, email, social visits, and Spotify OAuth.',
+	},
+	{
+		name: 'StillHype',
+		how: 'In the browser, submitting your social handles when follow checks ask.',
+	},
+	{
+		name: 'PumpYourSound',
+		how: 'In the browser, blocking images, media, and trackers so steps load faster.',
+	},
+	{
+		name: 'MyPressKit',
+		how: 'In the browser, with SoundCloud and Spotify OAuth plus email and social steps.',
+	},
+	{
+		name: 'Fangate',
+		how: 'Over its JSON API; opens a browser only for SoundCloud and Spotify sign-ins.',
+	},
+	{
+		name: 'Backyard Mix',
+		how: 'Over its JSON API; opens a browser only for SoundCloud sign-in.',
+	},
+	{
+		name: 'Bandcamp',
+		how: 'Free releases as MP3 320, paid ones via the stream, matching the right track on album links.',
+	},
+	{
+		name: 'File links',
+		how: 'Dropbox, Google Drive, and direct audio or archive links, downloaded without a browser.',
+	},
+	{
+		name: 'SoundCloud',
+		how: 'Creator-enabled downloads grab the original upload directly, skipping any gate.',
+	},
+];
+
+const install = `git clone https://github.com/D3SOX/sc-gate-dl
+cd sc-gate-dl
+bun install
+cp .env.example .env
+bun start --login`;
+---
+
+<Base description="Self-hosted tool that unlocks SoundCloud download gates like Hypeddit and Droploud, converts the audio, and tags it with SoundCloud metadata.">
+	<section class="hero">
+		<div class="hero-text">
+			<h1>Unlock gated SoundCloud tracks.</h1>
+			<p class="lede">
+				Paste a track link. <span class="nowrap">sc-gate-dl</span> finds the gate, completes its follow, repost,
+				comment, and email steps on a throwaway account, and saves the file with SoundCloud's tags and artwork.
+			</p>
+			<div class="actions">
+				<a class="button" href="/docs/installation/"><Download size={18} aria-hidden="true" /> Install sc-gate-dl</a>
+				<a class="button quiet" href={repoUrl}><BrandIcon icon={siGithub} size={17} /> Source on GitHub</a>
+			</div>
+			<p class="fineprint">
+				Runs locally or on your own server. Free and open source.
+			</p>
+		</div>
+		<Image
+			class="vinyl"
+			src={vinyl}
+			alt=""
+			widths={[384, 640, 768, 1024, 1280, 1536]}
+			sizes="(max-width: 52rem) min(92vw, 32rem), min(52vw, 40rem)"
+			format="webp"
+			loading="eager"
+			decoding="sync"
+			fetchpriority="high"
+		/>
+	</section>
+
+	<section class="sources" aria-labelledby="sources-title">
+		<div class="section-intro">
+			<h2 id="sources-title"><LockOpen class="heading-icon" aria-hidden="true" /> Gates it unlocks</h2>
+			<p>
+				<span class="nowrap">sc-gate-dl</span> checks the purchase link, track description, and Free download box,
+				following redirects and smart-link pages until it hits the gate. Where a browser isn't needed, it uses plain
+				HTTP or the site's API.
+			</p>
+			<p>
+				<a class="icon-link" href="/docs/how-it-works/"><DocIcon slug="how-it-works" size={17} /> How it finds and unlocks gates</a>
+			</p>
+		</div>
+		<dl class="source-list">
+			{
+				sources.map(({ name, how }) => (
+					<div>
+						<dt><GateLogo name={name} /> {name}</dt>
+						<dd>{how}</dd>
+					</div>
+				))
+			}
+		</dl>
+	</section>
+
+	<section class="clients" aria-labelledby="clients-title">
+		<h2 id="clients-title"><Rocket class="heading-icon" aria-hidden="true" /> Four ways to start a download</h2>
+		<div class="client-grid">
+			<article>
+				<h3><SquareTerminal aria-hidden="true" /> Command line</h3>
+				<p>
+					Download one track, a batch of URLs, or a list file, or search in the menu.
+					Dry runs and JSON output make it easy to script.
+				</p>
+				<Code code="bun start https://soundcloud.com/artist/track" lang="bash" theme="css-variables" />
+			</article>
+			<article>
+				<h3><AppWindow aria-hidden="true" /> Web UI</h3>
+				<p>
+					Search SoundCloud, pick from playlists, and review tags before saving.
+					Control the browser right in the page when a gate needs input.
+				</p>
+				<Code code="bun webui" lang="bash" theme="css-variables" />
+			</article>
+			<article>
+				<h3><Puzzle aria-hidden="true" /> On soundcloud.com</h3>
+				<p>
+					The userscript adds a download button beside buy links and opens the Web UI
+					in a floating panel. Click more tracks to queue them.
+				</p>
+				<a class="button quiet" href={userscriptUrl}><Download size={18} aria-hidden="true" /> Install userscript</a>
+			</article>
+			<article>
+				<h3><Webhook aria-hidden="true" /> Your own client</h3>
+				<p>
+					The HTTP API runs jobs, streams progress over SSE, and serves files or saves them
+					to your library. Clients like <a href="https://github.com/D3SOX/Nevumi">Nevumi</a> use it.
+				</p>
+				<p><a class="icon-link" href="/docs/api/"><DocIcon slug="api" size={17} /> Read the API reference</a></p>
+			</article>
+		</div>
+	</section>
+
+	<section class="file" aria-labelledby="file-title">
+		<h2 id="file-title"><Disc3 class="heading-icon" aria-hidden="true" /> What you get</h2>
+		<ul>
+			<li><FileMusic aria-hidden="true" /> Lossless audio when available, unpacked from ZIP archives automatically.</li>
+			<li><AudioLines aria-hidden="true" /> Converted to MP3, M4A/AAC, or FLAC, or kept as the untouched original.</li>
+			<li><Tag aria-hidden="true" /> Tagged with SoundCloud's title, artist, and cover art, editable before saving.</li>
+			<li>
+				<Undo2 aria-hidden="true" /> Optional cleanup on SoundCloud to undo the follows, likes, reposts, and comments.
+			</li>
+		</ul>
+	</section>
+
+	<section class="setup" aria-labelledby="setup-title">
+		<div>
+			<h2 id="setup-title"><Package class="heading-icon" aria-hidden="true" /> Set it up</h2>
+			<p>
+				You'll need <a href="https://bun.sh">Bun</a>, ffmpeg, unzip, yt-dlp, and a throwaway
+				SoundCloud account. The installation guide walks through each dependency and your first login.
+			</p>
+			<p>
+				Running on an Arch or Debian server? <a href="/docs/server/#install-script">One install script</a> wires up
+				the whole stack, including a remote browser you can watch from the Web UI.
+			</p>
+			<div class="actions">
+				<a class="button" href="/docs/installation/"><DocIcon slug="installation" /> Read the installation guide</a>
+			</div>
+		</div>
+		<Code code={install} lang="bash" theme="css-variables" />
+	</section>
+</Base>
+
+<style>
+	section {
+		max-width: var(--page);
+		margin-inline: auto;
+		padding: clamp(3.5rem, 8vw, 6.5rem) var(--gutter);
+	}
+
+	section + section {
+		border-top: 1px solid var(--hairline);
+	}
+
+	h2 {
+		font-size: var(--text-xl);
+	}
+
+	h2,
+	h3 {
+		display: flex;
+		align-items: center;
+		gap: 0.6em;
+	}
+
+	h3 {
+		font-size: var(--text-md);
+	}
+
+	h2 :global(.heading-icon) {
+		flex: none;
+		width: 0.85em;
+		height: 0.85em;
+		color: var(--accent);
+	}
+
+	h3 :global(svg) {
+		flex: none;
+		width: 1.1em;
+		height: 1.1em;
+		color: var(--accent);
+	}
+
+	.icon-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45em;
+	}
+
+	.icon-link :global(svg) {
+		flex: none;
+		color: var(--type-soft);
+	}
+
+	/* Hero */
+
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 52%;
+		align-items: center;
+		gap: clamp(2rem, 4vw, 3rem);
+	}
+
+	.vinyl {
+		width: 105%;
+		height: auto;
+	}
+
+	.hero h1 {
+		font-size: var(--text-3xl);
+		font-weight: 500;
+		line-height: 1.02;
+		letter-spacing: -0.03em;
+		max-width: 12ch;
+	}
+
+	.lede {
+		margin-top: 1.5rem;
+		max-width: 46ch;
+		font-size: var(--text-md);
+		line-height: 1.5;
+		color: var(--type-soft);
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		margin-top: 2rem;
+	}
+
+	.fineprint {
+		margin-top: 1.25rem;
+		color: var(--type-soft);
+		font-size: var(--text-sm);
+	}
+
+	/* Gates */
+
+	.sources {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+		gap: 2rem clamp(2rem, 6vw, 5rem);
+		align-items: start;
+	}
+
+	.section-intro {
+		position: sticky;
+		top: 6rem;
+	}
+
+	.section-intro p {
+		margin-top: 1rem;
+		color: var(--type-soft);
+		max-width: 42ch;
+	}
+
+	.section-intro p + p a {
+		color: var(--type);
+	}
+
+	.source-list div {
+		display: grid;
+		grid-template-columns: 13rem minmax(0, 1fr);
+		align-items: center;
+		gap: 0.25rem 1.5rem;
+		padding-block: 0.9rem;
+		border-bottom: 1px solid var(--hairline);
+	}
+
+	.source-list div:first-child {
+		padding-top: 0;
+	}
+
+	.source-list dt {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		font-size: var(--text-md);
+		font-weight: 500;
+		line-height: 1.3;
+	}
+
+	.source-list dd {
+		color: var(--type-soft);
+		max-width: 52ch;
+	}
+
+	/* Clients */
+
+	.client-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 3rem clamp(2rem, 6vw, 5rem);
+		margin-top: 2.5rem;
+	}
+
+	.client-grid article {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 1rem;
+		padding-top: 1.25rem;
+		border-top: 2px solid var(--label);
+	}
+
+	.client-grid p {
+		color: var(--type-soft);
+		max-width: 50ch;
+	}
+
+	.client-grid p a {
+		color: var(--type);
+	}
+
+	.client-grid :global(.code-block) {
+		align-self: stretch;
+	}
+
+	/* The file */
+
+	.file ul {
+		list-style: none;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 1.25rem clamp(2rem, 6vw, 5rem);
+		margin-top: 2rem;
+		font-size: var(--text-md);
+		line-height: 1.4;
+	}
+
+	.file li {
+		padding-left: 2rem;
+		position: relative;
+		max-width: 36ch;
+	}
+
+	.file li :global(svg) {
+		position: absolute;
+		left: 0;
+		top: 0.15em;
+		width: 1.2em;
+		height: 1.2em;
+		color: var(--accent);
+	}
+
+	/* Setup */
+
+	.setup {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: 2rem clamp(2rem, 6vw, 5rem);
+		align-items: center;
+	}
+
+	.setup p {
+		margin-top: 1rem;
+		color: var(--type-soft);
+		max-width: 46ch;
+	}
+
+	.setup p a {
+		color: var(--type);
+	}
+
+	@media (max-width: 56rem) {
+		.hero .button {
+			padding-inline: 0.75rem;
+			font-size: 1rem;
+		}
+	}
+
+	@media (max-width: 52rem) {
+		.hero {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.vinyl {
+			width: min(100%, 32rem);
+			justify-self: center;
+		}
+
+		.sources,
+		.setup {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.section-intro {
+			position: static;
+		}
+
+		.client-grid,
+		.file ul {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
+	@media (max-width: 34rem) {
+		.source-list div {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>

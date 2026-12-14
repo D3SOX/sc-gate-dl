@@ -1,12 +1,10 @@
-# 📦 Installation
+---
+title: Installation
+description: "Required tools, throwaway accounts, setting up `.env`, and signing in for the first time."
+order: 1
+---
 
-- [📋 Requirements](#-requirements)
-- [📥 Install](#-install)
-- [📝 1. Create the `.env` file](#-1-create-the-env-file)
-- [🔑 2. Log in](#-2-log-in)
-- [💾 3. Save CLI answers (optional)](#-3-save-cli-answers-optional)
-
-## 📋 Requirements
+## Requirements
 
 | Tool | Needed for |
 | --- | --- |
@@ -19,10 +17,10 @@
 
 You also need accounts:
 
-- ☁️ **SoundCloud.** Use a throwaway account. Nobody has reported a ban so far, but I can't guarantee it, and most gates make you repost, like or follow, which you may not want on your main account.
-- 💚 **Spotify** (optional). Only needed for gates that require Spotify authorization (such as Hypeddit, DownloadGater, PumpYourSound, MyPressKit and Fangate). Use a throwaway account here too, because these gates follow artists or save tracks, albums and playlists to your library.
+- **SoundCloud.** Use a throwaway account. Nobody has reported a ban so far, but I can't guarantee it, and most gates make you repost, like or follow, which you may not want on your main account.
+- **Spotify** (optional). Only needed for gates that require Spotify authorization (such as Hypeddit, DownloadGater, PumpYourSound, MyPressKit and Fangate). Use a throwaway account here too, because these gates follow artists or save tracks, albums and playlists to your library.
 
-## 📥 Install
+## Install
 
 ```bash
 git clone https://github.com/D3SOX/sc-gate-dl
@@ -30,15 +28,15 @@ cd sc-gate-dl
 bun install
 ```
 
-To set up a server with the remote browser view, use the [install script](server.md#-install-script) instead.
+To set up a server with the remote browser view, use the [install script](/docs/server/#install-script) instead.
 
-## 📝 1. Create the `.env` file
+## 1. Create the `.env` file
 
 ```bash
 cp .env.example .env
 ```
 
-The comments in `.env.example` explain each variable, and [Configuration](configuration.md) lists them all. Before the first run, only the gate values need a look:
+The comments in `.env.example` explain each variable, and [Configuration](/docs/configuration/) lists them all. Before the first run, only the gate values need a look:
 
 - `GATE_NAME` and `GATE_EMAIL` fill in name and email forms on any gate that asks for them (every supported gate except Fangate can have an email step). Both are optional until you hit a gate that needs them. Any name works, and the email just has to look valid, so a temporary one from a service like [temp-mail.org](https://temp-mail.org) is fine. Legacy `HYPEDDIT_NAME` and `HYPEDDIT_EMAIL` entries in `.env` are migrated automatically.
 - `SC_COMMENT` is the text sc-gate-dl posts for SoundCloud comment gates. It is required and must be at least two characters long.
@@ -46,7 +44,7 @@ The comments in `.env.example` explain each variable, and [Configuration](config
 
 The login step below fills in the SoundCloud values.
 
-## 🔑 2. Log in
+## 2. Log in
 
 ```bash
 bun start --login
@@ -54,7 +52,7 @@ bun start --login
 
 Sign in to SoundCloud and Spotify in the windows that open. Once the server is running, **Initialize logins** in the Web UI menu refreshes the gate browser's SoundCloud session without stopping the server (it does not write `.env` or create `spotify-cookies.json`).
 
-You sign in to SoundCloud once, in a Firefox window with a fresh temporary profile. On a server, that window opens on the server's display, which the [remote browser view](server.md#-remote-headed-browser-with-novnc) shows. The gate browser then takes over this session to get a login of its own, because it must not share one with the API. Without Firefox, sc-gate-dl warns and you sign in in a CloakBrowser window instead. A gate that hits SoundCloud's sign-in page in a visible browser runs the same flow.
+You sign in to SoundCloud once, in a Firefox window with a fresh temporary profile. On a server, that window opens on the server's display, which the [remote browser view](/docs/server/#remote-headed-browser-with-novnc) shows. The gate browser then takes over this session to get a login of its own, because it must not share one with the API. Without Firefox, sc-gate-dl warns and you sign in in a CloakBrowser window instead. A gate that hits SoundCloud's sign-in page in a visible browser runs the same flow.
 
 If SoundCloud shows "You have been blocked", reload the page. If that keeps happening, SoundCloud is blocking your network, so try again later or from another connection. The Firefox window uses your system proxy settings, and the CloakBrowser window uses `CLOAKBROWSER_PROXY`.
 
@@ -71,13 +69,13 @@ sc-gate-dl saves the logins here:
 
 Every `bun start` checks the logins first and offers to log in again when the SoundCloud login is missing or rejected. A missing Spotify login is only a warning. Run `bun start --login` again to switch accounts. If an sc-gate-dl server runs from the same folder, restart it after a new login.
 
-### 🔁 How the SoundCloud login stays valid
+### How the SoundCloud login stays valid
 
 SoundCloud's access tokens expire after 24 hours. sc-gate-dl renews them with `SC_REFRESH_TOKEN` and keeps the current ones in `soundcloud-token.json`. The gate browser's SoundCloud session also ends with its token, so before a gate runs, sc-gate-dl renews that session with the current token of the same account. Each renewal also replaces the refresh token, so two places that use the same login log each other out. If you run sc-gate-dl in several places, log in separately for each one. When you put a new `SC_REFRESH_TOKEN` in `.env`, sc-gate-dl drops the saved tokens and starts from the new one.
 
-### 🧾 Logging in manually
+### Logging in manually
 
-You only need this when the guided login doesn't work for you, or for the second account that [`bun manage-acc`](usage.md#-exporting-a-second-account) exports.
+You only need this when the guided login doesn't work for you, or for the second account that [`bun manage-acc`](/docs/usage/#exporting-a-second-account) exports.
 
 <details>
 <summary>SoundCloud API credentials</summary>
@@ -105,19 +103,10 @@ The gate browser uses the SoundCloud cookies, and yt-dlp uses them with the curr
 
 </details>
 
-## 💾 3. Save CLI answers (optional)
+## 3. Save CLI answers (optional)
 
-Without a config file, the CLI asks a few questions on every run. To answer them once, copy the example and adjust it as described in [Configuration](configuration.md#-configjson):
+Without a config file, the CLI asks a few questions on every run. To answer them once, copy the example and adjust it as described in [Configuration](/docs/configuration/#configjson):
 
 ```bash
 cp config.example.json config.json
 ```
-
----
-
-## 👉 Read next
-
-**[🚀 Usage](usage.md)**  
-Download your first track with the CLI, the Web UI or the userscript.
-
-<sub>⬅️ Previous: [Documentation](README.md) · 📚 [All docs](README.md)</sub>

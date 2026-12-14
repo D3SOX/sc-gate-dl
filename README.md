@@ -18,7 +18,7 @@ Supported sources: Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpY
 
 ## 🚀 Getting started
 
-sc-gate-dl needs [Bun](https://bun.sh), ffmpeg, unzip and yt-dlp, and a throwaway SoundCloud account. [Installation](docs/installation.md) lists everything and walks through the setup.
+sc-gate-dl needs [Bun](https://bun.sh), ffmpeg, unzip and yt-dlp, and a throwaway SoundCloud account. [Installation](https://sc-gate-dl.d3sox.me/docs/installation/) lists everything and walks through the setup.
 
 ```bash
 git clone https://github.com/D3SOX/sc-gate-dl
@@ -30,4 +30,4 @@ bun start --login
 
 ## 📚 Documentation
 
-The [documentation](docs/README.md) covers installation, usage, configuration, how sc-gate-dl works, running it on a server, and the HTTP API, with the order to read them in.
+The [documentation](https://sc-gate-dl.d3sox.me/docs/) covers installation, usage, configuration, how sc-gate-dl works, running it on a server, and the HTTP API, with the order to read them in.
