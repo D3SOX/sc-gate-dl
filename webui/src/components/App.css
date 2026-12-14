@@ -155,6 +155,19 @@
 	text-wrap: balance;
 }
 
+/* Stacks the text on a hidden reserve, so the box is as tall as the taller one. */
+.keep-height {
+	display: grid;
+}
+
+.keep-height > * {
+	grid-area: 1 / 1;
+}
+
+.keep-height-reserve {
+	visibility: hidden;
+}
+
 .title-artist {
 	margin-top: var(--space-sm);
 	font-size: 1.25rem;

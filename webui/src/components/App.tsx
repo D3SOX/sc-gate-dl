@@ -23,7 +23,13 @@ import {
 	Undo2,
 	X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from 'react';
 import { Toaster, toast } from 'sonner';
 import { previewProcessedFilename } from '../../../src/outputFormat';
 import type {
@@ -1444,15 +1450,17 @@ export default function App() {
 		tagCleanup !== null && metadataEquals(metadata, tagCleanup.after);
 	const inputIsTrackUrl = isTrackUrlInput(soundcloudUrl);
 	const inputIsPlaylistUrl = isPlaylistUrlInput(soundcloudUrl);
-	const outputFilenamePreview = job.downloadFilename
-		? previewProcessedFilename(job.downloadFilename, {
-				nameAsArtistTitle,
-				artist: metadata.artist,
-				title: metadata.title,
-				outputFormat: job.outputFormat,
-				sourceIsLossless: job.sourceIsLossless,
-			})
-		: '';
+	const filenamePreviewFor = (tags: Metadata) =>
+		job.downloadFilename
+			? previewProcessedFilename(job.downloadFilename, {
+					nameAsArtistTitle,
+					artist: tags.artist,
+					title: tags.title,
+					outputFormat: job.outputFormat,
+					sourceIsLossless: job.sourceIsLossless,
+				})
+			: '';
+	const outputFilenamePreview = filenamePreviewFor(metadata);
 	const isHandlingGate =
 		step === 'gate' && GATE_PROGRESS_STAGES.has(job.progress?.stage ?? '');
 	const isCancelling = job.progress?.stage === 'cancelling';
@@ -1754,8 +1762,13 @@ export default function App() {
 		.filter(Boolean)
 		.join(', ');
 	const closeServerMenu = () => serverMenuRef.current?.hidePopover();
-	const headerTitle = metadata.title || job.track?.title || '';
-	const headerArtist = metadata.artist || trackArtist;
+	const headerTitleFor = (tags: Metadata) =>
+		tags.title || job.track?.title || '';
+	const headerArtistFor = (tags: Metadata) => tags.artist || trackArtist;
+	const headerTitle = headerTitleFor(metadata);
+	const headerArtist = headerArtistFor(metadata);
+	// While a cleanup can be undone, its longer tags hold their lines.
+	const tagsBeforeCleanup = tagCleanup?.before;
 
 	return (
 		<div
@@ -1933,8 +1946,22 @@ export default function App() {
 
 				{showTrack && job.track && (
 					<div className="title-block">
-						<h1 className="title">{headerTitle}</h1>
-						<p className="title-artist">{headerArtist}</p>
+						<h1 className="title">
+							<KeepHeight
+								reserve={tagsBeforeCleanup && headerTitleFor(tagsBeforeCleanup)}
+							>
+								{headerTitle}
+							</KeepHeight>
+						</h1>
+						<p className="title-artist">
+							<KeepHeight
+								reserve={
+									tagsBeforeCleanup && headerArtistFor(tagsBeforeCleanup)
+								}
+							>
+								{headerArtist}
+							</KeepHeight>
+						</p>
 					</div>
 				)}
 
@@ -2700,10 +2727,17 @@ export default function App() {
 
 								<div className="filename-block">
 									<p className="filename-preview">
-										<span className="filename-preview-label">Saves as</span>{' '}
-										<span className="filename-preview-name">
-											{outputFilenamePreview}
-										</span>
+										<KeepHeight
+											reserve={
+												tagsBeforeCleanup && (
+													<FilenamePreview
+														filename={filenamePreviewFor(tagsBeforeCleanup)}
+													/>
+												)
+											}
+										>
+											<FilenamePreview filename={outputFilenamePreview} />
+										</KeepHeight>
 									</p>
 									<label
 										className="checkbox-row"
@@ -2869,6 +2903,38 @@ export default function App() {
 				)}
 			</div>
 		</div>
+	);
+}
+
+/**
+ * Lays `children` over a hidden copy of `reserve`, so the element keeps the
+ * taller height of both and shorter text doesn't pull up what follows.
+ */
+function KeepHeight({
+	children,
+	reserve,
+}: {
+	children: ReactNode;
+	reserve?: ReactNode;
+}) {
+	return (
+		<span className="keep-height">
+			<span>{children}</span>
+			{reserve ? (
+				<span className="keep-height-reserve" aria-hidden="true">
+					{reserve}
+				</span>
+			) : null}
+		</span>
+	);
+}
+
+function FilenamePreview({ filename }: { filename: string }) {
+	return (
+		<>
+			<span className="filename-preview-label">Saves as</span>{' '}
+			<span className="filename-preview-name">{filename}</span>
+		</>
 	);
 }
 
