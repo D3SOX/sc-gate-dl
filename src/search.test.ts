@@ -152,6 +152,15 @@ describe('searchSoundcloud', () => {
 				calls.push(`track ${url}`);
 				return track();
 			},
+			getPlaylist: async (url: string) => {
+				calls.push(`playlist ${url}`);
+				return {
+					title: 'Album',
+					permalink_url: url,
+					user: { username: 'uploader' },
+					tracks: [track(), { id: 7 }],
+				};
+			},
 			searchTracks: async (q: string) => {
 				calls.push(`search ${q}`);
 				return { collection: [track()], next_href: '' };
@@ -193,14 +202,27 @@ describe('searchSoundcloud', () => {
 		expect(c.calls).toEqual(['track https://soundcloud.com/artist/track']);
 	});
 
-	test('finds nothing for profiles, playlists and later pages', async () => {
+	test('returns the tracks of a pasted playlist link', async () => {
+		const c = client();
+		expect(
+			await searchSoundcloud(
+				c,
+				query('https://soundcloud.com/artist/sets/album?si=abc'),
+			),
+		).toEqual({ results: [toSearchResult(track())], nextOffset: null });
+		expect(c.calls).toEqual([
+			'playlist https://soundcloud.com/artist/sets/album',
+		]);
+	});
+
+	test('finds nothing for profiles and later pages', async () => {
 		const c = client();
 		const fetchImpl = (() => {
 			throw new Error('unexpected fetch');
 		}) as unknown as typeof fetch;
 		for (const q of [
 			query('https://soundcloud.com/artist'),
-			query('https://soundcloud.com/artist/sets/album'),
+			query('https://soundcloud.com/artist/sets/album', 20),
 			query('https://on.soundcloud.com/AbC123', 20),
 		]) {
 			expect(await searchSoundcloud(c, q, fetchImpl)).toEqual({
