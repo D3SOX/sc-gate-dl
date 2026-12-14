@@ -61,7 +61,7 @@ Finish the job with `POST /api/job/:id/metadata`:
 
 ## 🔎 Search and artwork
 
-`GET /api/search?q=…&limit=…&offset=…` searches SoundCloud tracks with the configured account. When `q` is a SoundCloud track link, including an `on.soundcloud.com` share link, the only result is that track. Each result has a `source` hint: `download` for a download the creator enabled, `gate` when the listing links a supported gate, and `none` otherwise. A track marked `none` can still have a gate behind a short link, which sc-gate-dl finds when the job starts.
+`GET /api/search?q=…&limit=…&offset=…` searches SoundCloud tracks with the configured account. When `q` is a SoundCloud track link, including an `on.soundcloud.com` share link, the only result is that track. A playlist or album link returns all its tracks on one page, as `GET /api/playlist` lists them. Each result has a `source` hint: `download` for a download the creator enabled, `gate` when the listing links a supported gate, and `none` otherwise. A track marked `none` can still have a gate behind a short link, which sc-gate-dl finds when the job starts.
 
 `GET /api/playlist?url=…` returns a playlist or album: its `title`, `url`, `uploader`, `trackCount` and its tracks as `results`, in the same form as search results. Tracks SoundCloud doesn't return, such as private ones, are left out of `results`. `POST /api/job` answers a playlist link with a 400 that has its `playlistUrl`.
 

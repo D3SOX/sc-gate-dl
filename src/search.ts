@@ -127,10 +127,11 @@ export function toPlaylistResponse(
 
 /**
  * SoundCloud's search finds nothing for links, so a pasted track link
- * (including `on.soundcloud.com` share links) returns that track instead.
+ * (including `on.soundcloud.com` share links) returns that track instead,
+ * and a playlist or album link returns all its tracks on the first page.
  */
 export async function searchSoundcloud(
-	client: Pick<SoundcloudClient, 'getTrack' | 'searchTracks'>,
+	client: Pick<SoundcloudClient, 'getPlaylist' | 'getTrack' | 'searchTracks'>,
 	query: SearchQuery,
 	fetchImpl: typeof fetch = fetch,
 ): Promise<SearchResponse> {
@@ -144,6 +145,10 @@ export async function searchSoundcloud(
 	}
 	if (query.offset > 0) return { results: [], nextOffset: null };
 	const url = await resolveSoundcloudUrl(query.q, fetchImpl);
+	if (isSoundcloudPlaylistUrl(url)) {
+		const { results } = toPlaylistResponse(await client.getPlaylist(url));
+		return { results, nextOffset: null };
+	}
 	if (!isSoundcloudTrackUrl(url)) return { results: [], nextOffset: null };
 	return {
 		results: [toSearchResult(await client.getTrack(url))],
