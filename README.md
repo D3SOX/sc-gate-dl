@@ -1,4 +1,4 @@
-<h1><img src="webui/public/favicon.svg" alt="" width="40" height="40" align="left">sc-gate-dl</h1>
+<h1><img src=".github/banner.webp" alt="sc-gate-dl: Unlock gated SoundCloud tracks." width="1280"></h1>
 
 sc-gate-dl downloads SoundCloud tracks that sit behind a download gate and tags them with the track's SoundCloud metadata and artwork. You give it a SoundCloud link, and it finds the gate, unlocks it, and saves the file. It works from the command line, from a Web UI, and from a userscript on soundcloud.com.
 
