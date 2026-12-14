@@ -2000,7 +2000,7 @@ export default function App() {
 												clearSearch();
 											}
 										}}
-										placeholder="Track link, or artist and title"
+										placeholder="Paste a track or playlist link, or search"
 										autoComplete="off"
 										required
 										disabled={isLoading}
