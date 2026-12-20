@@ -33,9 +33,7 @@ const center = (node: AccessibleNode): Point => ({
 const visible = (node: AccessibleNode) => node.width > 0 && node.height > 0;
 
 export type RepostButton =
-	| { state: 'repost'; at: Point }
-	| { state: 'reposted' }
-	| null;
+	{ state: 'repost'; at: Point } | { state: 'reposted' } | null;
 
 /** SoundCloud's Repost button; it reads "Unpost / Edit repost" once reposted. */
 export function findRepostButton(

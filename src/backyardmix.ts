@@ -57,10 +57,7 @@ export interface BackyardmixApi {
 }
 
 export type BackyardmixStepAction =
-	| 'oauth'
-	| 'email'
-	| 'listen'
-	| 'open_confirm';
+	'oauth' | 'email' | 'listen' | 'open_confirm';
 
 const ORIGIN = 'https://gate.backyardmix.club';
 const HOST = 'gate.backyardmix.club';

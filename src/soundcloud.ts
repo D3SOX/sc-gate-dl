@@ -56,10 +56,7 @@ interface ManagedAccountExport {
 }
 
 export type SoundcloudLoginState =
-	| 'valid'
-	| 'missing'
-	| 'invalid'
-	| 'unverifiable';
+	'valid' | 'missing' | 'invalid' | 'unverifiable';
 
 /** True when `.env` holds enough for a SoundCloud login. */
 export function hasSoundcloudLogin(): boolean {
