@@ -27,8 +27,7 @@ import type { GateConfig, ProgressCallback } from './types';
 import { isBandcampUrl, resolveGateUrlOrFollow, timeout } from './utils';
 
 /** Spotify follow step: honor-system open + confirm, like Instagram. */
-const GATERUSH_SPOTIFY_BUTTON =
-	'#stepStage .list-btn.svc-spotify, #stepStage .btn-spotify[data-open]';
+const GATERUSH_SPOTIFY_BUTTON = `${Selectors.GATERUSH_STEP} :is(.list-btn.svc-spotify, .btn-spotify[data-open])`;
 
 const FOLLOW_STEPS = {
 	instagram: {
@@ -102,21 +101,29 @@ export class GaterushDownloader {
 		this.downloadFilename = null;
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
+			await this.declineAdCookies(page);
 			await timer.time('page load', async () => {
 				await page.goto(url, { waitUntil: 'domcontentloaded' });
-				await page.waitForSelector(Selectors.GATERUSH_STEP);
-				await this.dismissCookieBanner(page);
+				await page.waitForFunction(
+					(selectors) =>
+						document.querySelector(selectors.GATERUSH_STEP) ||
+						document
+							.querySelector(selectors.GATERUSH_DOWNLOAD_BUTTON)
+							?.classList.contains('ready'),
+					{},
+					Selectors,
+				);
 			});
 
 			while (true) {
 				const next = await page.waitForFunction(
 					(selectors) => {
-						const download = document.querySelector<HTMLButtonElement>(
+						const download = document.querySelector(
 							selectors.GATERUSH_DOWNLOAD_BUTTON,
 						);
-						if (download && !download.disabled) return 'download';
+						if (download?.classList.contains('ready')) return 'download';
 						const step = document.querySelector(selectors.GATERUSH_STEP);
-						if (!step || step.classList.contains('leaving')) return false;
+						if (!step) return false;
 						const skip = step.querySelector('[data-skip]');
 						if (skip instanceof HTMLElement && skip.checkVisibility())
 							return 'skip';
@@ -202,7 +209,8 @@ export class GaterushDownloader {
 			);
 			await page.waitForFunction(
 				(element) =>
-					!element.isConnected || element.classList.contains('leaving'),
+					!element.isConnected ||
+					element.getAttribute('data-state') !== 'current',
 				{ timeout: 10_000 },
 				step,
 			);
@@ -211,22 +219,18 @@ export class GaterushDownloader {
 		}
 	}
 
-	private async dismissCookieBanner(page: Page) {
-		if (!(await page.$(Selectors.GATERUSH_COOKIE_REJECT))) return;
-		const reloads = await page.$eval(
-			'#cookieAdToggle',
-			(el) => (el as HTMLInputElement).checked,
-		);
-		// Rejecting the default advertising consent reloads the gate.
-		await Promise.all([
-			reloads
-				? page.waitForNavigation({ waitUntil: 'domcontentloaded' })
-				: Promise.resolve(),
-			page.$eval(Selectors.GATERUSH_COOKIE_REJECT, (el) =>
-				(el as HTMLButtonElement).click(),
-			),
-		]);
-		await page.waitForSelector(Selectors.GATERUSH_STEP);
+	/**
+	 * GateRush loads its ad pixels unless the visitor declined them; its
+	 * cookie dialog only opens on request, so store that choice up front.
+	 */
+	private async declineAdCookies(page: Page) {
+		await page.evaluateOnNewDocument(() => {
+			if (!location.hostname.endsWith('gaterush.me')) return;
+			localStorage.setItem(
+				'cookiePreferences',
+				JSON.stringify({ necessary: true, advertisement: false }),
+			);
+		});
 	}
 
 	private async handleEmail(page: Page) {
@@ -275,19 +279,18 @@ export class GaterushDownloader {
 
 		await page.waitForFunction(
 			(selector) => {
+				// The button leaves the selector once its step is done.
 				const btn = document.querySelector<HTMLButtonElement>(selector);
-				return (
-					!btn?.disabled || btn.closest('.step')?.classList.contains('leaving')
-				);
+				return !btn?.disabled;
 			},
 			{ timeout: 30_000 },
 			Selectors.GATERUSH_EMAIL_SUBMIT,
 		);
 
-		const failed = await page.evaluate((selector) => {
-			const btn = document.querySelector(selector);
-			return !!btn && !btn.closest('.step')?.classList.contains('leaving');
-		}, Selectors.GATERUSH_EMAIL_SUBMIT);
+		const failed = await page.evaluate(
+			(selector) => !!document.querySelector(selector),
+			Selectors.GATERUSH_EMAIL_SUBMIT,
+		);
 		if (failed) {
 			throw new Error('GateRush email step did not complete');
 		}
@@ -366,9 +369,9 @@ export class GaterushDownloader {
 			if (!gatePage.isClosed()) {
 				const gateDone = await gatePage
 					.evaluate((selectors) => {
-						const step = document.querySelector(selectors.GATERUSH_STEP);
+						const steps = document.querySelector('#stepStage .step-row');
 						return (
-							!!step && !document.querySelector(selectors.GATERUSH_SC_CONNECT)
+							!!steps && !document.querySelector(selectors.GATERUSH_SC_CONNECT)
 						);
 					}, Selectors)
 					.catch(() => false);
@@ -607,7 +610,8 @@ export class GaterushDownloader {
 				try {
 					await page.waitForFunction(
 						(element) =>
-							!element.isConnected || element.classList.contains('leaving'),
+							!element.isConnected ||
+							element.getAttribute('data-state') !== 'current',
 						{ timeout: 5_000 },
 						step,
 					);
@@ -627,7 +631,8 @@ export class GaterushDownloader {
 			// Wait for this step, even when the next step reuses the same selectors.
 			await page.waitForFunction(
 				(element) =>
-					!element.isConnected || element.classList.contains('leaving'),
+					!element.isConnected ||
+					element.getAttribute('data-state') !== 'current',
 				{ timeout: 120_000 },
 				step,
 			);

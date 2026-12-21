@@ -106,17 +106,15 @@ const DROPLOUD_SC_WEBI_IFRAME =
 const DROPLOUD_DISCLAIMER_CHECK =
 	'.ds-gate-card .dtr-social-wrap input[type="checkbox"]';
 
-// GateRush gate
-const GATERUSH_COOKIE_REJECT = '#cookieModal:not([hidden]) #cookieRejectAll';
-const GATERUSH_STEP = '#stepStage .step';
-const GATERUSH_NAME_INPUT = '#nameInput';
-const GATERUSH_EMAIL_INPUT = '#emailInput';
-const GATERUSH_EMAIL_SUBMIT = '#stepStage .step:has(#emailInput) [data-go]';
-const GATERUSH_COMMENT_INPUT = '#commentInput';
-const GATERUSH_SC_CONNECT = '#stepStage .btn-soundcloud[data-go]';
-const GATERUSH_IG_ACCOUNT_BUTTON =
-	'#stepStage .list-btn.svc-instagram, #stepStage .btn-instagram[data-go], #stepStage .btn-instagram[data-open]';
-const GATERUSH_SKIP_BUTTON = '#stepStage .step [data-skip]';
+// GateRush gate: every step is a row in #stepStage, the open one "current".
+const GATERUSH_STEP = '#stepStage .step-row[data-state="current"]';
+const GATERUSH_NAME_INPUT = `${GATERUSH_STEP} #nameInput`;
+const GATERUSH_EMAIL_INPUT = `${GATERUSH_STEP} #emailInput`;
+const GATERUSH_EMAIL_SUBMIT = `${GATERUSH_STEP}:has(#emailInput) [data-go]`;
+const GATERUSH_COMMENT_INPUT = `${GATERUSH_STEP} #commentInput`;
+const GATERUSH_SC_CONNECT = `${GATERUSH_STEP} .btn-soundcloud[data-go]`;
+const GATERUSH_IG_ACCOUNT_BUTTON = `${GATERUSH_STEP} :is(.list-btn.svc-instagram, .btn-instagram[data-open])`;
+const GATERUSH_SKIP_BUTTON = `${GATERUSH_STEP} [data-skip]`;
 const GATERUSH_DOWNLOAD_BUTTON = '#download';
 
 // DownloadGater gate
@@ -193,7 +191,6 @@ export default {
 	DROPLOUD_DLFOLLOW_SKIP,
 	DROPLOUD_SC_WEBI_IFRAME,
 	DROPLOUD_DISCLAIMER_CHECK,
-	GATERUSH_COOKIE_REJECT,
 	GATERUSH_STEP,
 	GATERUSH_NAME_INPUT,
 	GATERUSH_EMAIL_INPUT,

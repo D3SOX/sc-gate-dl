@@ -7,39 +7,39 @@ import { GaterushDownloader } from './gaterush';
 import Selectors from './selectors';
 import * as utils from './utils';
 
-// Replays the redesigned gate's DOM and delayed step replacement without
-// submitting personal data or performing social actions against live services.
+// Replays the gate's step list (gate-liquid.js) without submitting personal
+// data or performing social actions against live services: every step is a
+// row from the start, the open one is data-state="current", and a closed row
+// keeps its controls briefly while it fades out.
 const fixture = (
 	steps: string[],
 	rejectEmail = false,
 	rewardIsLink = false,
 ) => `
 <script>window.__GATE__ = { slug: 'fixture', rewardIsLink: ${rewardIsLink} };</script>
-<div id="cookieModal" hidden>
-  <input id="cookieAdToggle" type="checkbox" checked>
-  <button id="cookieRejectAll">Reject all</button>
-</div>
-<div id="stepStage"></div>
-<button id="download" disabled>Locked</button>
+<ol id="stepStage"></ol>
+<button class="download" id="download" aria-disabled="true">Locked</button>
 <script>
   const steps = ${JSON.stringify(steps)};
   let index = 0;
   const stage = document.querySelector('#stepStage');
-  const modal = document.querySelector('#cookieModal');
-  modal.hidden = localStorage.getItem('rejected') === 'true';
-  document.querySelector('#cookieRejectAll').onclick = () => {
-    localStorage.setItem('rejected', 'true');
-    location.reload();
-  };
+  const download = document.querySelector('#download');
+  document.body.dataset.adConsent = String(
+    JSON.parse(localStorage.getItem('cookiePreferences') || 'null')?.advertisement,
+  );
+  stage.innerHTML = steps.map(() => '<li class="step-row" data-state="upcoming"><div class="step-panel"><div class="step-top"><h2 class="step-title"></h2></div><div class="step-work"></div></div></li>').join('');
+  const rows = [...stage.children];
   function advance() {
-    stage.firstElementChild.classList.add('leaving');
+    const done = rows[index];
+    done.dataset.state = 'done';
+    setTimeout(() => { done.querySelector('.step-work').innerHTML = ''; }, 280);
     index++;
-    setTimeout(render, 280);
+    render();
   }
   function render() {
     if (index === steps.length) {
-      stage.innerHTML = '<div class="step">All set</div>';
-      document.querySelector('#download').disabled = false;
+      download.classList.add('ready');
+      download.removeAttribute('aria-disabled');
       return;
     }
     const step = steps[index];
@@ -56,10 +56,16 @@ const fixture = (
       'instagram-required': '<button class="btn-instagram" data-open>Open Instagram</button><button data-confirm disabled>I followed</button>'
     }[step];
     const optional = step === 'instagram' || step === 'instagram-empty' || step === 'spotify-skip';
-    stage.innerHTML = '<div class="step"><h2 class="step-title">' + step + '</h2><div data-body>' + content + '</div>' + (optional ? '<button type="button" class="skip" data-skip>Skip this step</button>' : '') + '</div>';
-    if (optional) stage.querySelector('[data-skip]').onclick = advance;
+    const row = rows[index];
+    row.dataset.state = 'current';
+    row.querySelector('.step-title').textContent = step;
+    row.querySelector('.step-work').innerHTML = '<div data-body>' + content + '</div>';
+    if (optional) {
+      row.querySelector('.step-top').insertAdjacentHTML('beforeend', '<button type="button" class="skip" data-skip>Skip</button>');
+      row.querySelector('[data-skip]').onclick = advance;
+    }
     if (step === 'instagram-confirm') {
-      for (const button of stage.querySelectorAll('.list-btn')) {
+      for (const button of row.querySelectorAll('.list-btn')) {
         button.onclick = () => {
           window.open('about:blank#instagram-visit');
           button.disabled = true;
@@ -68,13 +74,13 @@ const fixture = (
             if (button.disabled) throw new Error('Confirmed before publisher wait');
             button.classList.add('done');
             button.disabled = true;
-            if (!stage.querySelector('.list-btn:not(.done)')) advance();
+            if (!row.querySelector('.list-btn:not(.done)')) advance();
           };
         };
       }
     } else if (step === 'instagram-pair' || step === 'spotify' || step === 'spotify-skip') {
-      const open = stage.querySelector('[data-open]');
-      const confirm = stage.querySelector('[data-confirm]');
+      const open = row.querySelector('[data-open]');
+      const confirm = row.querySelector('[data-confirm]');
       open.onclick = () => {
         document.body.dataset.opened = (document.body.dataset.opened || '') + step + ' ';
         window.open(step === 'instagram-pair' ? 'about:blank#instagram-visit' : 'about:blank#spotify');
@@ -89,7 +95,7 @@ const fixture = (
         advance();
       };
     } else if (step === 'instagram-visit') {
-      for (const button of stage.querySelectorAll('.list-btn')) {
+      for (const button of row.querySelectorAll('.list-btn')) {
         button.onclick = () => {
           const popup = window.open('about:blank#instagram-visit');
           document.body.dataset.visits = String(Number(document.body.dataset.visits || 0) + 1);
@@ -98,40 +104,41 @@ const fixture = (
             clearInterval(timer);
             button.classList.add('done');
             button.disabled = true;
-            if (!stage.querySelector('.list-btn:not(.done)')) advance();
+            if (!row.querySelector('.list-btn:not(.done)')) advance();
           }, 20);
         };
       }
     } else if (step === 'instagram-empty' || step === 'instagram-required') {
-      stage.querySelector('[data-open]').onclick = () => {
+      row.querySelector('[data-open]').onclick = () => {
         document.body.dataset.profileOpened = 'true';
-        stage.querySelector('[data-confirm]').disabled = false;
+        row.querySelector('[data-confirm]').disabled = false;
       };
-      stage.querySelector('[data-confirm]').onclick = advance;
+      row.querySelector('[data-confirm]').onclick = advance;
     } else if (step === 'instagram') {
-      for (const button of stage.querySelectorAll('.list-btn')) {
+      for (const button of row.querySelectorAll('.list-btn')) {
         button.onclick = () => {
           if (button.classList.contains('done')) throw new Error('Repeated Instagram follow');
           button.classList.add('done');
           button.innerHTML = '<svg></svg>';
           window.open('about:blank#instagram');
-          if (!stage.querySelector('.list-btn:not(.done)')) setTimeout(advance, 50);
+          if (!row.querySelector('.list-btn:not(.done)')) setTimeout(advance, 50);
         };
       }
     } else {
-      stage.querySelector('button').onclick = () => {
-        if (!modal.hidden) throw new Error('Cookie banner still open');
+      row.querySelector('button').onclick = () => {
         if (step === 'email') {
           if (document.querySelector('#nameInput').value !== 'Test Listener' ||
               document.querySelector('#emailInput').value !== 'listener@example.com') return;
           if (${rejectEmail}) return;
         } else if (document.querySelector('#commentInput').value !== 'Test comment') return;
-        stage.querySelector('button').disabled = true;
+        row.querySelector('button').disabled = true;
         setTimeout(advance, 50);
       };
     }
   }
-  document.querySelector('#download').onclick = () => document.body.dataset.downloaded = 'true';
+  download.onclick = () => {
+    if (download.classList.contains('ready')) document.body.dataset.downloaded = 'true';
+  };
   setTimeout(render, 50);
 </script>`;
 
@@ -207,9 +214,9 @@ describe('GateRush redesigned gate', () => {
 				pages: () => context.pages(),
 			},
 			handleDownload: async (gate: Page) => {
-				expect(
-					await gate.$eval('#cookieModal', (el) => el.hasAttribute('hidden')),
-				).toBeTrue();
+				expect(await gate.evaluate(() => document.body.dataset.adConsent)).toBe(
+					'false',
+				);
 				await gate.click('#download');
 				downloaded = await gate.evaluate(
 					() => document.body.dataset.downloaded === 'true',
@@ -234,7 +241,7 @@ describe('GateRush redesigned gate', () => {
 		}
 	}
 
-	test('rejects cookies, waits for reload, and completes successive steps', async () => {
+	test('declines ad cookies and completes successive steps', async () => {
 		await runGate(['email', 'soundcloud', 'instagram']);
 	}, 15_000);
 
