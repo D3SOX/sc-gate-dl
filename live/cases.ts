@@ -374,6 +374,16 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			soundcloud: 'https://soundcloud.com/aframedj/we-rock-the-body',
 		},
 	],
+	Artistfy: [
+		{
+			name: 'SoundCloud OAuth check with email, Spotify and Instagram steps',
+			url: 'https://artistfy.io/gate/divasi-no-comment-frtas',
+			provider: 'artistfy',
+			covers:
+				'session JSON API, email step, honor-system link steps, SoundCloud OAuth connect, follow, like, repost and comment (SoundCloud API, else plain Firefox), verify_all',
+			soundcloud: 'https://soundcloud.com/divasi/no-comment',
+		},
+	],
 	Bandcamp: [
 		{
 			name: 'name-your-price track',

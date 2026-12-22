@@ -36,6 +36,8 @@ export class DroploudDownloader {
 	private config: GateConfig;
 	private progressCallback: ProgressCallback | null = null;
 	private cancelPendingDownloadWait: (() => void) | null = null;
+	private readonly firefoxAbort = new AbortController();
+	private firefoxRun: Promise<void> | null = null;
 
 	constructor(config: GateConfig) {
 		this.config = config;
@@ -208,6 +210,9 @@ export class DroploudDownloader {
 	async close() {
 		this.cancelPendingDownloadWait?.();
 		this.cancelPendingDownloadWait = null;
+		// Firefox stops at its next step; wait until it has closed.
+		this.firefoxAbort.abort();
+		await this.firefoxRun?.catch(() => {});
 		await this.browserLaunch.close();
 	}
 
@@ -954,12 +959,14 @@ export class DroploudDownloader {
 					cookie.name !== 'datadome',
 			);
 			const soundcloud = hasSoundcloudLogin() ? new SoundcloudClient() : null;
-			await repostInFirefox(firefox, trackUrl, cookies, {
+			this.firefoxRun = repostInFirefox(firefox, trackUrl, cookies, {
 				isReposted: soundcloud
 					? () => soundcloud.isTrackReposted(trackUrl)
 					: undefined,
 				log: (line) => console.log(`Droploud: ${line}`),
+				signal: this.firefoxAbort.signal,
 			});
+			await this.firefoxRun;
 			return null;
 		} catch (error) {
 			if (error instanceof SoundcloudBlockedError) throw error;

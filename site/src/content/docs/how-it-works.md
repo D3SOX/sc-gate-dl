@@ -35,7 +35,8 @@ When a browser is needed, sc-gate-dl handles each step type automatically:
 | Spotify OAuth | Authorizes Spotify using `spotify-cookies.json` to follow artists or save tracks/playlists. | Hypeddit, DownloadGater, PumpYourSound, MyPressKit, Fangate |
 | Download | Downloads via browser, direct link, or unlocked [Bandcamp](#bandcamp) page. | All gate sites |
 
-- **API-driven gates:** Fangate and Backyard Mix run over their JSON APIs and only open a browser for OAuth.
+- **API-driven gates:** Fangate, Backyard Mix and Artistfy run over their JSON APIs. They still start a browser, but only use it for OAuth.
+- **Artistfy's SoundCloud steps:** Artistfy only checks the follow, like, repost and comment on the connected account, so sc-gate-dl makes them itself over the SoundCloud API. A refused write is retried through [curl-impersonate](/docs/installation/) on your `PATH`; `SC_API_PROXY` (see [configuration](/docs/configuration/#sign-in-browser-and-network)) sends only that retry through a residential proxy. SoundCloud's bot protection refuses both for most connections; then the steps happen in a regular Firefox, like Droploud's repost. That needs Linux with X11 (the [server](/docs/server/) setup has it) and a browser proxy without credentials, plus an `SC_COMMENT` in plain ASCII and a US keyboard layout on that display when it posts the comment.
 - **Manual steps:** If a gate requires an unsupported step or manual input (like a non-skippable Bandcamp follow), sc-gate-dl pauses in headed mode or stops with the step name.
 - **Account cleanup:** After a browser gate, sc-gate-dl can undo the follows, likes, comments, and reposts (`cleanupSoundCloudAccount` in [`config.json`](/docs/configuration/#configjson) or via the Web UI).
 

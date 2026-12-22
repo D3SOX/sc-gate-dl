@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { ArtistfyDownloader } from './artistfy';
 import { BackyardmixDownloader } from './backyardmix';
 import { DownloadgaterDownloader } from './downloadgater';
 import { DroploudDownloader } from './droploud';
@@ -130,6 +131,32 @@ describe('browser gate cancellation', () => {
 
 	test('Backyard Mix aborts its API calls and file download before closing', async () => {
 		const downloader = new BackyardmixDownloader(config);
+		const abortController = new AbortController();
+		const events: string[] = [];
+		abortController.signal.addEventListener('abort', () => {
+			events.push('abort');
+		});
+		Object.assign(downloader, {
+			abortController,
+			fileDownloader: {
+				close: async () => {
+					events.push('file');
+				},
+			},
+			browserLaunch: {
+				close: async () => {
+					events.push('close');
+				},
+			},
+		});
+
+		await downloader.close();
+
+		expect(events).toEqual(['abort', 'file', 'close']);
+	});
+
+	test('Artistfy aborts its API calls and file download before closing', async () => {
+		const downloader = new ArtistfyDownloader(config);
 		const abortController = new AbortController();
 		const events: string[] = [];
 		abortController.signal.addEventListener('abort', () => {

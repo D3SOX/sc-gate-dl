@@ -7,6 +7,7 @@ import { Image } from 'astro:assets';
 import Fence from '@lucide/astro/icons/fence';
 import Link from '@lucide/astro/icons/link';
 import { siBandcamp, siSoundcloud } from 'simple-icons';
+import artistfy from '../assets/logos/artistfy.svg';
 import downloadgater from '../assets/logos/downloadgater.png';
 import droploud from '../assets/logos/droploud.png';
 import fangate from '../assets/logos/fangate.png';
@@ -32,6 +33,7 @@ const images = {
 	StillHype: { src: stillhype, fill: true },
 	MyPressKit: { src: mypresskit },
 	Fangate: { src: fangate },
+	Artistfy: { src: artistfy, fill: true },
 } as const;
 
 const { name } = Astro.props;

@@ -194,6 +194,46 @@ describe('SoundcloudClient.cleanup when DataDome refuses Bun', () => {
 	});
 });
 
+describe('SoundcloudClient engagement writes', () => {
+	test('send follow, like and comment, again the way Chrome does when Bun is refused', async () => {
+		const client = new SoundcloudClient({
+			credentials: { clientId: 'id', oauthToken: 'token' },
+		});
+		const sent: string[] = [];
+		Object.assign(client as unknown as Record<string, unknown>, {
+			soundcloud: { api: { getV2: async () => ({ id: 7 }) } },
+			bunMutate: async (method: string, endpoint: string, json?: unknown) => {
+				sent.push(`bun ${method} ${endpoint} ${JSON.stringify(json ?? null)}`);
+				return endpoint.startsWith('me/followings')
+					? { status: 200, body: '' }
+					: { status: 403, body: '' };
+			},
+			chromeTlsMutate: async (method: string, endpoint: string) => {
+				sent.push(`chrome ${method} ${endpoint}`);
+				return endpoint.startsWith('users/')
+					? { status: 201, body: '' }
+					: {
+							status: 403,
+							body: '{"url":"https://geo.captcha-delivery.com/captcha/?initialCid=x"}',
+						};
+			},
+		});
+
+		await client.followUser(10);
+		await client.likeTrack(20);
+		await expect(client.commentOnTrack(20, 'nice', 1_500)).rejects.toThrow(
+			'DataDome',
+		);
+		expect(sent).toEqual([
+			'bun POST me/followings/10 null',
+			'bun PUT users/7/track_likes/20 null',
+			'chrome PUT users/7/track_likes/20',
+			'bun POST tracks/20/comments {"comment":{"body":"nice","timestamp":1500}}',
+			'chrome POST tracks/20/comments',
+		]);
+	});
+});
+
 describe('SoundcloudClient.searchTracks', () => {
 	test('sends only the client ID, so an expired login cannot break search', async () => {
 		let request: Request | undefined;

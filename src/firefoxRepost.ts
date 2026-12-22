@@ -15,7 +15,7 @@ import {
 	writeFirefoxCookies,
 } from './firefoxLogin';
 import { timeout } from './utils';
-import { type Point, X11Input } from './x11Input';
+import { keystrokes, type Point, X11Input } from './x11Input';
 
 /**
  * Reposts a SoundCloud track in a plain Firefox: no automation protocol and
@@ -129,10 +129,84 @@ export function findPageRetryButton(nodes: AccessibleNode[]): Point | null {
 	return retry ? center(retry) : null;
 }
 
+/** What sc-gate-dl can do on a SoundCloud track page in Firefox. */
+export type FirefoxEngagement = 'follow' | 'like' | 'repost' | 'comment';
+
+export type TrackControl =
+	{ state: 'todo'; at: Point } | { state: 'done' } | null;
+
+/**
+ * The track's own Repost button, in either state. Like and comment sit in
+ * the same row of the same frame, which tells them from the player bar's and
+ * the comment list's.
+ */
+function engagementRow(
+	nodes: AccessibleNode[],
+	captchaDoc?: number,
+): AccessibleNode | undefined {
+	return nodes.find(
+		(node) =>
+			node.role === 'button' &&
+			visible(node) &&
+			node.doc !== captchaDoc &&
+			/^repost$|^(unpost|unrepost)\b|edit repost/i.test(node.name.trim()),
+	);
+}
+
+/** One of the track's engagement controls; null until the track page shows it. */
+export function findTrackControl(
+	nodes: AccessibleNode[],
+	action: FirefoxEngagement,
+	captchaDoc?: number,
+): TrackControl {
+	if (action === 'repost') {
+		const repost = findRepostButton(nodes, captchaDoc);
+		if (!repost) return null;
+		return repost.state === 'reposted'
+			? { state: 'done' }
+			: { state: 'todo', at: repost.at };
+	}
+	const row = engagementRow(nodes, captchaDoc);
+	if (!row) return null;
+	const own = nodes.filter((node) => node.doc === row.doc && visible(node));
+	if (action === 'like') {
+		const rowY = row.y + row.height / 2;
+		const like = own
+			.filter(
+				(node) =>
+					node.role === 'button' &&
+					/^(like|liked|unlike)$/i.test(node.name.trim()) &&
+					Math.abs(node.y + node.height / 2 - rowY) <= 20,
+			)
+			.sort((a, b) => Math.abs(a.x - row.x) - Math.abs(b.x - row.x))[0];
+		if (!like) return null;
+		return /^like$/i.test(like.name.trim())
+			? { state: 'todo', at: center(like) }
+			: { state: 'done' };
+	}
+	if (action === 'follow') {
+		// The uploader's card beside the track; the player bar has its own.
+		const follow = own.find(
+			(node) =>
+				node.role === 'button' &&
+				/^(follow|following|unfollow)$/i.test(node.name.trim()),
+		);
+		if (!follow) return null;
+		return /^follow$/i.test(follow.name.trim())
+			? { state: 'todo', at: center(follow) }
+			: { state: 'done' };
+	}
+	const entry = own.find(
+		(node) => node.role === 'entry' && /comment/i.test(node.name),
+	);
+	return entry ? { state: 'todo', at: center(entry) } : null;
+}
+
 const XK_CONTROL_L = 0xffe3;
 const XK_SHIFT_L = 0xffe1;
 const XK_L = 0x006c;
 const XK_R = 0x0072;
+const XK_A = 0x0061;
 const XK_RETURN = 0xff0d;
 const PAGE_RETRY_COOLDOWN_MS = 10_000;
 const MAX_PAGE_RETRIES = 2;
@@ -188,7 +262,7 @@ export function firefoxProxyPrefs(
 }
 
 /**
- * The Firefox to repost with, or null when this machine cannot: it needs
+ * The Firefox to repost (and engage) with, or null when this machine cannot: it needs
  * AT-SPI, an X11 session (XTest does not reach Wayland windows) and a proxy
  * setting Firefox can take over.
  */
@@ -202,12 +276,37 @@ export function firefoxRepostAvailable(): string | null {
 	return firefox;
 }
 
+export interface FirefoxEngageOptions {
+	/** SoundCloud's own answer for an action, when the API is set up. */
+	isDone?: (action: FirefoxEngagement) => Promise<boolean>;
+	/** The text to post for `comment`. */
+	comment?: string;
+	log?: (line: string) => void;
+	timeoutMs?: number;
+	/** Stops before the next action and closes Firefox. */
+	signal?: AbortSignal;
+}
+
 export interface FirefoxRepostOptions {
 	/** SoundCloud's own answer, when the API is set up. */
 	isReposted?: () => Promise<boolean>;
 	log?: (line: string) => void;
 	timeoutMs?: number;
+	signal?: AbortSignal;
 }
+
+const ACTION_NAMES: Record<FirefoxEngagement, string> = {
+	follow: 'follow',
+	like: 'like',
+	repost: 'repost',
+	comment: 'comment',
+};
+/** A changed button counts once no challenge followed it for this long. */
+const SETTLE_MS = 6_000;
+const MAX_ATTEMPTS = 3;
+const ATTEMPT_GAP_MS = 10_000;
+const API_CHECK_MS = 5_000;
+const CONTROL_MISSING_MS = 20_000;
 
 /**
  * Opens `trackUrl` in a fresh Firefox signed in with `cookies` (SoundCloud's
@@ -218,12 +317,52 @@ export async function repostInFirefox(
 	firefox: string,
 	trackUrl: string,
 	cookies: CookieData[],
-	{
-		isReposted = async () => false,
-		log = console.log,
-		timeoutMs = 4 * 60_000,
-	}: FirefoxRepostOptions = {},
+	{ isReposted, log, timeoutMs, signal }: FirefoxRepostOptions = {},
 ): Promise<void> {
+	await engageInFirefox(firefox, trackUrl, cookies, ['repost'], {
+		isDone: isReposted,
+		log,
+		timeoutMs,
+		signal,
+	});
+}
+
+/**
+ * Opens `trackUrl` in a fresh Firefox signed in with `cookies` (SoundCloud's
+ * session, without DataDome's cookie of another browser), does `actions` on
+ * the track in order and closes Firefox again.
+ */
+export async function engageInFirefox(
+	firefox: string,
+	trackUrl: string,
+	cookies: CookieData[],
+	actions: FirefoxEngagement[],
+	{
+		isDone: apiIsDone,
+		comment = '',
+		log = console.log,
+		timeoutMs = 2 * 60_000 + actions.length * 60_000,
+		signal,
+	}: FirefoxEngageOptions = {},
+): Promise<void> {
+	if (actions.includes('comment') && !keystrokes(comment.trim())?.length) {
+		throw new Error(
+			'Firefox can only type a comment of plain ASCII characters; change SC_COMMENT.',
+		);
+	}
+	const isDone = (action: FirefoxEngagement) =>
+		apiIsDone ? apiIsDone(action).catch(() => false) : Promise.resolve(false);
+	/** Before typing a comment: a check that fails must not read as "none yet". */
+	const hasComment = async () => {
+		if (!apiIsDone) return false;
+		try {
+			return await apiIsDone('comment');
+		} catch (error) {
+			throw new Error(
+				`Could not check SoundCloud for an earlier comment: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	};
 	const input = X11Input.open();
 	if (!input) throw new Error('No X11 display to click in Firefox.');
 	const proxyPrefs = firefoxProxyPrefs();
@@ -252,22 +391,47 @@ export async function repostInFirefox(
 		const running = () => firefoxProcess !== null && !hasExited(firefoxProcess);
 		const deadline = Date.now() + timeoutMs;
 
-		// DataDome can also challenge the page load, before the button shows.
+		const pending = [...actions];
+		// Per action, reset when it is done.
+		let checked = false;
+		let attempts = 0;
+		let lastAttempt = 0;
+		let lastApiCheck = 0;
+		let changedSince = 0;
+		let missingSince = 0;
+		// A challenge since the last attempt means SoundCloud turned it down.
+		let challenged = false;
+		const finish = (line: string) => {
+			log(line);
+			pending.shift();
+			checked = false;
+			attempts = 0;
+			lastAttempt = 0;
+			changedSince = 0;
+			missingSince = 0;
+			challenged = false;
+		};
+
+		// DataDome can also challenge the page load, before the buttons show.
 		let ready = false;
-		let clicks = 0;
-		let lastClick = 0;
-		let lastApiCheck = Date.now();
-		let repostedSince = 0;
 		let captchaSince = 0;
 		let pageRetries = 0;
 		let lastPageRetry = 0;
 		let reloads = 0;
 		let stuckSince = 0;
+		const throwIfCancelled = () => {
+			if (signal?.aborted) throw new Error('Download cancelled');
+		};
 		while (running() && Date.now() < deadline) {
+			throwIfCancelled();
+			const action = pending[0];
+			if (!action) return;
+			const name = ACTION_NAMES[action];
 			const nodes = accessibleNodes(pid);
 			const captcha = findCaptcha(nodes);
 			if (captcha) {
-				repostedSince = 0;
+				changedSince = 0;
+				challenged = attempts > 0;
 				stuckSince = 0;
 				captchaSince ||= Date.now();
 				if (captcha.retry) {
@@ -280,7 +444,7 @@ export async function repostInFirefox(
 					await timeout(4_000);
 				} else if (Date.now() - captchaSince > 30_000) {
 					throw new SoundcloudBlockedError(
-						'SoundCloud blocked this browser or network ("You have been blocked"), so the repost was not saved. Wait a while or use another network, then retry.',
+						`SoundCloud blocked this browser or network ("You have been blocked"), so the ${name} was not saved. Wait a while or use another network, then retry.`,
 					);
 				}
 				await timeout(1_000);
@@ -288,8 +452,10 @@ export async function repostInFirefox(
 			}
 			captchaSince = 0;
 
-			const current = findRepostButton(nodes);
-			if (current) {
+			const row = engagementRow(nodes);
+			// The caption dialog after a repost hides the Repost row.
+			const loaded = row !== undefined || findRepostButton(nodes) !== null;
+			if (loaded) {
 				stuckSince = 0;
 				pageRetries = 0;
 			} else if (
@@ -318,12 +484,9 @@ export async function repostInFirefox(
 					reloads < MAX_RELOADS &&
 					(retryExhausted || Date.now() - stuckSince >= STUCK_RELOAD_MS)
 				) {
-					if (
-						(ready || clicks > 0) &&
-						(await isReposted().catch(() => false))
-					) {
-						log('Firefox: SoundCloud repost saved.');
-						return;
+					if (attempts > 0 && (await isDone(action))) {
+						finish(`Firefox: SoundCloud ${name} saved.`);
+						continue;
 					}
 					if (input.focusWindow(processTree(pid))) {
 						reloads++;
@@ -347,64 +510,115 @@ export async function repostInFirefox(
 			} else {
 				stuckSince = 0;
 			}
+
 			if (!ready) {
-				if (!current) {
-					if (clicks > 0 && Date.now() - lastApiCheck > 10_000) {
-						lastApiCheck = Date.now();
-						if (await isReposted().catch(() => false)) {
-							log('Firefox: SoundCloud repost saved.');
-							return;
-						}
-					}
+				if (loaded) {
+					// Acting the moment the page loads looks automated; stay on the
+					// track a few seconds first, like a listener.
+					await timeout(4_000 + Math.random() * 4_000);
+					ready = true;
+				} else {
 					await timeout(1_000);
-					continue;
 				}
-				if (
-					current.state === 'reposted' ||
-					(await isReposted().catch(() => false))
-				) {
-					log('Firefox: the track is already reposted.');
-					return;
-				}
-				// A repost clicked the moment the page loads looks automated; stay
-				// on the track a few seconds first, like a listener.
-				await timeout(4_000 + Math.random() * 4_000);
-				ready = true;
-				lastApiCheck = Date.now();
 				continue;
 			}
-			if (current?.state === 'reposted') {
-				// The button flips before SoundCloud answers; a rejected repost
-				// brings up the challenge within a few seconds.
-				repostedSince ||= Date.now();
-				if (Date.now() - repostedSince >= 6_000) {
-					log('Firefox: SoundCloud repost saved.');
-					return;
-				}
-			} else if (current?.state === 'repost') {
-				repostedSince = 0;
-				if (clicks < 3 && Date.now() - lastClick > 10_000) {
-					await input.click(current.at);
-					clicks++;
-					lastClick = Date.now();
-					log('Firefox: clicked Repost.');
+			if (!checked) {
+				checked = true;
+				if (await (action === 'comment' ? hasComment() : isDone(action))) {
+					finish(`Firefox: the track already has the ${name}.`);
+					continue;
 				}
 			}
-			if (Date.now() - lastApiCheck > 10_000) {
+
+			const control = loaded ? findTrackControl(nodes, action) : null;
+			if (control) {
+				missingSince = 0;
+			} else if (row) {
+				missingSince ||= Date.now();
+				if (attempts === 0 && Date.now() - missingSince > CONTROL_MISSING_MS) {
+					throw new Error(
+						`The SoundCloud track page shows no ${name} control in Firefox.`,
+					);
+				}
+			}
+			if (control?.state === 'done') {
+				// The button flips before SoundCloud answers; a rejected action
+				// brings up the challenge within a few seconds.
+				changedSince ||= Date.now();
+				if (Date.now() - changedSince >= SETTLE_MS) {
+					finish(`Firefox: SoundCloud ${name} saved.`);
+					continue;
+				}
+			} else if (
+				control?.state === 'todo' &&
+				!(action === 'comment' && changedSince)
+			) {
+				changedSince = 0;
+				// A second comment would post twice unless the first was turned down.
+				const mayTry = attempts === 0 || action !== 'comment' || challenged;
+				if (
+					mayTry &&
+					attempts < MAX_ATTEMPTS &&
+					Date.now() - lastAttempt > ATTEMPT_GAP_MS
+				) {
+					// A challenge may still have let the first comment through.
+					if (action === 'comment' && attempts > 0 && (await hasComment())) {
+						finish(`Firefox: SoundCloud ${name} posted.`);
+						continue;
+					}
+					// The API check above may have outlasted a cancel.
+					throwIfCancelled();
+					if (!(await input.click(control.at, signal))) throwIfCancelled();
+					if (action === 'comment') {
+						await timeout(600);
+						throwIfCancelled();
+						// A turned-down comment can stay in the field.
+						if (
+							!(await input.pressKeys([XK_CONTROL_L, XK_A])) ||
+							!(await input.typeText(comment.trim(), signal))
+						) {
+							throwIfCancelled();
+							throw new Error('Firefox could not type the comment.');
+						}
+						await timeout(400);
+						throwIfCancelled();
+						await input.pressKeys([XK_RETURN]);
+						// The field just empties; only SoundCloud can confirm it, or
+						// the absence of a challenge without the API.
+						if (!apiIsDone) changedSince = Date.now();
+					}
+					attempts++;
+					challenged = false;
+					lastAttempt = Date.now();
+					lastApiCheck = Date.now();
+					log(`Firefox: did the ${name}.`);
+				}
+			} else if (action === 'comment' && changedSince) {
+				if (Date.now() - changedSince >= SETTLE_MS) {
+					finish(`Firefox: SoundCloud ${name} posted.`);
+					continue;
+				}
+			}
+			if (attempts > 0 && Date.now() - lastApiCheck > API_CHECK_MS) {
 				lastApiCheck = Date.now();
-				if (await isReposted().catch(() => false)) {
-					log('Firefox: SoundCloud repost saved.');
-					return;
+				if (await isDone(action)) {
+					finish(`Firefox: SoundCloud ${name} saved.`);
+					continue;
+				}
+				const givenUp =
+					action === 'comment' ? !challenged : attempts >= MAX_ATTEMPTS;
+				if (givenUp && Date.now() - lastAttempt > 3 * ATTEMPT_GAP_MS) {
+					throw new Error(`SoundCloud did not save the ${name} in Firefox.`);
 				}
 			}
 			await timeout(1_000);
 		}
 		throw new Error(
 			!running()
-				? 'Firefox closed before the repost finished.'
-				: ready || clicks > 0
-					? 'Timed out reposting the track in Firefox.'
-					: 'The SoundCloud track never showed its Repost button in Firefox.',
+				? 'Firefox closed before the SoundCloud actions finished.'
+				: ready
+					? `Timed out doing the SoundCloud ${pending.map((a) => ACTION_NAMES[a]).join(', ')} in Firefox.`
+					: 'The SoundCloud track never showed its buttons in Firefox.',
 		);
 	} finally {
 		input.close();

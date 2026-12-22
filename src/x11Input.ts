@@ -136,6 +136,38 @@ function x11Library(): X11 | null {
 
 const random = (min: number, max: number) => min + Math.random() * (max - min);
 
+const XK_SHIFT_L = 0xffe1;
+/** Keys that need Shift on a US layout (Xvfb's default), by the key they are on. */
+const SHIFTED = '~!@#$%^&*()_+{}|:"<>?';
+const UNSHIFTED = "`1234567890-=[]\\;',./";
+
+/**
+ * The key presses that type `text` on a US layout: the keysym of the key and
+ * whether Shift is held. Null when it has a character such a keyboard lacks.
+ */
+export function keystrokes(
+	text: string,
+): Array<{ keysym: number; shift: boolean }> | null {
+	const strokes: Array<{ keysym: number; shift: boolean }> = [];
+	for (const char of text) {
+		const shifted = SHIFTED.indexOf(char);
+		if (/^[A-Z]$/.test(char)) {
+			strokes.push({ keysym: char.toLowerCase().charCodeAt(0), shift: true });
+		} else if (shifted >= 0) {
+			strokes.push({
+				keysym: (UNSHIFTED[shifted] as string).charCodeAt(0),
+				shift: true,
+			});
+		} else if (/^[ -~]$/.test(char)) {
+			// Printable ASCII keysyms are the character codes.
+			strokes.push({ keysym: char.charCodeAt(0), shift: false });
+		} else {
+			return null;
+		}
+	}
+	return strokes;
+}
+
 export class X11Input {
 	private constructor(
 		private readonly lib: X11,
@@ -303,22 +335,37 @@ export class X11Input {
 		}
 	}
 
-	/** Presses a key combination (modifiers first, released in reverse). */
-	async pressKeys(keysyms: number[]): Promise<void> {
+	/** Presses a key combination (modifiers first, released in reverse); false when a key is missing. */
+	async pressKeys(keysyms: number[]): Promise<boolean> {
 		const pressed: number[] = [];
 		try {
 			for (const keysym of keysyms) {
-				if (!this.key(keysym, true)) return;
+				if (!this.key(keysym, true)) return false;
 				pressed.push(keysym);
 				await timeout(random(40, 80));
 			}
 			await timeout(random(40, 80));
+			return true;
 		} finally {
 			for (let i = pressed.length - 1; i >= 0; i--) {
 				this.key(pressed[i] as number, false);
 				await timeout(random(30, 60));
 			}
 		}
+	}
+
+	/** Types `text` at a typing pace; false when a key is missing or `signal` aborts. */
+	async typeText(text: string, signal?: AbortSignal): Promise<boolean> {
+		const strokes = keystrokes(text);
+		if (!strokes) return false;
+		for (const { keysym, shift } of strokes) {
+			if (signal?.aborted) return false;
+			if (!(await this.pressKeys(shift ? [XK_SHIFT_L, keysym] : [keysym]))) {
+				return false;
+			}
+			await timeout(random(30, 120));
+		}
+		return true;
 	}
 
 	/** Moves along a slightly curved path with a slow start and end. */
@@ -348,12 +395,15 @@ export class X11Input {
 		this.move(target);
 	}
 
-	async click(target: Point): Promise<void> {
+	/** Clicks `target`; false when `signal` aborted before the button went down. */
+	async click(target: Point, signal?: AbortSignal): Promise<boolean> {
 		await this.moveTo(target);
 		await timeout(random(80, 200));
+		if (signal?.aborted) return false;
 		this.button(true);
 		await timeout(random(60, 130));
 		this.button(false);
+		return true;
 	}
 
 	/**

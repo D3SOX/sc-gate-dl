@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { confirm, input, Separator, select } from '@inquirer/prompts';
 import type { CookieData } from 'puppeteer';
 import { resolveDownloadedAudio } from './archiveAudio';
+import { ArtistfyDownloader } from './artistfy';
 import { AudioProcessor } from './audioProcessor';
 import { BackyardmixDownloader } from './backyardmix';
 import type { BandcampGateOptions } from './bandcampGate';
@@ -78,7 +79,7 @@ import {
 import { YtDlpDownloader, type YtDlpDownloadOptions } from './ytdlp';
 
 const SUPPORTED_SOURCES =
-	'Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Bandcamp, direct download, or smart-link URL';
+	'Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Artistfy, Bandcamp, direct download, or smart-link URL';
 
 /** What every browser gate downloader offers the CLI. */
 interface GateDownloader {
@@ -89,7 +90,7 @@ interface GateDownloader {
 		options?: BandcampGateOptions,
 	): Promise<string | null>;
 	close(): Promise<unknown>;
-	/** Backyard Mix only uses the SoundCloud account for some gates. */
+	/** Backyard Mix and Artistfy only use the SoundCloud account for some gates. */
 	usedSoundcloudAccount?: boolean;
 }
 
@@ -98,6 +99,7 @@ const PROVIDER_LABELS: Record<GateProvider, string> = {
 	droploud: 'Droploud',
 	fangate: 'Fangate',
 	backyardmix: 'Backyard Mix',
+	artistfy: 'Artistfy',
 	gaterush: 'GateRush',
 	downloadgater: 'DownloadGater',
 	stillhype: 'StillHype',
@@ -1252,9 +1254,13 @@ async function downloadTrack(
 		);
 	} else if (gate.provider === 'direct') {
 		downloadFilename = await new DirectDownloader().downloadAudio(gateUrl);
-	} else if (gate.provider === 'backyardmix') {
-		const downloader = new BackyardmixDownloader(await gateConfig());
-		// Backyard Mix only signs in to SoundCloud for some gates.
+	} else if (gate.provider === 'backyardmix' || gate.provider === 'artistfy') {
+		const config = await gateConfig();
+		const downloader =
+			gate.provider === 'backyardmix'
+				? new BackyardmixDownloader(config)
+				: new ArtistfyDownloader(config);
+		// These only sign in to SoundCloud for some gates.
 		const usedBrowser = context.usedBrowser;
 		try {
 			downloadFilename = await runBrowserGate(downloader, gateUrl, {}, context);

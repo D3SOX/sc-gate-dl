@@ -383,3 +383,28 @@ export async function signInToSoundcloud(
 		await page.close().catch(() => {});
 	}
 }
+
+/** Approve SoundCloud's authorize form when `page` shows it. */
+export async function clickSoundcloudAllow(page: Page): Promise<boolean> {
+	let host: string;
+	try {
+		host = new URL(page.url()).hostname;
+	} catch {
+		return false;
+	}
+	if (!SOUNDCLOUD_HOST_RE.test(host)) return false;
+	for (const frame of page.frames()) {
+		try {
+			const submit = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
+			if (!submit) continue;
+			await page.bringToFront().catch(() => {});
+			// CloakBrowser can ignore a plain DOM click() on this button.
+			await Promise.race([submit.click({ delay: 40 }), timeout(4_000)]);
+			await submit.dispose().catch(() => {});
+			return true;
+		} catch {
+			// Frame detached while the authorize page navigated.
+		}
+	}
+	return false;
+}
