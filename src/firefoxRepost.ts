@@ -347,6 +347,9 @@ const ACTION_NAMES: Record<FirefoxEngagement, string> = {
 const SETTLE_MS = 6_000;
 const MAX_ATTEMPTS = 3;
 const MAX_SCROLLS = 12;
+const MAX_COOKIE_TRIES = 3;
+/** Another window can cover the banner for a while; wait about 20 s for it. */
+const MAX_COOKIE_REFUSALS = 10;
 const ATTEMPT_GAP_MS = 10_000;
 const API_CHECK_MS = 5_000;
 const CONTROL_MISSING_MS = 20_000;
@@ -473,6 +476,7 @@ export async function engageInFirefox(
 		let ready = false;
 		let captchaSince = 0;
 		let cookieTries = 0;
+		let cookieRefusals = 0;
 		let cookieRejectY = Number.NaN;
 		let pageRetries = 0;
 		let lastPageRetry = 0;
@@ -516,13 +520,17 @@ export async function engageInFirefox(
 			}
 			captchaSince = 0;
 			const cookieReject = findCookieReject(nodes);
-			if (cookieReject && cookieTries < 3) {
+			if (
+				cookieReject &&
+				cookieTries < MAX_COOKIE_TRIES &&
+				cookieRefusals < MAX_COOKIE_REFUSALS
+			) {
 				// The banner slides in; click once it has stopped.
 				const settled = cookieReject.y === cookieRejectY;
 				cookieRejectY = cookieReject.y;
 				if (settled && inFront()) {
-					cookieTries++;
-					await input.click(cookieReject, signal);
+					if (await input.click(cookieReject, signal)) cookieTries++;
+					else cookieRefusals++;
 					await timeout(1_000);
 				}
 				await timeout(500);
@@ -587,6 +595,8 @@ export async function engageInFirefox(
 				}
 			} else {
 				stuckSince = 0;
+				// Someone may have minimized Firefox; it then reports no positions.
+				shown = false;
 			}
 
 			if (!ready) {

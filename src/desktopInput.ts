@@ -31,7 +31,8 @@ export abstract class DesktopInput {
 	/** Whether a click under the pointer reaches the raised window. */
 	protected abstract onWindow(): boolean;
 	protected abstract move(to: Point): void;
-	protected abstract button(down: boolean): void;
+	/** False when the system did not take the event. */
+	protected abstract button(down: boolean): boolean;
 	/** One notch of the mouse wheel. */
 	protected abstract wheel(down: boolean): void;
 	/** False when the key is missing or cannot be sent. */
@@ -111,12 +112,11 @@ export abstract class DesktopInput {
 		}
 	}
 
-	/** Clicks `target`; false when `signal` aborted before the button went down or something covers it. */
+	/** Clicks `target`; false when the button never went down: `signal` aborted, or something covers it. */
 	async click(target: Point, signal?: AbortSignal): Promise<boolean> {
 		await this.moveTo(target);
 		await timeout(random(80, 200));
-		if (signal?.aborted || !this.onWindow()) return false;
-		this.button(true);
+		if (signal?.aborted || !this.onWindow() || !this.button(true)) return false;
 		await timeout(random(60, 130));
 		this.button(false);
 		return true;
@@ -129,8 +129,7 @@ export abstract class DesktopInput {
 	async drag(from: Point, to: Point): Promise<void> {
 		await this.moveTo(from);
 		await timeout(random(150, 300));
-		if (!this.onWindow()) return;
-		this.button(true);
+		if (!this.onWindow() || !this.button(true)) return;
 		await timeout(random(100, 200));
 		const duration = random(1_200, 2_000);
 		const overshoot = random(4, 9);

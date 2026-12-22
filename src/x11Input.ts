@@ -218,9 +218,10 @@ export class X11Input extends DesktopInput {
 		this.lib.XFlush(this.display);
 	}
 
-	protected button(down: boolean): void {
+	protected button(down: boolean): boolean {
 		this.lib.XTestFakeButtonEvent(this.display, 1, down ? 1 : 0, 0);
 		this.lib.XFlush(this.display);
+		return true;
 	}
 
 	protected wheel(down: boolean): void {

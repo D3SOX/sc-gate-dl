@@ -34,7 +34,7 @@ function loadWin32() {
 		IsWindowVisible: { args: [u64], returns: i32 },
 		IsZoomed: { args: [u64], returns: i32 },
 		GetWindowRect: { args: [u64, pointer], returns: i32 },
-		ShowWindow: { args: [u64, i32], returns: i32 },
+		ShowWindowAsync: { args: [u64, i32], returns: i32 },
 		SetWindowPos: {
 			args: [u64, i64, i32, i32, i32, i32, u32],
 			returns: i32,
@@ -175,13 +175,14 @@ export class WindowsInput extends DesktopInput {
 		return { x: point[0] ?? 0, y: point[1] ?? 0 };
 	}
 
-	private sendMouse(flags: number, dx = 0, dy = 0, data = 0): void {
+	/** False when Windows did not take the event. */
+	private sendMouse(flags: number, dx = 0, dy = 0, data = 0): boolean {
 		const input = new DataView(new ArrayBuffer(INPUT_SIZE));
 		input.setInt32(8, dx, true);
 		input.setInt32(12, dy, true);
 		input.setInt32(16, data, true);
 		input.setUint32(20, flags, true);
-		this.lib.SendInput(1, ptr(input), INPUT_SIZE);
+		return this.lib.SendInput(1, ptr(input), INPUT_SIZE) === 1;
 	}
 
 	protected move({ x, y }: Point): void {
@@ -198,23 +199,27 @@ export class WindowsInput extends DesktopInput {
 		);
 	}
 
-	protected button(down: boolean): void {
+	protected button(down: boolean): boolean {
 		// SendInput presses physical buttons, which left-handed users swap.
 		const swapped = this.lib.GetSystemMetrics(23) !== 0;
-		this.sendMouse(swapped ? (down ? 0x08 : 0x10) : down ? 0x02 : 0x04);
+		return this.sendMouse(swapped ? (down ? 0x08 : 0x10) : down ? 0x02 : 0x04);
 	}
 
 	protected wheel(down: boolean): void {
 		this.sendMouse(0x0800, 0, 0, down ? -120 : 120);
 	}
 
-	private sendKey(virtualKey: number, scanCode: number, flags: number): void {
+	private sendKey(
+		virtualKey: number,
+		scanCode: number,
+		flags: number,
+	): boolean {
 		const input = new DataView(new ArrayBuffer(INPUT_SIZE));
 		input.setUint32(0, 1, true); // keyboard
 		input.setUint16(8, virtualKey, true);
 		input.setUint16(10, scanCode, true);
 		input.setUint32(12, flags, true);
-		this.lib.SendInput(1, ptr(input), INPUT_SIZE);
+		return this.lib.SendInput(1, ptr(input), INPUT_SIZE) === 1;
 	}
 
 	/** Someone may switch windows meanwhile; never type into theirs. */
@@ -227,12 +232,11 @@ export class WindowsInput extends DesktopInput {
 	protected key(key: Key, down: boolean): boolean {
 		if (down && !this.focused()) return false;
 		const virtualKey = VIRTUAL_KEYS[key];
-		this.sendKey(
+		return this.sendKey(
 			virtualKey,
 			this.lib.MapVirtualKeyW(virtualKey, 0),
 			down ? 0 : KEYEVENTF_KEYUP,
 		);
-		return true;
 	}
 
 	canType(): boolean {
@@ -247,8 +251,11 @@ export class WindowsInput extends DesktopInput {
 		);
 		return this.press(units, (unit, down) => {
 			if (down && !this.focused()) return false;
-			this.sendKey(0, unit, KEYEVENTF_UNICODE | (down ? 0 : KEYEVENTF_KEYUP));
-			return true;
+			return this.sendKey(
+				0,
+				unit,
+				KEYEVENTF_UNICODE | (down ? 0 : KEYEVENTF_KEYUP),
+			);
 		});
 	}
 
@@ -260,17 +267,19 @@ export class WindowsInput extends DesktopInput {
 		return this.lib.GetAncestor(window, 2 /* root */) === this.window;
 	}
 
+	/** Never waits for Firefox, which may hang. */
 	raiseWindow(pids: Set<number>): boolean {
 		const window = firefoxWindow(this.lib, pids);
 		this.window = window;
 		if (!window) return false;
 		if (!this.lib.IsZoomed(window)) {
 			// Positions read before no longer apply; the caller tries again.
-			this.lib.ShowWindow(window, 3 /* maximize */);
+			this.lib.ShowWindowAsync(window, 3 /* maximize */);
 			return false;
 		}
 		// Above every other window, so clicks cannot land in one of those.
-		this.lib.SetWindowPos(window, -1n, 0, 0, 0, 0, 0x0001 | 0x0002);
+		// No resize, no move, asynchronous.
+		this.lib.SetWindowPos(window, -1n, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x4000);
 		return true;
 	}
 
