@@ -106,16 +106,27 @@ export abstract class DesktopInput {
 	async scroll(at: Point, notches: number): Promise<void> {
 		await this.moveTo(at);
 		for (let i = 0; i < Math.abs(notches); i++) {
+			if (!this.onWindow()) return;
 			this.wheel(notches > 0);
 			await timeout(random(40, 90));
 		}
 	}
 
-	/** Clicks `target`; false when `signal` aborted first, something covers it or the system refused the click. */
+	/** The pointer can miss `target`, such as when someone moves the mouse. */
+	private isAt(target: Point): boolean {
+		const { x, y } = this.pointer();
+		return Math.hypot(x - target.x, y - target.y) <= 3;
+	}
+
+	/**
+	 * Clicks `target`; false when `signal` aborted first, the pointer is not on
+	 * it, something covers it or the system refused the click.
+	 */
 	async click(target: Point, signal?: AbortSignal): Promise<boolean> {
 		await this.moveTo(target);
 		await timeout(random(80, 200));
-		if (signal?.aborted || !this.onWindow() || !this.button(true)) return false;
+		if (signal?.aborted || !this.isAt(target) || !this.onWindow()) return false;
+		if (!this.button(true)) return false;
 		await timeout(random(60, 130));
 		return this.button(false);
 	}
@@ -127,7 +138,7 @@ export abstract class DesktopInput {
 	async drag(from: Point, to: Point): Promise<void> {
 		await this.moveTo(from);
 		await timeout(random(150, 300));
-		if (!this.onWindow() || !this.button(true)) return;
+		if (!this.isAt(from) || !this.onWindow() || !this.button(true)) return;
 		await timeout(random(100, 200));
 		const duration = random(1_200, 2_000);
 		const overshoot = random(4, 9);

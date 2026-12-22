@@ -143,7 +143,6 @@ const VIRTUAL_KEYS: Record<Key, number> = {
 	l: 0x4c,
 	r: 0x52,
 };
-const VK_MENU = 0x12;
 const KEYEVENTF_KEYUP = 2;
 const KEYEVENTF_UNICODE = 4;
 /** sizeof(INPUT) on 64-bit; the event starts at 8. */
@@ -287,10 +286,9 @@ export class WindowsInput extends DesktopInput {
 		if (!this.raiseWindow(pids) || !this.window) return false;
 		if (this.focused()) return true;
 		// Windows lets a background process take the focus only after input
-		// from it; a lone Alt press counts.
-		this.sendKey(VK_MENU, 0, 0);
+		// from it; a mouse event that does nothing counts.
+		this.sendMouse(0);
 		this.lib.SetForegroundWindow(this.window);
-		this.sendKey(VK_MENU, 0, KEYEVENTF_KEYUP);
 		return this.focused();
 	}
 }
