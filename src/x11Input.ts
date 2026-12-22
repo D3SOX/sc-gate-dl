@@ -354,11 +354,12 @@ export class X11Input {
 		}
 	}
 
-	/** Types `text` at a typing pace; false when a key is missing. */
-	async typeText(text: string): Promise<boolean> {
+	/** Types `text` at a typing pace; false when a key is missing or `signal` aborts. */
+	async typeText(text: string, signal?: AbortSignal): Promise<boolean> {
 		const strokes = keystrokes(text);
 		if (!strokes) return false;
 		for (const { keysym, shift } of strokes) {
+			if (signal?.aborted) return false;
 			if (!(await this.pressKeys(shift ? [XK_SHIFT_L, keysym] : [keysym]))) {
 				return false;
 			}

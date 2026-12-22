@@ -550,12 +550,16 @@ export async function engageInFirefox(
 					attempts < MAX_ATTEMPTS &&
 					Date.now() - lastAttempt > ATTEMPT_GAP_MS
 				) {
+					// The API check above may have outlasted a cancel.
+					throwIfCancelled();
 					await input.click(control.at);
 					if (action === 'comment') {
 						await timeout(600);
+						throwIfCancelled();
 						// A turned-down comment can stay in the field.
 						await input.pressKeys([XK_CONTROL_L, XK_A]);
-						if (!(await input.typeText(comment.trim()))) {
+						if (!(await input.typeText(comment.trim(), signal))) {
+							throwIfCancelled();
 							throw new Error('Firefox could not type the comment.');
 						}
 						await timeout(400);
