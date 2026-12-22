@@ -1,4 +1,5 @@
 import {
+	ArrowLeft,
 	ArrowUp,
 	AudioLines,
 	BrushCleaning,
@@ -14,6 +15,7 @@ import {
 	LockOpen,
 	LogIn,
 	Monitor,
+	Music2,
 	Plus,
 	RefreshCw,
 	RotateCcw,
@@ -596,6 +598,13 @@ export default function App() {
 	const initializeLoginsDialogRef = useRef<HTMLDialogElement>(null);
 	const cleanupSoundcloudDialogRef = useRef<HTMLDialogElement>(null);
 	const [isLoading, setIsLoading] = useState(false);
+	/** The job whose finished details are loading, before its save step shows. */
+	const [loadingDetailsFor, setLoadingDetailsFor] = useState<string | null>(
+		null,
+	);
+	/** The job shown now, so late answers for an earlier one can be dropped. */
+	const jobIdRef = useRef(job.jobId);
+	jobIdRef.current = job.jobId;
 	const [search, setSearch] = useState<SearchState | null>(null);
 	const [searchLoading, setSearchLoading] = useState<'new' | 'more' | null>(
 		null,
@@ -881,9 +890,23 @@ export default function App() {
 						eventSource.close();
 						eventSourceRef.current = null;
 						notifyParent('ready');
+						setLoadingDetailsFor(jobId);
+						// Answers for a job cancelled or replaced meanwhile are dropped.
+						const stale = () =>
+							jobIdRef.current !== jobId || cancelRequestedRef.current;
 						fetch(`${API_BASE}/api/job/${jobId}`)
-							.then((res) => res.json())
+							.then(async (res) => {
+								const data = await res.json();
+								if (!res.ok) {
+									throw new Error(
+										data.error ||
+											'Could not load the finished job. Reload the page to try again.',
+									);
+								}
+								return data;
+							})
 							.then((data) => {
+								if (stale()) return;
 								setJob((prev) => ({
 									...prev,
 									downloadFilename: data.downloadFilename,
@@ -906,6 +929,7 @@ export default function App() {
 								}
 							})
 							.catch((err) => {
+								if (stale()) return;
 								setJob((prev) => ({
 									...prev,
 									error:
@@ -913,7 +937,12 @@ export default function App() {
 											? err.message
 											: 'Could not load the finished job. Reload the page to try again.',
 								}));
-							});
+							})
+							.finally(() =>
+								setLoadingDetailsFor((current) =>
+									current === jobId ? null : current,
+								),
+							);
 					} else if (progress.stage === 'waiting_bandcamp_track') {
 						setJob((prev) => ({
 							...prev,
@@ -981,6 +1010,8 @@ export default function App() {
 			const response = await fetch(`${API_BASE}/api/job/${jobId}/cancel`, {
 				method: 'POST',
 			});
+			// Another job took its place meanwhile; leave that one alone.
+			if (jobIdRef.current !== jobId) return;
 			if (!response.ok) {
 				cancelRequestedRef.current = false;
 				const data = await response.json().catch(() => ({}));
@@ -996,6 +1027,7 @@ export default function App() {
 			// and then delivers `cancelled`, which resets the UI.
 			if (response.status === 202 && eventSourceRef.current) return;
 		} catch (err) {
+			if (jobIdRef.current !== jobId) return;
 			cancelRequestedRef.current = false;
 			setJob((prev) => ({
 				...prev,
@@ -1220,10 +1252,22 @@ export default function App() {
 	};
 
 	const handleSearchResultSelect = (result: SearchResult) => {
+		// A search still loading would replace the results this one came from.
+		searchRequestRef.current++;
+		setSearchLoading(null);
 		// The gate step's yt-dlp fallback downloads this URL.
 		setSoundcloudUrl(result.url);
 		void createJob(result.url);
 	};
+
+	// A picked track, or the results again, starts at the top of the page.
+	const finding = step === 'url';
+	const wasFinding = useRef(finding);
+	useEffect(() => {
+		if (wasFinding.current === finding) return;
+		wasFinding.current = finding;
+		window.scrollTo(0, 0);
+	}, [finding]);
 
 	// Userscript / deep-link: ?url=&outputFormat= pre-fills and starts a job
 	useEffect(() => {
@@ -1485,8 +1529,11 @@ export default function App() {
 	// Converting the download can fail after the UI reached the save step.
 	/** A download is under way or waits for the user, so History cannot start one. */
 	const jobIsActive = isLoading || (step !== 'url' && step !== 'complete');
+	// While a finished job's details load, the gate step must not offer recovery.
 	const showRecovery =
-		(step === 'gate' && !isHandlingGate) ||
+		(step === 'gate' &&
+			!isHandlingGate &&
+			!(loadingDetailsFor !== null && loadingDetailsFor === job.jobId)) ||
 		((step === 'download' || step === 'metadata') && hasFailed);
 	const retryModes = hasFailed
 		? RETRY_ORDER.filter(
@@ -1565,12 +1612,14 @@ export default function App() {
 		}
 	};
 
-	// Reset and start over
-	const handleReset = () => {
+	// Back to the search, keeping the embedded panel open
+	const resetToSearch = () => {
+		// A search still loading must not replace the results restored here.
+		searchRequestRef.current++;
+		setSearchLoading(null);
 		cancelRequestedRef.current = false;
 		setGateTouchedAccount(false);
 		setTrackCleanup('idle');
-		notifyParent('new-download');
 		// Return to the last search so another result can be picked.
 		setSoundcloudUrl(search?.query ?? '');
 		setGateUrlInput('');
@@ -1601,6 +1650,12 @@ export default function App() {
 		}
 		setBrowserViewOpen(false);
 		setStep('url');
+	};
+
+	// Start over; the userscript then moves on to its next track
+	const handleReset = () => {
+		notifyParent('new-download');
+		resetToSearch();
 	};
 
 	/** Undoes this track's gate on SoundCloud: its follows, like, repost and comments. */
@@ -2117,6 +2172,24 @@ export default function App() {
 							</OptionsDisclosure>
 						</form>
 					)}
+					{step === 'url' && !search && searchLoading === 'new' && (
+						<ul className="search-result-list is-loading" aria-hidden="true">
+							{[62, 44, 70, 52, 58].map((width) => (
+								<li key={width}>
+									<span className="search-result">
+										<span className="search-result-artwork" />
+										<span className="search-result-info">
+											<span
+												className="skeleton"
+												style={{ width: `${width}%` }}
+											/>
+											<span className="skeleton" style={{ width: '24%' }} />
+										</span>
+									</span>
+								</li>
+							))}
+						</ul>
+					)}
 					{step === 'url' && search && (
 						<section className="search-results" aria-label="Search results">
 							<div className="search-results-header">
@@ -2155,7 +2228,10 @@ export default function App() {
 								</button>
 							</div>
 							{search.results.length > 0 ? (
-								<ul className="search-result-list">
+								<ul
+									className="search-result-list"
+									data-stale={searchLoading === 'new' || undefined}
+								>
 									{search.results.map((result) => (
 										<li key={result.id}>
 											<button
@@ -2175,7 +2251,9 @@ export default function App() {
 														loading="lazy"
 													/>
 												) : (
-													<span className="search-result-artwork" />
+													<span className="search-result-artwork">
+														<Music2 aria-hidden="true" />
+													</span>
 												)}
 												<span className="search-result-info">
 													<span className="search-result-title">
@@ -2353,6 +2431,20 @@ export default function App() {
 									</button>
 								</li>
 							</ol>
+							<button
+								type="button"
+								className="btn-text search-again"
+								disabled={isLoading}
+								onClick={() => {
+									// Only clears the job on the page; `new-download` would
+									// advance the userscript's queue or close its panel.
+									notifyParent('cancelled');
+									resetToSearch();
+								}}
+							>
+								<ArrowLeft />
+								{search ? 'Back to the results' : 'Pick another track'}
+							</button>
 						</div>
 					)}
 

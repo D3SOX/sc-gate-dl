@@ -976,6 +976,46 @@
 	border-radius: var(--radius-sm);
 }
 
+/* A result without a cover shows a note instead of a blank tile. */
+span.search-result-artwork {
+	display: grid;
+	place-items: center;
+	color: var(--type-soft);
+}
+
+span.search-result-artwork > .lucide {
+	width: 1.5rem;
+	height: 1.5rem;
+}
+
+/* Placeholder rows while the first results load */
+.search-result-list.is-loading {
+	margin-top: var(--space-2xl);
+}
+
+.search-result-list.is-loading .search-result {
+	background: none;
+	cursor: default;
+}
+
+.skeleton {
+	display: block;
+	height: 0.875rem;
+	margin-block: 0.3rem;
+	background: var(--hairline);
+	border-radius: 999px;
+}
+
+/* Results from the last search, while a new one loads */
+.search-result-list[data-stale] {
+	opacity: 0.5;
+	transition: opacity var(--transition-normal);
+}
+
+.step-block > .search-again {
+	align-self: flex-start;
+}
+
 .search-result-info {
 	display: flex;
 	flex: 1;
@@ -1370,6 +1410,10 @@
 
 	.tracklist-item.is-current .tracklist-number {
 		animation: pop-in var(--transition-normal) backwards;
+	}
+
+	.search-result-list.is-loading {
+		animation: pulse 1s ease-in-out infinite alternate;
 	}
 
 	.gate-log-item.is-done .gate-log-mark > .lucide {
