@@ -552,7 +552,7 @@ export async function engageInFirefox(
 				) {
 					// The API check above may have outlasted a cancel.
 					throwIfCancelled();
-					await input.click(control.at);
+					if (!(await input.click(control.at, signal))) throwIfCancelled();
 					if (action === 'comment') {
 						await timeout(600);
 						throwIfCancelled();

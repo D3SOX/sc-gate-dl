@@ -395,12 +395,15 @@ export class X11Input {
 		this.move(target);
 	}
 
-	async click(target: Point): Promise<void> {
+	/** Clicks `target`; false when `signal` aborted before the button went down. */
+	async click(target: Point, signal?: AbortSignal): Promise<boolean> {
 		await this.moveTo(target);
 		await timeout(random(80, 200));
+		if (signal?.aborted) return false;
 		this.button(true);
 		await timeout(random(60, 130));
 		this.button(false);
+		return true;
 	}
 
 	/**
