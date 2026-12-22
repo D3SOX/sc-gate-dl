@@ -30,16 +30,27 @@ for _ in {1..100}; do
 	[ -S /tmp/.X11-unix/X99 ] && break
 	sleep 0.1
 done
-# -loop restarts x11vnc when it ends, so a crash doesn't stop a download.
+# x11vnc and websockify restart on their own, so a crash of the browser view
+# doesn't stop a download.
 x11vnc -loop -display :99 -forever -shared -localhost -rfbauth /tmp/vncpasswd \
 	-rfbport 5900 -noxdamage -repeat -quiet &
-websockify --web /usr/share/novnc 6080 localhost:5900 &
+while :; do
+	websockify --web /usr/share/novnc 6080 localhost:5900 || true
+	sleep 1
+done &
 
 bun /app/src/webuiServer.ts &
 bun /app/src/server.ts &
 server=$!
 
 # Stop the API first, so it closes its browsers while the display still runs.
-trap 'kill -TERM "$server" 2>/dev/null; wait "$server"; exit 0' TERM INT
+stop_server() {
+	kill -TERM "$server" 2>/dev/null || true
+	wait "$server" || true
+}
+trap 'stop_server; exit 0' TERM INT
 
-wait -n
+status=0
+wait -n || status=$?
+stop_server
+exit "$status"

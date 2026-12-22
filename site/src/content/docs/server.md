@@ -17,6 +17,8 @@ Without Docker, use `bun run serve` instead of `bun webui` on a server. It build
 
 The image for `amd64` and `arm64` holds everything the install script sets up: the API, the Web UI, ffmpeg, yt-dlp, Firefox, and the remote browser view. It has no CloakBrowser, whose license forbids redistributing it, so the first gate that needs a browser downloads it into the volume (about 200 MB, 700 MB unpacked).
 
+The API and Web UI have no login, the browser view is unencrypted, and ports that Docker publishes bypass firewalls such as `ufw`. Use the default ports only on a trusted network. On a server that is reachable from the internet, change the published address (see below) before you start the container.
+
 Download [`compose.yaml`](https://github.com/D3SOX/sc-gate-dl/blob/master/compose.yaml) into a new folder, choose a password for the remote browser view (only the first 8 characters count), and start it:
 
 ```bash
@@ -32,13 +34,15 @@ Then open the Web UI at `http://SERVER:4321`, go to **Settings**, and sign in to
 - **Other settings:** Add [variables](/docs/configuration/) that **Settings** doesn't show under `environment` in `compose.yaml`. Variables set there override **Settings**.
 - **Music library:** To use [library jobs](/docs/api/#jobs), uncomment the two `/music` lines in `compose.yaml`. The folder must be writable for UID `1000`.
 - **Ports:** Keep the host ports `3000` and `4321`, because the Web UI calls the API on port `3000` of its own host. If you change `6080`, set `BROWSER_VIEW_URL` too.
-- **Firewall:** Ports that Docker publishes bypass firewalls such as `ufw`. To reach them only through Tailscale or a reverse proxy on the same host, publish them as `127.0.0.1:3000:3000` and so on.
+- **Published address:** For [Tailscale](#private-access-with-tailscale) or a reverse proxy running directly on the host, publish the ports as `127.0.0.1:3000:3000` and so on. A Tailscale container with bridge networking can't reach `127.0.0.1` of the host, so publish them on the address of Docker's bridge instead, usually `172.17.0.1:3000:3000`.
 
 Update to the newest image, which is rebuilt on every change and once a week for a current yt-dlp and Firefox:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+The Web UI's notice about new commits doesn't work in Docker, so pull now and then.
 
 Show the logs with `docker compose logs -f`.
 

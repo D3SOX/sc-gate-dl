@@ -8,6 +8,8 @@ services:
       VNC_PASSWORD: ${VNC_PASSWORD:?Set VNC_PASSWORD in .env next to compose.yaml}
       # Save finished downloads into a music library (see the volume below).
       # SC_GATE_DL_LIBRARY_DIR: /music
+    # The API and Web UI have no login, and these ports bypass firewalls such as
+    # ufw. If the server is reachable from the internet, put 127.0.0.1: in front.
     ports:
       - "3000:3000" # API
       - "4321:4321" # Web UI

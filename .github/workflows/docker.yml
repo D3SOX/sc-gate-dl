@@ -12,7 +12,11 @@ on:
       - "webui/**"
       - "patches/**"
       - "package.json"
+      - "site/package.json"
       - "bun.lock"
+      - "tsconfig.json"
+      - "config.example.json"
+      - ".env.example"
       - ".github/workflows/docker.yml"
   pull_request:
     branches:
