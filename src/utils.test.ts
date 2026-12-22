@@ -436,6 +436,29 @@ describe('Backyard Mix URLs', () => {
 	});
 });
 
+describe('Artistfy URLs', () => {
+	test('match artistfy.io/gate/{slug}, upgraded to https', () => {
+		expect(
+			resolveGateProviderUrl(
+				'Free download: http://artistfy.io/gate/divasi-no-comment-frtas.',
+			),
+		).toEqual({
+			url: 'https://artistfy.io/gate/divasi-no-comment-frtas',
+			provider: 'artistfy',
+		});
+	});
+
+	test('lookalike hosts and non-gate paths are not Artistfy', () => {
+		for (const url of [
+			'https://artistfy.io/',
+			'https://artistfy.io/divasi',
+			'https://artistfy.io.example.com/gate/divasi-no-comment-frtas',
+		]) {
+			expect(resolveGateProviderUrl(url)?.provider).not.toBe('artistfy');
+		}
+	});
+});
+
 // Excerpt of soundcloud.com/n/embeds/buy-module/module for a track whose
 // purchase_url is null: SoundCloud wraps the target in gate.sc.
 const BUY_MODULE_HTML =

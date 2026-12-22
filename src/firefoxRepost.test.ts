@@ -4,8 +4,10 @@ import {
 	findCaptcha,
 	findPageRetryButton,
 	findRepostButton,
+	findTrackControl,
 	firefoxProxyPrefs,
 } from './firefoxRepost';
+import { keystrokes } from './x11Input';
 
 const node = (
 	role: string,
@@ -139,5 +141,80 @@ describe('firefoxProxyPrefs', () => {
 		expect(firefoxProxyPrefs('socks5://user:pass@10.0.0.2:1080')).toBe(null);
 		expect(firefoxProxyPrefs('https://proxy.example:443')).toBe(null);
 		expect(firefoxProxyPrefs('not a url')).toBe(null);
+	});
+});
+
+// SoundCloud's logged-in track page in Firefox: the player bar (doc 1) and
+// the track frame (doc 2), as the accessibility bus listed them.
+const trackPage = [
+	node('button', 'Like', [1204, 862, 40, 28], 1),
+	node('button', 'Follow', [1252, 862, 40, 28], 1),
+	node('button', 'Like', [124, 558, 78, 40]),
+	node('entry', 'Add a comment to this track', [242, 558, 378, 40]),
+	node('button', 'Post comment', [620, 566, 24, 24]),
+	node('button', 'Repost', [764, 558, 40, 40]),
+	node('button', 'Like', [924, 881, 24, 24]),
+	node('button', 'Follow', [996, 767, 148, 32]),
+];
+
+describe('findTrackControl', () => {
+	test("finds the track's own controls, not the player bar's or a comment's", () => {
+		expect(findTrackControl(trackPage, 'like')).toEqual({
+			state: 'todo',
+			at: { x: 163, y: 578 },
+		});
+		expect(findTrackControl(trackPage, 'follow')).toEqual({
+			state: 'todo',
+			at: { x: 1070, y: 783 },
+		});
+		expect(findTrackControl(trackPage, 'comment')).toEqual({
+			state: 'todo',
+			at: { x: 431, y: 578 },
+		});
+		expect(findTrackControl(trackPage, 'repost')).toEqual({
+			state: 'todo',
+			at: { x: 784, y: 578 },
+		});
+	});
+
+	test('reports done once the buttons flip, and nothing before the track loads', () => {
+		const done = trackPage.map((entry) =>
+			entry.doc !== 2
+				? entry
+				: entry.name === 'Like' && entry.y === 558
+					? { ...entry, name: 'Liked' }
+					: entry.name === 'Follow'
+						? { ...entry, name: 'Following' }
+						: entry.name === 'Repost'
+							? { ...entry, name: 'Unpost / Edit repost' }
+							: entry,
+		);
+		expect(findTrackControl(done, 'like')).toEqual({ state: 'done' });
+		expect(findTrackControl(done, 'follow')).toEqual({ state: 'done' });
+		expect(findTrackControl(done, 'repost')).toEqual({ state: 'done' });
+		const playerOnly = trackPage.filter((entry) => entry.doc === 1);
+		expect(findTrackControl(playerOnly, 'like')).toBe(null);
+		expect(findTrackControl(playerOnly, 'follow')).toBe(null);
+	});
+});
+
+describe('keystrokes', () => {
+	test('types ASCII on a US layout, with Shift where it needs one', () => {
+		expect(keystrokes('Hi!')).toEqual([
+			{ keysym: 0x68, shift: true },
+			{ keysym: 0x69, shift: false },
+			{ keysym: 0x31, shift: true },
+		]);
+		expect(keystrokes('a "b"')?.map((key) => key.shift)).toEqual([
+			false,
+			false,
+			true,
+			false,
+			true,
+		]);
+	});
+
+	test('refuses characters a US keyboard lacks', () => {
+		expect(keystrokes('schön 🔥')).toBe(null);
 	});
 });

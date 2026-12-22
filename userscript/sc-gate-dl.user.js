@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sc-gate-dl
 // @namespace    https://github.com/D3SOX/sc-gate-dl
-// @version      1.15.4
+// @version      1.16.0
 // @description  Add sc-gate-dl download controls and remember your position in the SoundCloud feed
 // @author       D3SOX
 // @match        https://soundcloud.com/*
@@ -160,6 +160,9 @@
 		},
 		backyardmix: {
 			icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233C4DE6'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='13' font-weight='800' fill='%23fff'%3EBM%3C/text%3E%3C/svg%3E",
+		},
+		artistfy: {
+			icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%232E6BFF'/%3E%3Crect x='11' y='27' width='5' height='10' rx='2.5' fill='%23fff'/%3E%3Cpath d='M24 11L33 37H27.5L24 26L20.5 37H15Z' fill='%23fff'/%3E%3Crect x='32' y='23' width='5' height='14' rx='2.5' fill='%23fff'/%3E%3C/svg%3E",
 		},
 		bandcamp: {
 			icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%231DA0C3' d='M10 7h22L22 25H0z'/%3E%3C/svg%3E",
@@ -473,6 +476,9 @@
 				/^\/g\/[A-Za-z0-9_-]+\/?$/.test(path)
 			) {
 				return 'backyardmix';
+			}
+			if (host === 'artistfy.io' && /^\/gate\/[A-Za-z0-9._-]+\/?$/.test(path)) {
+				return 'artistfy';
 			}
 			if (
 				(host === 'bandcamp.com' || host.endsWith('.bandcamp.com')) &&

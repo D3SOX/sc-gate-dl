@@ -181,6 +181,27 @@ describe('Backyard Mix store links', () => {
 	});
 });
 
+describe('Artistfy store links', () => {
+	test('recognizes artistfy.io/gate/{slug}', () => {
+		expect(
+			storeServiceForUrl('https://artistfy.io/gate/divasi-no-comment-frtas'),
+		).toBe('artistfy');
+		expect(
+			storeServiceForUrl(
+				'https://www.artistfy.io/gate/divasi-no-comment-frtas/',
+			),
+		).toBe('artistfy');
+	});
+
+	test('rejects other pages and lookalike hosts', () => {
+		expect(storeServiceForUrl('https://artistfy.io/gate/')).toBeNull();
+		expect(storeServiceForUrl('https://artistfy.io/divasi')).toBeNull();
+		expect(
+			storeServiceForUrl('https://artistfy.io.example.com/gate/divasi-x'),
+		).toBeNull();
+	});
+});
+
 describe('Web UI preferences', () => {
 	test('normalizes HTTP(S) server addresses', () => {
 		expect(normalizeWebuiBase(' http://192.168.178.57:4321/ ')).toBe(

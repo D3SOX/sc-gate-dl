@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { confirm, input, Separator, select } from '@inquirer/prompts';
 import type { CookieData } from 'puppeteer';
 import { resolveDownloadedAudio } from './archiveAudio';
+import { ArtistfyDownloader } from './artistfy';
 import { AudioProcessor } from './audioProcessor';
 import { BackyardmixDownloader } from './backyardmix';
 import type { BandcampGateOptions } from './bandcampGate';
@@ -78,7 +79,7 @@ import {
 import { YtDlpDownloader, type YtDlpDownloadOptions } from './ytdlp';
 
 const SUPPORTED_SOURCES =
-	'Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Bandcamp, direct download, or smart-link URL';
+	'Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Artistfy, Bandcamp, direct download, or smart-link URL';
 
 /** What every browser gate downloader offers the CLI. */
 interface GateDownloader {
@@ -98,6 +99,7 @@ const PROVIDER_LABELS: Record<GateProvider, string> = {
 	droploud: 'Droploud',
 	fangate: 'Fangate',
 	backyardmix: 'Backyard Mix',
+	artistfy: 'Artistfy',
 	gaterush: 'GateRush',
 	downloadgater: 'DownloadGater',
 	stillhype: 'StillHype',
@@ -119,6 +121,7 @@ const BROWSER_GATES: Partial<
 	pumpyoursound: (config) => new PumpyoursoundDownloader(config),
 	mypresskit: (config) => new MypresskitDownloader(config),
 	fangate: (config) => new FangateDownloader(config),
+	artistfy: (config) => new ArtistfyDownloader(config),
 };
 
 /** Settings shared by every track of one run. */

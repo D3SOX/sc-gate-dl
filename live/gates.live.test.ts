@@ -25,6 +25,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveDownloadedAudio } from '../src/archiveAudio';
+import { ArtistfyDownloader } from '../src/artistfy';
 import { BackyardmixDownloader } from '../src/backyardmix';
 import { isXvfbSupported } from '../src/browserLaunch';
 import { loadConfig } from '../src/config';
@@ -60,6 +61,7 @@ const BROWSER_GATES = {
 	mypresskit: MypresskitDownloader,
 	fangate: FangateDownloader,
 	backyardmix: BackyardmixDownloader,
+	artistfy: ArtistfyDownloader,
 };
 
 const config = await loadConfig();

@@ -1,9 +1,9 @@
-import type { Browser, CookieData, Page } from 'puppeteer';
+import type { Browser, CookieData } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
-import Selectors from './selectors';
 import { loadSoundcloudCookies } from './soundcloudAuth';
 import {
+	clickSoundcloudAllow,
 	saveSoundcloudLogin,
 	signInToSoundcloud,
 	waitForSoundcloudLogin,
@@ -467,29 +467,4 @@ export class FangateDownloader {
 			'Timed out waiting for Fangate to confirm the SoundCloud login.',
 		);
 	}
-}
-
-/** Approve SoundCloud's authorize form when `page` shows it. */
-async function clickSoundcloudAllow(page: Page): Promise<boolean> {
-	let host: string;
-	try {
-		host = new URL(page.url()).hostname;
-	} catch {
-		return false;
-	}
-	if (!/(^|\.)soundcloud\.com$/i.test(host)) return false;
-	for (const frame of page.frames()) {
-		try {
-			const submit = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-			if (!submit) continue;
-			await page.bringToFront().catch(() => {});
-			// CloakBrowser can ignore a plain DOM click() on this button.
-			await Promise.race([submit.click({ delay: 40 }), timeout(4_000)]);
-			await submit.dispose().catch(() => {});
-			return true;
-		} catch {
-			// Frame detached while the authorize page navigated.
-		}
-	}
-	return false;
 }

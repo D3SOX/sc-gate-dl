@@ -8,7 +8,7 @@ sc-gate-dl downloads SoundCloud tracks that sit behind a download gate and tags 
 
 ## ✨ Features
 
-- 🎵 Unlocks Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate and Backyard Mix gates, and downloads Bandcamp releases and direct file links such as Dropbox and Google Drive links.
+- 🎵 Unlocks Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix and Artistfy gates, and downloads Bandcamp releases and direct file links such as Dropbox and Google Drive links.
 - 🔄 Uses creator-enabled SoundCloud downloads directly, or finds the gate in the purchase link, track description, or SoundCloud's Free download box.
 - ⚡ Skips the browser for gates that are only checked in the browser, which covers most Hypeddit gates and makes them much faster.
 - 🎧 Unpacks ZIP downloads, prefers the lossless file, and converts it to MP3, M4A/AAC or FLAC.
