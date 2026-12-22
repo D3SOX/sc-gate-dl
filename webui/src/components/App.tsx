@@ -887,7 +887,16 @@ export default function App() {
 						notifyParent('ready');
 						setLoadingJobDetails(true);
 						fetch(`${API_BASE}/api/job/${jobId}`)
-							.then((res) => res.json())
+							.then(async (res) => {
+								const data = await res.json();
+								if (!res.ok) {
+									throw new Error(
+										data.error ||
+											'Could not load the finished job. Reload the page to try again.',
+									);
+								}
+								return data;
+							})
 							.then((data) => {
 								setJob((prev) => ({
 									...prev,
