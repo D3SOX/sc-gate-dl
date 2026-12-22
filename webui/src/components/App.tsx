@@ -598,8 +598,13 @@ export default function App() {
 	const initializeLoginsDialogRef = useRef<HTMLDialogElement>(null);
 	const cleanupSoundcloudDialogRef = useRef<HTMLDialogElement>(null);
 	const [isLoading, setIsLoading] = useState(false);
-	/** A finished job's details are loading, before its save step shows. */
-	const [loadingJobDetails, setLoadingJobDetails] = useState(false);
+	/** The job whose finished details are loading, before its save step shows. */
+	const [loadingDetailsFor, setLoadingDetailsFor] = useState<string | null>(
+		null,
+	);
+	/** The job shown now, so late answers for an earlier one can be dropped. */
+	const jobIdRef = useRef(job.jobId);
+	jobIdRef.current = job.jobId;
 	const [search, setSearch] = useState<SearchState | null>(null);
 	const [searchLoading, setSearchLoading] = useState<'new' | 'more' | null>(
 		null,
@@ -885,7 +890,10 @@ export default function App() {
 						eventSource.close();
 						eventSourceRef.current = null;
 						notifyParent('ready');
-						setLoadingJobDetails(true);
+						setLoadingDetailsFor(jobId);
+						// Answers for a job cancelled or replaced meanwhile are dropped.
+						const stale = () =>
+							jobIdRef.current !== jobId || cancelRequestedRef.current;
 						fetch(`${API_BASE}/api/job/${jobId}`)
 							.then(async (res) => {
 								const data = await res.json();
@@ -898,6 +906,7 @@ export default function App() {
 								return data;
 							})
 							.then((data) => {
+								if (stale()) return;
 								setJob((prev) => ({
 									...prev,
 									downloadFilename: data.downloadFilename,
@@ -920,6 +929,7 @@ export default function App() {
 								}
 							})
 							.catch((err) => {
+								if (stale()) return;
 								setJob((prev) => ({
 									...prev,
 									error:
@@ -928,7 +938,11 @@ export default function App() {
 											: 'Could not load the finished job. Reload the page to try again.',
 								}));
 							})
-							.finally(() => setLoadingJobDetails(false));
+							.finally(() =>
+								setLoadingDetailsFor((current) =>
+									current === jobId ? null : current,
+								),
+							);
 					} else if (progress.stage === 'waiting_bandcamp_track') {
 						setJob((prev) => ({
 							...prev,
@@ -996,6 +1010,8 @@ export default function App() {
 			const response = await fetch(`${API_BASE}/api/job/${jobId}/cancel`, {
 				method: 'POST',
 			});
+			// Another job took its place meanwhile; leave that one alone.
+			if (jobIdRef.current !== jobId) return;
 			if (!response.ok) {
 				cancelRequestedRef.current = false;
 				const data = await response.json().catch(() => ({}));
@@ -1011,6 +1027,7 @@ export default function App() {
 			// and then delivers `cancelled`, which resets the UI.
 			if (response.status === 202 && eventSourceRef.current) return;
 		} catch (err) {
+			if (jobIdRef.current !== jobId) return;
 			cancelRequestedRef.current = false;
 			setJob((prev) => ({
 				...prev,
@@ -1514,7 +1531,9 @@ export default function App() {
 	const jobIsActive = isLoading || (step !== 'url' && step !== 'complete');
 	// While a finished job's details load, the gate step must not offer recovery.
 	const showRecovery =
-		(step === 'gate' && !isHandlingGate && !loadingJobDetails) ||
+		(step === 'gate' &&
+			!isHandlingGate &&
+			!(loadingDetailsFor !== null && loadingDetailsFor === job.jobId)) ||
 		((step === 'download' || step === 'metadata') && hasFailed);
 	const retryModes = hasFailed
 		? RETRY_ORDER.filter(
