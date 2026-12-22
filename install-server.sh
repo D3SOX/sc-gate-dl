@@ -260,7 +260,9 @@ PartOf=sc-gate-dl.target
 Type=simple
 # -noreset keeps the display up when its last client disconnects, so a
 # restarted x11vnc can connect right away.
-ExecStart=/usr/bin/Xvfb :99 -noreset -screen 0 1920x1080x24 -nolisten tcp -auth $xauthority
+# Xvfb 26.1 confines the pointer to 1280x1024 without -crtcs, which older
+# versions do not know.
+ExecStart=/bin/sh -c 'if Xvfb -help 2>&1 | grep -q -e -crtcs; then set -- -crtcs 1; fi; exec Xvfb :99 -noreset -screen 0 1920x1080x24 "\$\$@" -nolisten tcp -auth $xauthority'
 Restart=on-failure
 RestartSec=2
 EOF
