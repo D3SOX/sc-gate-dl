@@ -1576,12 +1576,11 @@ export default function App() {
 		}
 	};
 
-	// Reset and start over
-	const handleReset = () => {
+	// Back to the search, keeping the embedded panel open
+	const resetToSearch = () => {
 		cancelRequestedRef.current = false;
 		setGateTouchedAccount(false);
 		setTrackCleanup('idle');
-		notifyParent('new-download');
 		// Return to the last search so another result can be picked.
 		setSoundcloudUrl(search?.query ?? '');
 		setGateUrlInput('');
@@ -1612,6 +1611,12 @@ export default function App() {
 		}
 		setBrowserViewOpen(false);
 		setStep('url');
+	};
+
+	// Start over; the userscript then moves on to its next track
+	const handleReset = () => {
+		notifyParent('new-download');
+		resetToSearch();
 	};
 
 	/** Undoes this track's gate on SoundCloud: its follows, like, repost and comments. */
@@ -2391,7 +2396,12 @@ export default function App() {
 								type="button"
 								className="btn-text search-again"
 								disabled={isLoading}
-								onClick={handleReset}
+								onClick={() => {
+									// Only clears the job on the page; `new-download` would
+									// advance the userscript's queue or close its panel.
+									notifyParent('cancelled');
+									resetToSearch();
+								}}
 							>
 								<ArrowLeft />
 								{search ? 'Back to the results' : 'Pick another track'}
