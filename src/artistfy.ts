@@ -345,8 +345,15 @@ export class ArtistfyDownloader {
 	private readonly abortController = new AbortController();
 	private fileDownloader: DirectDownloader | null = null;
 	private progressCallback: ProgressCallback | null = null;
+	private firefoxRun: Promise<void> | null = null;
+	private _usedSoundcloudAccount = false;
 
 	constructor(private readonly config: GateConfig) {}
+
+	/** False for gates without SoundCloud steps. */
+	get usedSoundcloudAccount(): boolean {
+		return this._usedSoundcloudAccount;
+	}
 
 	setProgressCallback(callback: ProgressCallback): void {
 		this.progressCallback = callback;
@@ -384,6 +391,8 @@ export class ArtistfyDownloader {
 
 	async close() {
 		this.abortController.abort();
+		// Firefox stops at its next step; wait until it has closed.
+		await this.firefoxRun?.catch(() => {});
 		await this.fileDownloader?.close();
 		await this.browserLaunch.close();
 	}
@@ -416,11 +425,12 @@ export class ArtistfyDownloader {
 
 		const direct = new DirectDownloader();
 		this.fileDownloader = direct;
-		// The gate used the SoundCloud account; keep offering cleanup.
+		// Cleanup only for gates that used the SoundCloud account.
+		const usedSoundcloud = this._usedSoundcloudAccount;
 		direct.setProgressCallback((stage, message, percent, extra) =>
 			this.emitProgress(stage, message, percent, {
 				...extra,
-				browserless: false,
+				browserless: !usedSoundcloud,
 			}),
 		);
 		return direct.downloadAudio(link);
@@ -431,6 +441,7 @@ export class ArtistfyDownloader {
 	 * login to the session server-side, then waits until Artistfy reports it.
 	 */
 	private async connectSoundcloud(api: ArtistfyApi, sessionId: string) {
+		this._usedSoundcloudAccount = true;
 		const browserActive = this.config.browserMode === 'headed';
 		this.emitProgress('handling_gates', 'Connecting SoundCloud...', 50, {
 			currentGate: 'soundcloud',
@@ -522,6 +533,9 @@ export class ArtistfyDownloader {
 					await soundcloud.likeTrack(track.id);
 				} else if (type === 'soundcloud_repost') {
 					await soundcloud.repostTrack(trackUrl);
+				} else if (await soundcloud.hasCommentedOn(track.id)) {
+					// An earlier attempt's comment Artistfy has not seen yet.
+					console.log('Artistfy: the track already has a comment.');
 				} else {
 					await soundcloud.commentOnTrack(
 						track.id,
@@ -566,11 +580,13 @@ export class ArtistfyDownloader {
 			comment: () => soundcloud.hasCommentedOn(track.id),
 		};
 		try {
-			await engageInFirefox(firefox, trackUrl, cookies, names, {
+			this.firefoxRun = engageInFirefox(firefox, trackUrl, cookies, names, {
 				comment,
 				isDone: (action) => checks[action](),
 				log: (line) => console.log(`Artistfy: ${line}`),
+				signal: this.abortController.signal,
 			});
+			await this.firefoxRun;
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			throw new Error(

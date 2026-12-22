@@ -206,6 +206,7 @@ const XK_CONTROL_L = 0xffe3;
 const XK_SHIFT_L = 0xffe1;
 const XK_L = 0x006c;
 const XK_R = 0x0072;
+const XK_A = 0x0061;
 const XK_RETURN = 0xff0d;
 const PAGE_RETRY_COOLDOWN_MS = 10_000;
 const MAX_PAGE_RETRIES = 2;
@@ -282,6 +283,8 @@ export interface FirefoxEngageOptions {
 	comment?: string;
 	log?: (line: string) => void;
 	timeoutMs?: number;
+	/** Stops before the next action and closes Firefox. */
+	signal?: AbortSignal;
 }
 
 export interface FirefoxRepostOptions {
@@ -289,6 +292,7 @@ export interface FirefoxRepostOptions {
 	isReposted?: () => Promise<boolean>;
 	log?: (line: string) => void;
 	timeoutMs?: number;
+	signal?: AbortSignal;
 }
 
 const ACTION_NAMES: Record<FirefoxEngagement, string> = {
@@ -313,12 +317,13 @@ export async function repostInFirefox(
 	firefox: string,
 	trackUrl: string,
 	cookies: CookieData[],
-	{ isReposted, log, timeoutMs }: FirefoxRepostOptions = {},
+	{ isReposted, log, timeoutMs, signal }: FirefoxRepostOptions = {},
 ): Promise<void> {
 	await engageInFirefox(firefox, trackUrl, cookies, ['repost'], {
 		isDone: isReposted,
 		log,
 		timeoutMs,
+		signal,
 	});
 }
 
@@ -337,6 +342,7 @@ export async function engageInFirefox(
 		comment = '',
 		log = console.log,
 		timeoutMs = 2 * 60_000 + actions.length * 60_000,
+		signal,
 	}: FirefoxEngageOptions = {},
 ): Promise<void> {
 	if (actions.includes('comment') && !keystrokes(comment.trim())?.length) {
@@ -402,7 +408,11 @@ export async function engageInFirefox(
 		let lastPageRetry = 0;
 		let reloads = 0;
 		let stuckSince = 0;
+		const throwIfCancelled = () => {
+			if (signal?.aborted) throw new Error('Download cancelled');
+		};
 		while (running() && Date.now() < deadline) {
+			throwIfCancelled();
 			const action = pending[0];
 			if (!action) return;
 			const name = ACTION_NAMES[action];
@@ -432,7 +442,9 @@ export async function engageInFirefox(
 			captchaSince = 0;
 
 			const row = engagementRow(nodes);
-			if (row) {
+			// The caption dialog after a repost hides the Repost row.
+			const loaded = row !== undefined || findRepostButton(nodes) !== null;
+			if (loaded) {
 				stuckSince = 0;
 				pageRetries = 0;
 			} else if (
@@ -489,7 +501,7 @@ export async function engageInFirefox(
 			}
 
 			if (!ready) {
-				if (row) {
+				if (loaded) {
 					// Acting the moment the page loads looks automated; stay on the
 					// track a few seconds first, like a listener.
 					await timeout(4_000 + Math.random() * 4_000);
@@ -507,7 +519,7 @@ export async function engageInFirefox(
 				}
 			}
 
-			const control = row ? findTrackControl(nodes, action) : null;
+			const control = loaded ? findTrackControl(nodes, action) : null;
 			if (control) {
 				missingSince = 0;
 			} else if (row) {
@@ -541,8 +553,13 @@ export async function engageInFirefox(
 					await input.click(control.at);
 					if (action === 'comment') {
 						await timeout(600);
-						await input.typeText(comment.trim());
+						// A turned-down comment can stay in the field.
+						await input.pressKeys([XK_CONTROL_L, XK_A]);
+						if (!(await input.typeText(comment.trim()))) {
+							throw new Error('Firefox could not type the comment.');
+						}
 						await timeout(400);
+						throwIfCancelled();
 						await input.pressKeys([XK_RETURN]);
 						// The field just empties; only SoundCloud can confirm it, or
 						// the absence of a challenge without the API.

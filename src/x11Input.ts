@@ -335,16 +335,17 @@ export class X11Input {
 		}
 	}
 
-	/** Presses a key combination (modifiers first, released in reverse). */
-	async pressKeys(keysyms: number[]): Promise<void> {
+	/** Presses a key combination (modifiers first, released in reverse); false when a key is missing. */
+	async pressKeys(keysyms: number[]): Promise<boolean> {
 		const pressed: number[] = [];
 		try {
 			for (const keysym of keysyms) {
-				if (!this.key(keysym, true)) return;
+				if (!this.key(keysym, true)) return false;
 				pressed.push(keysym);
 				await timeout(random(40, 80));
 			}
 			await timeout(random(40, 80));
+			return true;
 		} finally {
 			for (let i = pressed.length - 1; i >= 0; i--) {
 				this.key(pressed[i] as number, false);
@@ -358,7 +359,9 @@ export class X11Input {
 		const strokes = keystrokes(text);
 		if (!strokes) return false;
 		for (const { keysym, shift } of strokes) {
-			await this.pressKeys(shift ? [XK_SHIFT_L, keysym] : [keysym]);
+			if (!(await this.pressKeys(shift ? [XK_SHIFT_L, keysym] : [keysym]))) {
+				return false;
+			}
 			await timeout(random(30, 120));
 		}
 		return true;

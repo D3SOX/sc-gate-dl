@@ -90,7 +90,7 @@ interface GateDownloader {
 		options?: BandcampGateOptions,
 	): Promise<string | null>;
 	close(): Promise<unknown>;
-	/** Backyard Mix only uses the SoundCloud account for some gates. */
+	/** Backyard Mix and Artistfy only use the SoundCloud account for some gates. */
 	usedSoundcloudAccount?: boolean;
 }
 
@@ -121,7 +121,6 @@ const BROWSER_GATES: Partial<
 	pumpyoursound: (config) => new PumpyoursoundDownloader(config),
 	mypresskit: (config) => new MypresskitDownloader(config),
 	fangate: (config) => new FangateDownloader(config),
-	artistfy: (config) => new ArtistfyDownloader(config),
 };
 
 /** Settings shared by every track of one run. */
@@ -1255,9 +1254,13 @@ async function downloadTrack(
 		);
 	} else if (gate.provider === 'direct') {
 		downloadFilename = await new DirectDownloader().downloadAudio(gateUrl);
-	} else if (gate.provider === 'backyardmix') {
-		const downloader = new BackyardmixDownloader(await gateConfig());
-		// Backyard Mix only signs in to SoundCloud for some gates.
+	} else if (gate.provider === 'backyardmix' || gate.provider === 'artistfy') {
+		const config = await gateConfig();
+		const downloader =
+			gate.provider === 'backyardmix'
+				? new BackyardmixDownloader(config)
+				: new ArtistfyDownloader(config);
+		// These only sign in to SoundCloud for some gates.
 		const usedBrowser = context.usedBrowser;
 		try {
 			downloadFilename = await runBrowserGate(downloader, gateUrl, {}, context);
