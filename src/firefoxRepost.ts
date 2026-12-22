@@ -352,6 +352,17 @@ export async function engageInFirefox(
 	}
 	const isDone = (action: FirefoxEngagement) =>
 		apiIsDone ? apiIsDone(action).catch(() => false) : Promise.resolve(false);
+	/** Before typing a comment: a check that fails must not read as "none yet". */
+	const hasComment = async () => {
+		if (!apiIsDone) return false;
+		try {
+			return await apiIsDone('comment');
+		} catch (error) {
+			throw new Error(
+				`Could not check SoundCloud for an earlier comment: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	};
 	const input = X11Input.open();
 	if (!input) throw new Error('No X11 display to click in Firefox.');
 	const proxyPrefs = firefoxProxyPrefs();
@@ -513,16 +524,7 @@ export async function engageInFirefox(
 			}
 			if (!checked) {
 				checked = true;
-				// Posting a comment the check could not rule out risks a second one.
-				const done =
-					action === 'comment' && apiIsDone
-						? await apiIsDone(action).catch((error) => {
-								throw new Error(
-									`Could not check SoundCloud for an earlier comment: ${error instanceof Error ? error.message : String(error)}`,
-								);
-							})
-						: await isDone(action);
-				if (done) {
+				if (await (action === 'comment' ? hasComment() : isDone(action))) {
 					finish(`Firefox: the track already has the ${name}.`);
 					continue;
 				}
@@ -559,6 +561,11 @@ export async function engageInFirefox(
 					attempts < MAX_ATTEMPTS &&
 					Date.now() - lastAttempt > ATTEMPT_GAP_MS
 				) {
+					// A challenge may still have let the first comment through.
+					if (action === 'comment' && attempts > 0 && (await hasComment())) {
+						finish(`Firefox: SoundCloud ${name} posted.`);
+						continue;
+					}
 					// The API check above may have outlasted a cancel.
 					throwIfCancelled();
 					if (!(await input.click(control.at, signal))) throwIfCancelled();

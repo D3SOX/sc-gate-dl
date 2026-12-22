@@ -575,6 +575,8 @@ export class ArtistfyDownloader {
 				/(^|\.)soundcloud\.com$/i.test(cookie.domain.replace(/^\./, '')) &&
 				cookie.name !== 'datadome',
 		);
+		// close() only waits for a Firefox run that has started.
+		this.throwIfCancelled();
 		const checks: Record<FirefoxEngagement, () => Promise<boolean>> = {
 			follow: () => soundcloud.isFollowing(track.user.id),
 			like: () => soundcloud.isTrackLiked(track.id),
