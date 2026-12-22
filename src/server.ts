@@ -1564,6 +1564,12 @@ const server = Bun.serve({
 						return jsonResponse({ error: options }, { status: 400 });
 					}
 
+					// Before creating a job, which could otherwise be started or cleaned
+					// up later with an account it never used.
+					if (!soundcloudClient) {
+						return jsonResponse({ error: NOT_SIGNED_IN }, { status: 400 });
+					}
+
 					let soundcloudUrl: string;
 					try {
 						soundcloudUrl = await resolveSoundcloudUrl(requestedSoundcloudUrl);
