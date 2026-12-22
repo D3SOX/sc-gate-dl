@@ -1857,11 +1857,6 @@ const server = Bun.serve({
 					}
 
 					const stage = job.progress.stage;
-					// Nothing ran yet, so there is nothing to undo or keep in History.
-					if (stage === 'waiting_gate') {
-						jobStore.delete(jobId);
-						return jsonResponse({ success: true, message: 'Job discarded' });
-					}
 					if (stage === 'queued' && jobQueue.cancel(jobId)) {
 						jobStore.cancel(jobId);
 						return jsonResponse({

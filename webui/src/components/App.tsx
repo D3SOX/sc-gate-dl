@@ -598,6 +598,8 @@ export default function App() {
 	const initializeLoginsDialogRef = useRef<HTMLDialogElement>(null);
 	const cleanupSoundcloudDialogRef = useRef<HTMLDialogElement>(null);
 	const [isLoading, setIsLoading] = useState(false);
+	/** A finished job's details are loading, before its save step shows. */
+	const [loadingJobDetails, setLoadingJobDetails] = useState(false);
 	const [search, setSearch] = useState<SearchState | null>(null);
 	const [searchLoading, setSearchLoading] = useState<'new' | 'more' | null>(
 		null,
@@ -883,6 +885,7 @@ export default function App() {
 						eventSource.close();
 						eventSourceRef.current = null;
 						notifyParent('ready');
+						setLoadingJobDetails(true);
 						fetch(`${API_BASE}/api/job/${jobId}`)
 							.then((res) => res.json())
 							.then((data) => {
@@ -915,7 +918,8 @@ export default function App() {
 											? err.message
 											: 'Could not load the finished job. Reload the page to try again.',
 								}));
-							});
+							})
+							.finally(() => setLoadingJobDetails(false));
 					} else if (progress.stage === 'waiting_bandcamp_track') {
 						setJob((prev) => ({
 							...prev,
@@ -1501,7 +1505,7 @@ export default function App() {
 	const jobIsActive = isLoading || (step !== 'url' && step !== 'complete');
 	// While a finished job's details load, the gate step must not offer recovery.
 	const showRecovery =
-		(step === 'gate' && !isHandlingGate && job.progress?.stage !== 'ready') ||
+		(step === 'gate' && !isHandlingGate && !loadingJobDetails) ||
 		((step === 'download' || step === 'metadata') && hasFailed);
 	const retryModes = hasFailed
 		? RETRY_ORDER.filter(
@@ -2404,12 +2408,6 @@ export default function App() {
 								className="btn-text search-again"
 								disabled={isLoading}
 								onClick={() => {
-									// The server forgets a job still waiting for its gate link.
-									if (job.jobId && !hasFailed) {
-										void fetch(`${API_BASE}/api/job/${job.jobId}/cancel`, {
-											method: 'POST',
-										}).catch(() => {});
-									}
 									// Only clears the job on the page; `new-download` would
 									// advance the userscript's queue or close its panel.
 									notifyParent('cancelled');
