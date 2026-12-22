@@ -14,7 +14,7 @@ export const sources = [
 	{
 		name: 'Droploud',
 		short: 'In the browser',
-		how: 'In the browser. On Linux with X11, the SoundCloud repost runs in regular Firefox.',
+		how: 'In the browser, with the SoundCloud repost in regular Firefox where supported.',
 	},
 	{
 		name: 'GateRush',
@@ -54,7 +54,7 @@ export const sources = [
 	{
 		name: 'Artistfy',
 		short: 'JSON API',
-		how: 'Over its JSON API. Artistfy only checks the SoundCloud steps, so sc-gate-dl does them over the SoundCloud API, falling back to regular Firefox on Linux with X11.',
+		how: 'Over its JSON API. Artistfy only checks the SoundCloud steps, so sc-gate-dl does them over the SoundCloud API, falling back to regular Firefox where supported.',
 	},
 	{
 		name: 'Bandcamp',
