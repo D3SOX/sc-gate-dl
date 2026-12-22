@@ -39,7 +39,7 @@ export abstract class DesktopInput {
 	protected abstract key(key: Key, down: boolean): boolean;
 	protected abstract typeChar(char: string): Promise<boolean>;
 
-	/** Presses a key combination (modifiers first, released in reverse); false when a key is missing. */
+	/** Presses a key combination (modifiers first, released in reverse); false when a key is missing or refused. */
 	pressKeys(keys: Key[]): Promise<boolean> {
 		return this.press(keys, (key, down) => this.key(key, down));
 	}
@@ -49,20 +49,19 @@ export abstract class DesktopInput {
 		send: (key: T, down: boolean) => boolean,
 	): Promise<boolean> {
 		const pressed: T[] = [];
-		try {
-			for (const key of keys) {
-				if (!send(key, true)) return false;
-				pressed.push(key);
-				await timeout(random(40, 80));
-			}
+		let sent = true;
+		for (const key of keys) {
+			sent = send(key, true);
+			if (!sent) break;
+			pressed.push(key);
 			await timeout(random(40, 80));
-			return true;
-		} finally {
-			for (const key of pressed.reverse()) {
-				send(key, false);
-				await timeout(random(30, 60));
-			}
 		}
+		if (sent) await timeout(random(40, 80));
+		for (const key of pressed.reverse()) {
+			if (!send(key, false)) sent = false;
+			await timeout(random(30, 60));
+		}
+		return sent;
 	}
 
 	/** Types `text` at a typing pace; false when a key is missing or `signal` aborts. */
@@ -112,14 +111,13 @@ export abstract class DesktopInput {
 		}
 	}
 
-	/** Clicks `target`; false when the button never went down: `signal` aborted, or something covers it. */
+	/** Clicks `target`; false when `signal` aborted first, something covers it or the system refused the click. */
 	async click(target: Point, signal?: AbortSignal): Promise<boolean> {
 		await this.moveTo(target);
 		await timeout(random(80, 200));
 		if (signal?.aborted || !this.onWindow() || !this.button(true)) return false;
 		await timeout(random(60, 130));
-		this.button(false);
-		return true;
+		return this.button(false);
 	}
 
 	/**
