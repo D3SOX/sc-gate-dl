@@ -1,16 +1,10 @@
 import { dlopen, FFIType, JSCallback, type Pointer, ptr, read } from 'bun:ffi';
-import { timeout } from './utils';
+import { DesktopInput, type Key, type Point } from './desktopInput';
 
 /**
- * Pointer input through the X server (XTest), the same path a real mouse
- * takes: the browser gets ordinary OS events and no automation is attached.
- * Works on X11 displays, such as the Xvfb of the remote browser stack.
+ * Input through the X server (XTest). Works on X11 displays, such as the
+ * Xvfb of the remote browser stack.
  */
-
-export interface Point {
-	x: number;
-	y: number;
-}
 
 type X11 = ReturnType<typeof loadX11>;
 
@@ -134,9 +128,15 @@ function x11Library(): X11 | null {
 	return x11;
 }
 
-const random = (min: number, max: number) => min + Math.random() * (max - min);
-
 const XK_SHIFT_L = 0xffe1;
+const KEYSYMS: Record<Key, number> = {
+	Control: 0xffe3,
+	Shift: XK_SHIFT_L,
+	Enter: 0xff0d,
+	a: 0x0061,
+	l: 0x006c,
+	r: 0x0072,
+};
 /** Keys that need Shift on a US layout (Xvfb's default), by the key they are on. */
 const SHIFTED = '~!@#$%^&*()_+{}|:"<>?';
 const UNSHIFTED = "`1234567890-=[]\\;',./";
@@ -168,11 +168,13 @@ export function keystrokes(
 	return strokes;
 }
 
-export class X11Input {
+export class X11Input extends DesktopInput {
 	private constructor(
 		private readonly lib: X11,
 		private readonly display: Pointer,
-	) {}
+	) {
+		super();
+	}
 
 	/** Null without an X display or the X libraries. */
 	static open(display = process.env.DISPLAY): X11Input | null {
@@ -205,7 +207,7 @@ export class X11Input {
 		return { x: ints[0] ?? 0, y: ints[1] ?? 0 };
 	}
 
-	private move({ x, y }: Point): void {
+	protected move({ x, y }: Point): void {
 		this.lib.XTestFakeMotionEvent(
 			this.display,
 			-1,
@@ -216,12 +218,21 @@ export class X11Input {
 		this.lib.XFlush(this.display);
 	}
 
-	private button(down: boolean): void {
+	protected button(down: boolean): boolean {
 		this.lib.XTestFakeButtonEvent(this.display, 1, down ? 1 : 0, 0);
+		this.lib.XFlush(this.display);
+		return true;
+	}
+
+	protected wheel(down: boolean): void {
+		// X11 reports the wheel as buttons 4 (up) and 5 (down).
+		const button = down ? 5 : 4;
+		this.lib.XTestFakeButtonEvent(this.display, button, 1, 0);
+		this.lib.XTestFakeButtonEvent(this.display, button, 0, 0);
 		this.lib.XFlush(this.display);
 	}
 
-	private key(keysym: number, down: boolean): boolean {
+	private keysym(keysym: number, down: boolean): boolean {
 		const code = this.lib.XKeysymToKeycode(this.display, keysym);
 		if (!code) return false;
 		this.lib.XTestFakeKeyEvent(this.display, code, down ? 1 : 0, 0);
@@ -229,7 +240,32 @@ export class X11Input {
 		return true;
 	}
 
-	/** Raises and focuses the largest viewable window owned by one of `pids`. */
+	protected key(key: Key, down: boolean): boolean {
+		return this.keysym(KEYSYMS[key], down);
+	}
+
+	canType(text: string): boolean {
+		return keystrokes(text) !== null;
+	}
+
+	protected async typeChar(char: string): Promise<boolean> {
+		const stroke = keystrokes(char)?.[0];
+		if (!stroke) return false;
+		return this.press(
+			stroke.shift ? [XK_SHIFT_L, stroke.keysym] : [stroke.keysym],
+			(keysym, down) => this.keysym(keysym, down),
+		);
+	}
+
+	/** Nothing covers Firefox on the server's display. */
+	raiseWindow(): boolean {
+		return true;
+	}
+
+	protected onWindow(): boolean {
+		return true;
+	}
+
 	focusWindow(pids: Set<number>): boolean {
 		const root = this.lib.XDefaultRootWindow(this.display);
 		const pidAtom = this.lib.XInternAtom(
@@ -333,116 +369,5 @@ export class X11Input {
 			this.lib.XSetErrorHandler(previousHandler);
 			onError.close();
 		}
-	}
-
-	/** Presses a key combination (modifiers first, released in reverse); false when a key is missing. */
-	async pressKeys(keysyms: number[]): Promise<boolean> {
-		const pressed: number[] = [];
-		try {
-			for (const keysym of keysyms) {
-				if (!this.key(keysym, true)) return false;
-				pressed.push(keysym);
-				await timeout(random(40, 80));
-			}
-			await timeout(random(40, 80));
-			return true;
-		} finally {
-			for (let i = pressed.length - 1; i >= 0; i--) {
-				this.key(pressed[i] as number, false);
-				await timeout(random(30, 60));
-			}
-		}
-	}
-
-	/** Types `text` at a typing pace; false when a key is missing or `signal` aborts. */
-	async typeText(text: string, signal?: AbortSignal): Promise<boolean> {
-		const strokes = keystrokes(text);
-		if (!strokes) return false;
-		for (const { keysym, shift } of strokes) {
-			if (signal?.aborted) return false;
-			if (!(await this.pressKeys(shift ? [XK_SHIFT_L, keysym] : [keysym]))) {
-				return false;
-			}
-			await timeout(random(30, 120));
-		}
-		return true;
-	}
-
-	/** Moves along a slightly curved path with a slow start and end. */
-	async moveTo(target: Point, durationMs = random(350, 700)): Promise<void> {
-		const start = this.pointer();
-		const bend = random(-0.15, 0.15);
-		const started = Date.now();
-		for (;;) {
-			const t = Math.min(1, (Date.now() - started) / durationMs);
-			const eased = t * t * (3 - 2 * t);
-			const sideways = Math.sin(Math.PI * t) * bend;
-			this.move({
-				x:
-					start.x +
-					(target.x - start.x) * eased -
-					(target.y - start.y) * sideways +
-					random(-1, 1),
-				y:
-					start.y +
-					(target.y - start.y) * eased +
-					(target.x - start.x) * sideways +
-					random(-1, 1),
-			});
-			if (t >= 1) break;
-			await timeout(random(8, 20));
-		}
-		this.move(target);
-	}
-
-	/** Clicks `target`; false when `signal` aborted before the button went down. */
-	async click(target: Point, signal?: AbortSignal): Promise<boolean> {
-		await this.moveTo(target);
-		await timeout(random(80, 200));
-		if (signal?.aborted) return false;
-		this.button(true);
-		await timeout(random(60, 130));
-		this.button(false);
-		return true;
-	}
-
-	/**
-	 * Drags like a hand on a slider: speeds up, slows down, wobbles a little
-	 * vertically, overshoots and settles on the target before letting go.
-	 */
-	async drag(from: Point, to: Point): Promise<void> {
-		await this.moveTo(from);
-		await timeout(random(150, 300));
-		this.button(true);
-		await timeout(random(100, 200));
-		const duration = random(1_200, 2_000);
-		const overshoot = random(4, 9);
-		const phase = random(0, 2 * Math.PI);
-		const wobble = random(1.5, 3.5);
-		const started = Date.now();
-		for (;;) {
-			const t = (Date.now() - started) / duration;
-			if (t >= 1) break;
-			const eased = t - Math.sin(2 * Math.PI * t) / (2 * Math.PI);
-			this.move({
-				x: from.x + (to.x + overshoot - from.x) * eased,
-				y:
-					from.y +
-					(to.y - from.y) * eased +
-					wobble * Math.sin(phase + t * 3) +
-					random(-0.6, 0.6),
-			});
-			// Now and then a hand pauses for a moment.
-			await timeout(random(8, 20) + (Math.random() < 0.04 ? 50 : 0));
-		}
-		for (let step = 1; step <= 4; step++) {
-			this.move({
-				x: to.x + overshoot * (1 - step / 4),
-				y: to.y + random(-1, 1),
-			});
-			await timeout(random(30, 60));
-		}
-		await timeout(random(150, 350));
-		this.button(false);
 	}
 }

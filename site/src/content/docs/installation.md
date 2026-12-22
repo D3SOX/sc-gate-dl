@@ -12,7 +12,7 @@ order: 1
 | [ffmpeg](https://ffmpeg.org) | Converting and tagging audio (must be on your `PATH`). |
 | [unzip](https://infozip.sourceforge.net/UnZip.html) | Unpacking ZIP archives from gates (`bsdtar` and built-in `tar` work as fallbacks). |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Bandcamp links and direct SoundCloud downloads. Bandcamp also needs `curl_cffi >= 0.10` (bundled in standalone `yt-dlp` builds, or `python-curl_cffi` on Arch / `pip install -U "yt-dlp[default,curl-cffi]"`). |
-| [Firefox](https://www.mozilla.org/firefox/) *(recommended)* | More reliable SoundCloud sign-ins (and Droploud reposts on Linux/X11) than an automated browser. Set `SC_GATE_DL_FIREFOX` if it isn't on your `PATH`. |
+| [Firefox](https://www.mozilla.org/firefox/) *(recommended)* | More reliable SoundCloud sign-ins (and Droploud reposts on Windows and Linux/X11) than an automated browser. Set `SC_GATE_DL_FIREFOX` if it isn't on your `PATH`. |
 | [curl-impersonate](https://github.com/lexiforest/curl-impersonate) *(recommended)* | Avoids 403 blocks from SoundCloud on reposts and likes. Uses the newest `curl_chrome*` wrapper on your `PATH`. |
 
 ### Accounts

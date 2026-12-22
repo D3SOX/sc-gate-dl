@@ -1,10 +1,12 @@
 import type { CookieData } from 'puppeteer';
+import type { AccessibleNode } from './atspi';
 import {
-	type AccessibleNode,
+	accessibilityAvailable,
 	accessibleNodes,
-	atspiAvailable,
+	openDesktopInput,
 	processTree,
-} from './atspi';
+} from './desktop';
+import type { Point } from './desktopInput';
 import {
 	createFirefoxProfile,
 	findFirefox,
@@ -15,14 +17,13 @@ import {
 	writeFirefoxCookies,
 } from './firefoxLogin';
 import { timeout } from './utils';
-import { keystrokes, type Point, X11Input } from './x11Input';
 
 /**
  * Reposts a SoundCloud track in a plain Firefox: no automation protocol and
  * no developer tools, which SoundCloud's bot protection (DataDome) detects.
- * The page is read through the accessibility bus and clicked with X11 input,
- * like a person with a screen reader and a mouse; that includes DataDome's
- * slider when it asks for one. Needs Linux with an X11 display.
+ * The page is read through the accessibility interface and clicked with system
+ * input, like a person with a screen reader and a mouse; that includes
+ * DataDome's slider when it asks for one. Needs Windows, or Linux with X11.
  */
 
 const center = (node: AccessibleNode): Point => ({
@@ -129,6 +130,53 @@ export function findPageRetryButton(nodes: AccessibleNode[]): Point | null {
 	return retry ? center(retry) : null;
 }
 
+/**
+ * Where to decline SoundCloud's cookies; the banner can cover the track's
+ * buttons. Its preferences dialog has the same button and comes later.
+ */
+export function findCookieReject(nodes: AccessibleNode[]): Point | null {
+	const reject = nodes.findLast(
+		(node) =>
+			node.role === 'button' &&
+			visible(node) &&
+			/^reject all$/i.test(node.name.trim()),
+	);
+	return reject ? center(reject) : null;
+}
+
+/** Space the site's fixed header and player bar can cover, with a margin. */
+const HEADER_HEIGHT = 60;
+const PLAYER_HEIGHT = 70;
+
+/**
+ * How to scroll a point of frame `doc` into view on a small screen: where to
+ * turn the wheel and in which direction. Null when it already is in view.
+ */
+export function scrollToward(
+	nodes: AccessibleNode[],
+	target: Point,
+	doc: number,
+): { at: Point; notches: number } | null {
+	const viewport = (index: number) =>
+		nodes.find(
+			(node) =>
+				node.role === 'document web' && node.doc === index && visible(node),
+		);
+	const page = viewport(1);
+	const frame = viewport(doc);
+	if (!page || !frame) return null;
+	const top = Math.max(page.y + HEADER_HEIGHT, frame.y);
+	const bottom = Math.min(
+		page.y + page.height - PLAYER_HEIGHT,
+		frame.y + frame.height,
+	);
+	if (target.y >= top && target.y <= bottom) return null;
+	return {
+		at: { x: frame.x + frame.width / 2, y: (top + bottom) / 2 },
+		notches: target.y > bottom ? 2 : -2,
+	};
+}
+
 /** What sc-gate-dl can do on a SoundCloud track page in Firefox. */
 export type FirefoxEngagement = 'follow' | 'like' | 'repost' | 'comment';
 
@@ -202,12 +250,6 @@ export function findTrackControl(
 	return entry ? { state: 'todo', at: center(entry) } : null;
 }
 
-const XK_CONTROL_L = 0xffe3;
-const XK_SHIFT_L = 0xffe1;
-const XK_L = 0x006c;
-const XK_R = 0x0072;
-const XK_A = 0x0061;
-const XK_RETURN = 0xff0d;
 const PAGE_RETRY_COOLDOWN_MS = 10_000;
 const MAX_PAGE_RETRIES = 2;
 const STUCK_RELOAD_MS = 45_000;
@@ -262,15 +304,15 @@ export function firefoxProxyPrefs(
 }
 
 /**
- * The Firefox to repost (and engage) with, or null when this machine cannot: it needs
- * AT-SPI, an X11 session (XTest does not reach Wayland windows) and a proxy
- * setting Firefox can take over.
+ * The Firefox to repost (and engage) with, or null when this machine cannot:
+ * it needs a Windows desktop, or AT-SPI and an X11 session, and a proxy setting
+ * Firefox can take over.
  */
 export function firefoxRepostAvailable(): string | null {
 	const firefox = findFirefox();
-	if (!firefox || !atspiAvailable() || process.env.WAYLAND_DISPLAY) return null;
-	if (!firefoxProxyPrefs()) return null;
-	const input = X11Input.open();
+	if (!firefox || !accessibilityAvailable() || !firefoxProxyPrefs())
+		return null;
+	const input = openDesktopInput();
 	if (!input) return null;
 	input.close();
 	return firefox;
@@ -304,6 +346,10 @@ const ACTION_NAMES: Record<FirefoxEngagement, string> = {
 /** A changed button counts once no challenge followed it for this long. */
 const SETTLE_MS = 6_000;
 const MAX_ATTEMPTS = 3;
+const MAX_SCROLLS = 12;
+const MAX_COOKIE_TRIES = 3;
+/** Another window can cover the banner for a while; wait about 20 s for it. */
+const MAX_COOKIE_REFUSALS = 10;
 const ATTEMPT_GAP_MS = 10_000;
 const API_CHECK_MS = 5_000;
 const CONTROL_MISSING_MS = 20_000;
@@ -345,11 +391,6 @@ export async function engageInFirefox(
 		signal,
 	}: FirefoxEngageOptions = {},
 ): Promise<void> {
-	if (actions.includes('comment') && !keystrokes(comment.trim())?.length) {
-		throw new Error(
-			'Firefox can only type a comment of plain ASCII characters; change SC_COMMENT.',
-		);
-	}
 	const isDone = (action: FirefoxEngagement) =>
 		apiIsDone ? apiIsDone(action).catch(() => false) : Promise.resolve(false);
 	/** Before typing a comment: a check that fails must not read as "none yet". */
@@ -363,8 +404,19 @@ export async function engageInFirefox(
 			);
 		}
 	};
-	const input = X11Input.open();
-	if (!input) throw new Error('No X11 display to click in Firefox.');
+	const input = openDesktopInput();
+	if (!input) throw new Error('No desktop to click in Firefox.');
+	if (
+		actions.includes('comment') &&
+		(!comment.trim() || !input.canType(comment.trim()))
+	) {
+		input.close();
+		throw new Error(
+			process.platform === 'win32'
+				? 'Set SC_COMMENT to a text to comment with.'
+				: 'Firefox can only type a comment of plain ASCII characters; change SC_COMMENT.',
+		);
+	}
 	const proxyPrefs = firefoxProxyPrefs();
 	if (!proxyPrefs) throw new Error('Firefox cannot use the configured proxy.');
 	const profile = await createFirefoxProfile(undefined, proxyPrefs);
@@ -373,10 +425,10 @@ export async function engageInFirefox(
 		await writeFirefoxCookies(firefox, profile, cookies);
 		firefoxProcess = Bun.spawn(
 			firefoxCommand(firefox, profile, [
-				'--width',
-				'1440',
-				'--height',
-				'900',
+				// On Windows, Firefox would open the sizes as addresses.
+				...(process.platform === 'win32'
+					? []
+					: ['--width', '1440', '--height', '900']),
 				trackUrl,
 			]),
 			{
@@ -389,7 +441,13 @@ export async function engageInFirefox(
 		);
 		const pid = firefoxProcess.pid;
 		const running = () => firefoxProcess !== null && !hasExited(firefoxProcess);
+		// On Windows this is the user's own desktop, where another window may
+		// cover Firefox and take the click. Firefox also reports no positions
+		// while it is covered.
+		const inFront = () => input.raiseWindow(processTree(pid));
 		const deadline = Date.now() + timeoutMs;
+
+		let shown = false;
 
 		const pending = [...actions];
 		// Per action, reset when it is done.
@@ -399,6 +457,7 @@ export async function engageInFirefox(
 		let lastApiCheck = 0;
 		let changedSince = 0;
 		let missingSince = 0;
+		let scrolls = 0;
 		// A challenge since the last attempt means SoundCloud turned it down.
 		let challenged = false;
 		const finish = (line: string) => {
@@ -409,12 +468,16 @@ export async function engageInFirefox(
 			lastAttempt = 0;
 			changedSince = 0;
 			missingSince = 0;
+			scrolls = 0;
 			challenged = false;
 		};
 
 		// DataDome can also challenge the page load, before the buttons show.
 		let ready = false;
 		let captchaSince = 0;
+		let cookieTries = 0;
+		let cookieRefusals = 0;
+		let cookieRejectY = Number.NaN;
 		let pageRetries = 0;
 		let lastPageRetry = 0;
 		let reloads = 0;
@@ -427,6 +490,7 @@ export async function engageInFirefox(
 			const action = pending[0];
 			if (!action) return;
 			const name = ACTION_NAMES[action];
+			if (!shown) shown = inFront();
 			const nodes = accessibleNodes(pid);
 			const captcha = findCaptcha(nodes);
 			if (captcha) {
@@ -434,6 +498,10 @@ export async function engageInFirefox(
 				challenged = attempts > 0;
 				stuckSince = 0;
 				captchaSince ||= Date.now();
+				if ((captcha.retry || captcha.slider) && !inFront()) {
+					await timeout(1_000);
+					continue;
+				}
 				if (captcha.retry) {
 					log('Firefox: DataDome wants another try.');
 					await input.click(captcha.retry);
@@ -451,6 +519,23 @@ export async function engageInFirefox(
 				continue;
 			}
 			captchaSince = 0;
+			const cookieReject = findCookieReject(nodes);
+			if (
+				cookieReject &&
+				cookieTries < MAX_COOKIE_TRIES &&
+				cookieRefusals < MAX_COOKIE_REFUSALS
+			) {
+				// The banner slides in; click once it has stopped.
+				const settled = cookieReject.y === cookieRejectY;
+				cookieRejectY = cookieReject.y;
+				if (settled && inFront()) {
+					if (await input.click(cookieReject, signal)) cookieTries++;
+					else cookieRefusals++;
+					await timeout(1_000);
+				}
+				await timeout(500);
+				continue;
+			}
 
 			const row = engagementRow(nodes);
 			// The caption dialog after a repost hides the Repost row.
@@ -466,7 +551,8 @@ export async function engageInFirefox(
 				if (
 					retryButton &&
 					pageRetries < MAX_PAGE_RETRIES &&
-					Date.now() - lastPageRetry > PAGE_RETRY_COOLDOWN_MS
+					Date.now() - lastPageRetry > PAGE_RETRY_COOLDOWN_MS &&
+					inFront()
 				) {
 					log('Firefox: SoundCloud showed a Retry button; clicking it.');
 					await input.click(retryButton);
@@ -496,12 +582,12 @@ export async function engageInFirefox(
 						await timeout(150);
 						if (reloads === 1 && !trackUrl.includes('#')) {
 							log('Firefox: SoundCloud track page stuck; re-navigating URL.');
-							await input.pressKeys([XK_CONTROL_L, XK_L]);
+							await input.pressKeys(['Control', 'l']);
 							await timeout(200);
-							await input.pressKeys([XK_RETURN]);
+							await input.pressKeys(['Enter']);
 						} else {
 							log('Firefox: SoundCloud track page stuck; hard-reloading page.');
-							await input.pressKeys([XK_CONTROL_L, XK_SHIFT_L, XK_R]);
+							await input.pressKeys(['Control', 'Shift', 'r']);
 						}
 						await timeout(3_000);
 						continue;
@@ -509,6 +595,8 @@ export async function engageInFirefox(
 				}
 			} else {
 				stuckSince = 0;
+				// Someone may have minimized Firefox; it then reports no positions.
+				shown = false;
 			}
 
 			if (!ready) {
@@ -568,13 +656,29 @@ export async function engageInFirefox(
 					}
 					// The API check above may have outlasted a cancel.
 					throwIfCancelled();
-					if (!(await input.click(control.at, signal))) throwIfCancelled();
+					if (!inFront()) {
+						await timeout(1_000);
+						continue;
+					}
+					const scroll = row && scrollToward(nodes, control.at, row.doc);
+					if (scroll && scrolls < MAX_SCROLLS) {
+						scrolls++;
+						await input.scroll(scroll.at, scroll.notches);
+						// Let smooth scrolling settle before reading positions again.
+						await timeout(700);
+						continue;
+					}
+					if (!(await input.click(control.at, signal))) {
+						throwIfCancelled();
+						await timeout(1_000);
+						continue;
+					}
 					if (action === 'comment') {
 						await timeout(600);
 						throwIfCancelled();
 						// A turned-down comment can stay in the field.
 						if (
-							!(await input.pressKeys([XK_CONTROL_L, XK_A])) ||
+							!(await input.pressKeys(['Control', 'a'])) ||
 							!(await input.typeText(comment.trim(), signal))
 						) {
 							throwIfCancelled();
@@ -582,7 +686,9 @@ export async function engageInFirefox(
 						}
 						await timeout(400);
 						throwIfCancelled();
-						await input.pressKeys([XK_RETURN]);
+						if (!(await input.pressKeys(['Enter']))) {
+							throw new Error('Firefox could not send the comment.');
+						}
 						// The field just empties; only SoundCloud can confirm it, or
 						// the absence of a challenge without the API.
 						if (!apiIsDone) changedSince = Date.now();

@@ -131,6 +131,21 @@ export async function readXvfbDisplay(
 	return `:${displayNumber}`;
 }
 
+/**
+ * Xvfb 26.1 gives its monitor 1280x1024 whatever the screen size, and the
+ * pointer cannot leave it. `-crtcs` after `-screen` makes it fill the screen;
+ * older versions do so anyway and refuse to start with the option.
+ */
+function xvfbMonitorArgs(): string[] {
+	const help = Bun.spawnSync(['Xvfb', '-help'], {
+		stdout: 'pipe',
+		stderr: 'pipe',
+	});
+	return `${help.stdout}${help.stderr}`.includes('-crtcs')
+		? ['-crtcs', '1']
+		: [];
+}
+
 async function startXvfb(): Promise<XvfbSession> {
 	let process: XvfbProcess;
 	try {
@@ -142,6 +157,7 @@ async function startXvfb(): Promise<XvfbSession> {
 				'-screen',
 				'0',
 				'1920x1080x24',
+				...xvfbMonitorArgs(),
 				'-nolisten',
 				'tcp',
 			],

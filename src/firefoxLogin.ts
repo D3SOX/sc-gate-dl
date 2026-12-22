@@ -64,16 +64,22 @@ export function findFirefox(
  * directory must not fail a sign-in that already finished.
  */
 export async function removeTemporaryProfile(profile: string): Promise<void> {
-	await rm(profile, {
-		recursive: true,
-		force: true,
-		maxRetries: 10,
-		retryDelay: 200,
-	}).catch((error) => {
-		console.warn(
-			`Could not delete the temporary browser profile ${profile}: ${error instanceof Error ? error.message : String(error)}`,
-		);
-	});
+	// Bun does not retry for `maxRetries`, so wait for the files here.
+	for (let attempt = 1; ; attempt++) {
+		try {
+			await rm(profile, { recursive: true, force: true });
+			return;
+		} catch (error) {
+			if (attempt < 20) {
+				await timeout(500);
+				continue;
+			}
+			console.warn(
+				`Could not delete the temporary browser profile ${profile}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return;
+		}
+	}
 }
 
 // Skip the first-run pages and notification bars of the fresh profile;
@@ -86,6 +92,8 @@ const PROFILE_PREFS = [
 	'user_pref("media.webspeech.synth.dont_notify_on_error", true);',
 	'user_pref("browser.startup.homepage_override.mstone", "ignore");',
 	'user_pref("browser.tabs.warnOnClose", false);',
+	// No first-run requests to Windows to pin Firefox to the taskbar.
+	'user_pref("browser.bypassAutoTriggerActions", true);',
 ].join('\n');
 
 /** A fresh, empty Firefox profile; the caller deletes it. */

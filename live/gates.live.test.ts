@@ -289,7 +289,9 @@ describe.skipIf(!process.env.LIVE_TESTS)('live', () => {
 				const missing =
 					liveCase.requiresEnv?.filter((name) => !process.env[name]) ?? [];
 				if (liveCase.requiresFirefoxRepost && !firefoxRepostAvailable())
-					missing.push('the Firefox repost (Firefox, AT-SPI, X11)');
+					missing.push(
+						'the Firefox repost (Firefox on Windows, or with AT-SPI and X11)',
+					);
 				const register = liveCase.todo
 					? test.todo
 					: test.skipIf(missing.length > 0);

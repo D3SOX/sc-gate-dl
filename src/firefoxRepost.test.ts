@@ -6,7 +6,9 @@ import {
 	findRepostButton,
 	findTrackControl,
 	firefoxProxyPrefs,
+	scrollToward,
 } from './firefoxRepost';
+import { roleName } from './windowsDesktop';
 import { keystrokes } from './x11Input';
 
 const node = (
@@ -195,6 +197,45 @@ describe('findTrackControl', () => {
 		const playerOnly = trackPage.filter((entry) => entry.doc === 1);
 		expect(findTrackControl(playerOnly, 'like')).toBe(null);
 		expect(findTrackControl(playerOnly, 'follow')).toBe(null);
+	});
+});
+
+describe('scrollToward', () => {
+	const page = (height: number, frameHeight = height) => [
+		node('document web', 'Track', [0, 85, 1280, height], 1),
+		node('document web', 'Track', [0, 85, 1280, frameHeight], 2),
+	];
+
+	test('leaves a control in view alone', () => {
+		expect(scrollToward(page(815), { x: 1070, y: 783 }, 2)).toBe(null);
+	});
+
+	test('scrolls down to a control below a small screen or behind the player', () => {
+		expect(scrollToward(page(667), { x: 1070, y: 783 }, 2)?.notches).toBe(2);
+		expect(scrollToward(page(667), { x: 1070, y: 720 }, 2)?.notches).toBe(2);
+	});
+
+	test('scrolls up to a control above the view', () => {
+		expect(scrollToward(page(667), { x: 163, y: -40 }, 2)?.notches).toBe(-2);
+	});
+
+	test('scrolls when the frame ends before the page does', () => {
+		expect(scrollToward(page(815, 400), { x: 60, y: 600 }, 2)).toEqual({
+			at: { x: 640, y: 315 },
+			notches: 2,
+		});
+	});
+});
+
+// Control types and ARIA roles as Firefox reports them on Windows.
+describe('roleName', () => {
+	test('names Windows roles like the accessibility bus does', () => {
+		expect(roleName(50000, 'button')).toBe('button');
+		expect(roleName(50004, 'textbox')).toBe('entry');
+		expect(roleName(50030, 'document')).toBe('document web');
+		expect(roleName(50026, 'generic')).toBe('section');
+		expect(roleName(50026, 'status')).toBe('status bar');
+		expect(roleName(50033, 'dialog')).toBe('dialog');
 	});
 });
 

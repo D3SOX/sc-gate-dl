@@ -21,7 +21,7 @@ export interface LiveCase {
 	browserless?: boolean;
 	/** Skipped unless these `.env` variables are set. */
 	requiresEnv?: string[];
-	/** Skipped unless SoundCloud reposts can go through Firefox (X11, AT-SPI). */
+	/** Skipped unless SoundCloud reposts can go through Firefox (Windows, or X11 with AT-SPI). */
 	requiresFirefoxRepost?: boolean;
 	/** Known unsupported. Runs only with `--todo`; the reason says what's missing. */
 	todo?: string;
