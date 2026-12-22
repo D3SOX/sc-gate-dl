@@ -7,8 +7,6 @@ import type {
 } from './types';
 
 const FINISHED_STAGES = new Set<JobStage>(['ready', 'error', 'cancelled']);
-/** Waiting for a client to send a gate link or start it; nothing runs yet. */
-const WAITING_STAGES = new Set<JobStage>(['pending', 'waiting_gate']);
 
 type ProgressListener = (progress: JobProgress) => void;
 type FinishListener = (job: Job) => void;
@@ -298,15 +296,13 @@ class JobStore {
 
 	/**
 	 * Forget finished jobs idle for longer than `maxIdleMs`, releasing their
-	 * artwork buffers. Their files stay in downloads/. Jobs a client left
-	 * waiting, such as after going back to the search, go the same way.
+	 * artwork buffers. Their files stay in downloads/.
 	 */
 	cleanup(maxIdleMs: number, now = Date.now()): number {
 		let deleted = 0;
 		for (const [id, job] of this.jobs) {
-			const stage = job.progress.stage;
 			if (
-				(FINISHED_STAGES.has(stage) || WAITING_STAGES.has(stage)) &&
+				FINISHED_STAGES.has(job.progress.stage) &&
 				now - job.updatedAt.getTime() > maxIdleMs
 			) {
 				this.delete(id);

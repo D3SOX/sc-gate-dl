@@ -122,25 +122,21 @@ describe('jobStore Bandcamp track selection', () => {
 });
 
 describe('jobStore cleanup', () => {
-	test('forgets idle finished and abandoned jobs and keeps active ones', () => {
+	test('forgets idle finished jobs and keeps active ones', () => {
 		const finished = jobStore.create('https://soundcloud.com/a/b', 'mp3-320');
 		const active = jobStore.create('https://soundcloud.com/a/c', 'mp3-320');
-		const abandoned = jobStore.create('https://soundcloud.com/a/d', 'mp3-320');
 		try {
 			jobStore.updateProgress(finished.id, 'ready', 'Ready', 100);
 			jobStore.updateProgress(active.id, 'downloading', 'Downloading', 50);
-			jobStore.updateProgress(abandoned.id, 'waiting_gate', 'No gate', 0);
 			const later = Date.now() + 2 * 60 * 60 * 1000;
 
 			expect(jobStore.cleanup(60 * 60 * 1000, Date.now())).toBe(0);
-			expect(jobStore.cleanup(60 * 60 * 1000, later)).toBe(2);
+			expect(jobStore.cleanup(60 * 60 * 1000, later)).toBe(1);
 			expect(jobStore.get(finished.id)).toBeUndefined();
-			expect(jobStore.get(abandoned.id)).toBeUndefined();
 			expect(jobStore.get(active.id)).toBe(active);
 		} finally {
 			jobStore.delete(finished.id);
 			jobStore.delete(active.id);
-			jobStore.delete(abandoned.id);
 		}
 	});
 });

@@ -87,7 +87,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 | `POST /api/job/:id/metadata` | Submit tags to finish a [tag review](#reviewing-tags) |
 | `GET /api/job/:id/artwork`, `GET /api/job/:id/existing-artwork` | Cover images for tag review |
 | `GET /api/job/:id/file` | Download the finished file |
-| `POST /api/job/:id/cancel` | Cancel the job and close its browser |
+| `POST /api/job/:id/cancel` | Cancel the job and close its browser. A job still at `waiting_gate` is discarded: it leaves no History entry and is gone afterwards |
 | `POST /api/job/:id/soundcloud-cleanup` | Undo only this job's SoundCloud follows, like, repost, and comments |
 | `POST /api/soundcloud/cleanup` | Undo all gate actions on the SoundCloud account |
 | `GET /api/history`, `DELETE /api/history?id=…` | List finished downloads (newest first); `DELETE` without `id` clears all |

@@ -1499,8 +1499,9 @@ export default function App() {
 	// Converting the download can fail after the UI reached the save step.
 	/** A download is under way or waits for the user, so History cannot start one. */
 	const jobIsActive = isLoading || (step !== 'url' && step !== 'complete');
+	// While a finished job's details load, the gate step must not offer recovery.
 	const showRecovery =
-		(step === 'gate' && !isHandlingGate) ||
+		(step === 'gate' && !isHandlingGate && job.progress?.stage !== 'ready') ||
 		((step === 'download' || step === 'metadata') && hasFailed);
 	const retryModes = hasFailed
 		? RETRY_ORDER.filter(
@@ -1581,6 +1582,9 @@ export default function App() {
 
 	// Back to the search, keeping the embedded panel open
 	const resetToSearch = () => {
+		// A search still loading must not replace the results restored here.
+		searchRequestRef.current++;
+		setSearchLoading(null);
 		cancelRequestedRef.current = false;
 		setGateTouchedAccount(false);
 		setTrackCleanup('idle');
@@ -2400,6 +2404,12 @@ export default function App() {
 								className="btn-text search-again"
 								disabled={isLoading}
 								onClick={() => {
+									// The server forgets a job still waiting for its gate link.
+									if (job.jobId && !hasFailed) {
+										void fetch(`${API_BASE}/api/job/${job.jobId}/cancel`, {
+											method: 'POST',
+										}).catch(() => {});
+									}
 									// Only clears the job on the page; `new-download` would
 									// advance the userscript's queue or close its panel.
 									notifyParent('cancelled');
