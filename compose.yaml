@@ -1,0 +1,23 @@
+# See https://sc-gate-dl.d3sox.me/docs/server/#docker
+services:
+  sc-gate-dl:
+    image: ghcr.io/d3sox/sc-gate-dl:latest
+    restart: unless-stopped
+    environment:
+      # Password for the remote browser view. Only the first 8 characters count.
+      VNC_PASSWORD: ${VNC_PASSWORD:?Set VNC_PASSWORD in .env next to compose.yaml}
+      # Save finished downloads into a music library (see the volume below).
+      # SC_GATE_DL_LIBRARY_DIR: /music
+    ports:
+      - "3000:3000" # API
+      - "4321:4321" # Web UI
+      - "6080:6080" # Remote browser view
+    volumes:
+      - data:/data
+      # Must be writable for UID 1000.
+      # - /path/to/music:/music
+    # Firefox crashes with Docker's default of 64 MB.
+    shm_size: 1gb
+
+volumes:
+  data:

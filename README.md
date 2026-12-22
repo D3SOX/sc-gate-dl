@@ -22,7 +22,7 @@ sc-gate-dl downloads SoundCloud tracks that sit behind a download gate and tags 
 
 ## 🚀 Getting started
 
-sc-gate-dl needs [Bun](https://bun.sh), ffmpeg, unzip and yt-dlp, and a throwaway SoundCloud account. [Installation](https://sc-gate-dl.d3sox.me/docs/installation/) lists everything and walks through the setup.
+sc-gate-dl needs [Bun](https://bun.sh), ffmpeg, unzip and yt-dlp, and a throwaway SoundCloud account. [Installation](https://sc-gate-dl.d3sox.me/docs/installation/) lists everything and walks through the setup. On a server, you can run it with [Docker](https://sc-gate-dl.d3sox.me/docs/server/#docker) instead.
 
 ```bash
 git clone https://github.com/D3SOX/sc-gate-dl

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Runs the whole stack in the container. When a part of it ends, the container
+# ends too, and Docker's restart policy starts it again.
+set -euo pipefail
+
+if [ -z "${VNC_PASSWORD-}" ]; then
+	echo 'Set VNC_PASSWORD, the password for the remote browser view.' >&2
+	exit 1
+fi
+x11vnc -storepasswd "$VNC_PASSWORD" /tmp/vncpasswd >/dev/null 2>&1
+unset VNC_PASSWORD
+
+# Defaults go into .env instead of the environment, which would override what
+# the Web UI's Settings save there.
+if [ ! -e .env ]; then
+	(
+		umask 077
+		cp /app/.env.example .env
+		printf '%s\n' SC_GATE_DL_DISABLE_GPU=true SC_GATE_DL_DISABLE_DEV_SHM=true >>.env
+	)
+fi
+
+# Leftovers of a killed container. Chromium's lock names the old container's
+# hostname, and Chromium would refuse the profile because of it.
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/dbus.sock browser-data/Singleton*
+
+dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile &
+Xvfb :99 -noreset -screen 0 1920x1080x24 -nolisten tcp &
+for _ in {1..100}; do
+	[ -S /tmp/.X11-unix/X99 ] && break
+	sleep 0.1
+done
+# -loop restarts x11vnc when it ends, so a crash doesn't stop a download.
+x11vnc -loop -display :99 -forever -shared -localhost -rfbauth /tmp/vncpasswd \
+	-rfbport 5900 -noxdamage -repeat -quiet &
+websockify --web /usr/share/novnc 6080 localhost:5900 &
+
+bun /app/src/webuiServer.ts &
+bun /app/src/server.ts &
+server=$!
+
+# Stop the API first, so it closes its browsers while the display still runs.
+trap 'kill -TERM "$server" 2>/dev/null; wait "$server"; exit 0' TERM INT
+
+wait -n

@@ -28,7 +28,7 @@ cd sc-gate-dl
 bun install
 ```
 
-Setting up a server with a remote browser? Use the [install script](/docs/server/#install-script) instead.
+Setting up a server with a remote browser? Use [Docker](/docs/server/#docker) or the [install script](/docs/server/#install-script) instead.
 
 ## 1. Create the `.env` file
 

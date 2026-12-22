@@ -1,0 +1,16 @@
+# Allowlist, so logins, cookies and downloads in the checkout never reach the image.
+*
+!package.json
+!bun.lock
+!tsconfig.json
+!config.example.json
+!.env.example
+!patches
+!src
+!site/package.json
+!webui
+!docker
+**/node_modules
+webui/dist
+webui/.astro
+webui/.env*

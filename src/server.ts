@@ -65,7 +65,11 @@ import {
 	SETTING_FIELDS,
 	settingsView,
 } from './serverSettings';
-import { type AccountFollowings, SoundcloudClient } from './soundcloud';
+import {
+	type AccountFollowings,
+	hasSoundcloudLogin,
+	SoundcloudClient,
+} from './soundcloud';
 import { checkCreatorDownload } from './soundcloudDownload';
 import {
 	FIREFOX_MISSING_WARNING,
@@ -162,8 +166,20 @@ let loginStates: {
 	spotify: Awaited<ReturnType<typeof checkSpotifyCookies>>;
 } | null = null;
 
-/** Replaced after a SoundCloud sign-in in Settings, so it uses the new login. */
-let soundcloudClient = new SoundcloudClient();
+/**
+ * Null until the first SoundCloud login, so the Web UI can start and sign in.
+ * Replaced after a SoundCloud sign-in in Settings, so it uses the new login.
+ */
+let soundcloudClient = hasSoundcloudLogin() ? new SoundcloudClient() : null;
+const NOT_SIGNED_IN =
+	'SoundCloud is not signed in. Sign in under Settings in the Web UI.';
+if (!soundcloudClient) console.warn(NOT_SIGNED_IN);
+
+function getSoundcloudClient(): SoundcloudClient {
+	if (!soundcloudClient) throw new Error(NOT_SIGNED_IN);
+	return soundcloudClient;
+}
+
 const downloadHistory = new DownloadHistory();
 const audioProcessor = new AudioProcessor(
 	ffmpegBin,
@@ -564,13 +580,15 @@ const gateFollowsOfJob = new Map<string, GateFollows>();
 async function readFollowings(): Promise<AccountFollowings | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const followings = await Promise.race([
-		soundcloudClient.followings().catch((error) => {
-			console.warn(
-				'Could not read the SoundCloud followings:',
-				errorText(error),
-			);
-			return null;
-		}),
+		getSoundcloudClient()
+			.followings()
+			.catch((error) => {
+				console.warn(
+					'Could not read the SoundCloud followings:',
+					errorText(error),
+				);
+				return null;
+			}),
 		new Promise<null>((resolve) => {
 			timer = setTimeout(() => resolve(null), 15_000);
 		}),
@@ -913,7 +931,8 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		const artworkFetchUrl = job.track?.artworkUrl || job.track?.user.avatarUrl;
 		if (artworkFetchUrl) {
 			try {
-				const artwork = await soundcloudClient.fetchArtwork(artworkFetchUrl);
+				const artwork =
+					await getSoundcloudClient().fetchArtwork(artworkFetchUrl);
 				jobStore.update(jobId, {
 					artworkBuffer: artwork.buffer,
 					artworkFileName: artwork.fileName,
@@ -1257,7 +1276,7 @@ const server = Bun.serve({
 						);
 					}
 					return jsonResponse(
-						toPlaylistResponse(await soundcloudClient.getPlaylist(url)),
+						toPlaylistResponse(await getSoundcloudClient().getPlaylist(url)),
 					);
 				} catch (error) {
 					return jsonResponse(
@@ -1351,7 +1370,9 @@ const server = Bun.serve({
 					return jsonResponse({ error: query }, { status: 400 });
 				}
 				try {
-					return jsonResponse(await searchSoundcloud(soundcloudClient, query));
+					return jsonResponse(
+						await searchSoundcloud(getSoundcloudClient(), query),
+					);
 				} catch (error) {
 					return jsonResponse(
 						{
@@ -1405,7 +1426,7 @@ const server = Bun.serve({
 				// A big account takes longer than idleTimeout to clean up.
 				server.timeout(req, 0);
 				try {
-					const result = await soundcloudClient.cleanup(false);
+					const result = await getSoundcloudClient().cleanup(false);
 					if (!result) {
 						return jsonResponse({
 							success: false,
@@ -1587,7 +1608,7 @@ const server = Bun.serve({
 
 					let track: SoundcloudTrack;
 					try {
-						track = await soundcloudClient.getTrack(soundcloudUrl);
+						track = await getSoundcloudClient().getTrack(soundcloudUrl);
 					} catch (error) {
 						jobStore.setError(
 							job.id,
@@ -1834,7 +1855,7 @@ const server = Bun.serve({
 				server.timeout(req, 0);
 				try {
 					const gate = gateFollowsOfJob.get(job.id);
-					const result = await soundcloudClient.cleanupTrack(
+					const result = await getSoundcloudClient().cleanupTrack(
 						job.soundcloudUrl,
 						{
 							accountId: gate?.accountId ?? null,
