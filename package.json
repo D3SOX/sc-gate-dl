@@ -27,6 +27,7 @@
 		"start:webui": "bun run ./src/webuiServer.ts",
 		"dev:site": "cd site && bun run dev",
 		"build:site": "cd site && bun run build",
+		"banner:gates": "bun site/tools/gates-banner.ts",
 		"serve": "bun run build:webui && bun run --parallel start:server start:webui",
 		"lint": "biome check . && bun tools/check-jsx-spacing.ts",
 		"lint:fix": "biome check --fix . && bun tools/check-jsx-spacing.ts",

@@ -21,64 +21,10 @@ import DocIcon from '../components/DocIcon.astro';
 import GateLogo from '../components/GateLogo.astro';
 import { repoUrl } from '../docs';
 import Base from '../layouts/Base.astro';
+import { sources } from '../sources';
 
 const userscriptUrl =
 	'https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js';
-
-const sources = [
-	{
-		name: 'Hypeddit',
-		how: 'Plain HTTP for most gates, no browser needed. Uses the browser for Spotify and OAuth.',
-	},
-	{
-		name: 'Droploud',
-		how: 'In the browser. On Linux with X11, the SoundCloud repost runs in regular Firefox.',
-	},
-	{
-		name: 'GateRush',
-		how: 'In the browser, including gates leading to Bandcamp.',
-	},
-	{
-		name: 'DownloadGater',
-		how: 'In the browser, handling SoundCloud, email, social visits, and Spotify OAuth.',
-	},
-	{
-		name: 'StillHype',
-		how: 'In the browser, submitting your social handles when follow checks ask.',
-	},
-	{
-		name: 'PumpYourSound',
-		how: 'In the browser, blocking images, media, and trackers so steps load faster.',
-	},
-	{
-		name: 'MyPressKit',
-		how: 'In the browser, with SoundCloud and Spotify OAuth plus email and social steps.',
-	},
-	{
-		name: 'Fangate',
-		how: 'Over its JSON API; opens a browser only for SoundCloud and Spotify sign-ins.',
-	},
-	{
-		name: 'Backyard Mix',
-		how: 'Over its JSON API; opens a browser only for SoundCloud sign-in.',
-	},
-	{
-		name: 'Artistfy',
-		how: 'Over its JSON API. Artistfy only checks the SoundCloud steps, so sc-gate-dl does them over the SoundCloud API, falling back to regular Firefox on Linux with X11.',
-	},
-	{
-		name: 'Bandcamp',
-		how: 'Free releases as MP3 320, paid ones via the stream, matching the right track on album links.',
-	},
-	{
-		name: 'File links',
-		how: 'Dropbox, Google Drive, and direct audio or archive links, downloaded without a browser.',
-	},
-	{
-		name: 'SoundCloud',
-		how: 'Creator-enabled downloads grab the original upload directly, skipping any gate.',
-	},
-];
 
 const install = `git clone https://github.com/D3SOX/sc-gate-dl
 cd sc-gate-dl
