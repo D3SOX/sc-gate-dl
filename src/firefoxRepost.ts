@@ -513,7 +513,16 @@ export async function engageInFirefox(
 			}
 			if (!checked) {
 				checked = true;
-				if (await isDone(action)) {
+				// Posting a comment the check could not rule out risks a second one.
+				const done =
+					action === 'comment' && apiIsDone
+						? await apiIsDone(action).catch((error) => {
+								throw new Error(
+									`Could not check SoundCloud for an earlier comment: ${error instanceof Error ? error.message : String(error)}`,
+								);
+							})
+						: await isDone(action);
+				if (done) {
 					finish(`Firefox: the track already has the ${name}.`);
 					continue;
 				}
@@ -557,8 +566,10 @@ export async function engageInFirefox(
 						await timeout(600);
 						throwIfCancelled();
 						// A turned-down comment can stay in the field.
-						await input.pressKeys([XK_CONTROL_L, XK_A]);
-						if (!(await input.typeText(comment.trim(), signal))) {
+						if (
+							!(await input.pressKeys([XK_CONTROL_L, XK_A])) ||
+							!(await input.typeText(comment.trim(), signal))
+						) {
 							throwIfCancelled();
 							throw new Error('Firefox could not type the comment.');
 						}

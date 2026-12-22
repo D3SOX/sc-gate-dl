@@ -537,6 +537,8 @@ export class ArtistfyDownloader {
 					// An earlier attempt's comment Artistfy has not seen yet.
 					console.log('Artistfy: the track already has a comment.');
 				} else {
+					// The lookup above may have outlasted a cancel.
+					this.throwIfCancelled();
 					await soundcloud.commentOnTrack(
 						track.id,
 						comment,
