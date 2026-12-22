@@ -1222,6 +1222,9 @@ export default function App() {
 	};
 
 	const handleSearchResultSelect = (result: SearchResult) => {
+		// A search still loading would replace the results this one came from.
+		searchRequestRef.current++;
+		setSearchLoading(null);
 		// The gate step's yt-dlp fallback downloads this URL.
 		setSoundcloudUrl(result.url);
 		void createJob(result.url);
