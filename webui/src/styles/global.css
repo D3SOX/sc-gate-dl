@@ -206,6 +206,12 @@ html
 	}
 }
 
+@keyframes pulse {
+	to {
+		opacity: 0.5;
+	}
+}
+
 @keyframes attention-ring {
 	from {
 		box-shadow: 0 0 0 0 rgb(255 107 53 / 45%);

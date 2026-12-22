@@ -1,4 +1,5 @@
 import {
+	ArrowLeft,
 	ArrowUp,
 	AudioLines,
 	BrushCleaning,
@@ -14,6 +15,7 @@ import {
 	LockOpen,
 	LogIn,
 	Monitor,
+	Music2,
 	Plus,
 	RefreshCw,
 	RotateCcw,
@@ -1225,6 +1227,15 @@ export default function App() {
 		void createJob(result.url);
 	};
 
+	// A picked track, or the results again, starts at the top of the page.
+	const finding = step === 'url';
+	const wasFinding = useRef(finding);
+	useEffect(() => {
+		if (wasFinding.current === finding) return;
+		wasFinding.current = finding;
+		window.scrollTo(0, 0);
+	}, [finding]);
+
 	// Userscript / deep-link: ?url=&outputFormat= pre-fills and starts a job
 	useEffect(() => {
 		const params = new URLSearchParams(window.location.search);
@@ -2117,6 +2128,24 @@ export default function App() {
 							</OptionsDisclosure>
 						</form>
 					)}
+					{step === 'url' && !search && searchLoading === 'new' && (
+						<ul className="search-result-list is-loading" aria-hidden="true">
+							{[62, 44, 70, 52, 58].map((width) => (
+								<li key={width}>
+									<span className="search-result">
+										<span className="search-result-artwork" />
+										<span className="search-result-info">
+											<span
+												className="skeleton"
+												style={{ width: `${width}%` }}
+											/>
+											<span className="skeleton" style={{ width: '24%' }} />
+										</span>
+									</span>
+								</li>
+							))}
+						</ul>
+					)}
 					{step === 'url' && search && (
 						<section className="search-results" aria-label="Search results">
 							<div className="search-results-header">
@@ -2155,7 +2184,10 @@ export default function App() {
 								</button>
 							</div>
 							{search.results.length > 0 ? (
-								<ul className="search-result-list">
+								<ul
+									className="search-result-list"
+									data-stale={searchLoading === 'new' || undefined}
+								>
 									{search.results.map((result) => (
 										<li key={result.id}>
 											<button
@@ -2175,7 +2207,9 @@ export default function App() {
 														loading="lazy"
 													/>
 												) : (
-													<span className="search-result-artwork" />
+													<span className="search-result-artwork">
+														<Music2 aria-hidden="true" />
+													</span>
 												)}
 												<span className="search-result-info">
 													<span className="search-result-title">
@@ -2353,6 +2387,15 @@ export default function App() {
 									</button>
 								</li>
 							</ol>
+							<button
+								type="button"
+								className="btn-text search-again"
+								disabled={isLoading}
+								onClick={handleReset}
+							>
+								<ArrowLeft />
+								{search ? 'Back to the results' : 'Pick another track'}
+							</button>
 						</div>
 					)}
 
