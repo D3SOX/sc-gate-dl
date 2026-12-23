@@ -1,0 +1,357 @@
+---
+/** The header's search button and its dialog, which searches the doc pages. */
+import SearchIcon from '@lucide/astro/icons/search';
+import X from '@lucide/astro/icons/x';
+---
+
+<button type="button" class="search-open" aria-haspopup="dialog">
+	<SearchIcon size={18} aria-hidden="true" /> <span class="search-label">Search</span> <kbd aria-hidden="true">Ctrl K</kbd>
+</button>
+
+<dialog class="search" aria-label="Search the docs">
+	<form role="search">
+		<SearchIcon size={20} aria-hidden="true" />
+		<input
+			type="text"
+			aria-label="Search the docs"
+			placeholder="Search the docs"
+			enterkeyhint="go"
+			autocomplete="off"
+			autocapitalize="off"
+			spellcheck="false"
+			autofocus
+		/>
+		<button type="button" class="search-close" aria-label="Close" title="Close"><X size={20} aria-hidden="true" /></button>
+	</form>
+	<div class="search-body">
+		<p class="search-status" role="status"></p>
+		<ul class="search-results"></ul>
+	</div>
+</dialog>
+
+<script>
+	import { excerpt, type SearchEntry, searchDocs, searchTerms, termPattern } from '../search';
+
+	const find = <T extends Element>(selector: string) => document.querySelector<T>(selector) as T;
+	const openButton = find<HTMLButtonElement>('.search-open');
+	const dialog = find<HTMLDialogElement>('.search');
+	const form = find<HTMLFormElement>('.search form');
+	const input = find<HTMLInputElement>('.search input');
+	const body = find<HTMLElement>('.search-body');
+	const status = find<HTMLElement>('.search-status');
+	const results = find<HTMLUListElement>('.search-results');
+
+	const isMac = /mac|iphone|ipad/i.test(navigator.platform);
+	if (isMac) find('.search-open kbd').textContent = '⌘ K';
+
+	let entries: SearchEntry[] | undefined;
+
+	/** Fetches the index the first time it is needed, and again after a failure. */
+	async function load() {
+		if (entries) return;
+		try {
+			const response = await fetch('/docs/search.json');
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			entries = await response.json();
+			render();
+		} catch (error) {
+			console.error('Loading the search index failed', error);
+			status.textContent = "The search couldn't load. Check your connection, then close and reopen it.";
+		}
+	}
+
+	/** An element showing a text with the search terms marked. */
+	function marked(tag: string, className: string, text: string, terms: string[]) {
+		const element = document.createElement(tag);
+		element.className = className;
+		const parts = terms.length ? text.split(termPattern(terms)) : [text];
+		element.append(
+			...parts.map((part, index) => {
+				if (index % 2 === 0) return part;
+				const mark = document.createElement('mark');
+				mark.textContent = part;
+				return mark;
+			}),
+		);
+		return element;
+	}
+
+	function render() {
+		if (!entries) return;
+		const terms = searchTerms(input.value);
+		// Before you type, the page intros double as a list of all pages.
+		const found = terms.length
+			? searchDocs(entries, terms)
+			: entries.filter(({ url }) => !url.includes('#'));
+
+		if (!terms.length) status.textContent = 'All pages';
+		else if (found.length) status.textContent = `${found.length} ${found.length === 1 ? 'result' : 'results'}`;
+		else status.textContent = `Nothing in the docs matches “${input.value.trim()}”. Try fewer or shorter words.`;
+
+		results.replaceChildren(
+			...found.map(({ url, page, heading, text }) => {
+				const link = document.createElement('a');
+				link.href = url;
+				link.append(marked('span', 'search-heading', heading, terms));
+				if (url.includes('#')) link.append(marked('span', 'search-page', page, terms));
+				link.append(marked('span', 'search-excerpt', excerpt(text, terms), terms));
+				const item = document.createElement('li');
+				item.append(link);
+				return item;
+			}),
+		);
+		body.scrollTop = 0;
+	}
+
+	function open() {
+		dialog.showModal();
+		input.select();
+		load();
+	}
+
+	openButton.addEventListener('click', open);
+	find('.search-close').addEventListener('click', () => dialog.close());
+	input.addEventListener('input', render);
+
+	form.addEventListener('submit', (event) => {
+		event.preventDefault();
+		results.querySelector('a')?.click();
+	});
+
+	// A section on the page you are on doesn't load a new page, so close here.
+	results.addEventListener('click', (event) => {
+		const inNewTab = event.ctrlKey || event.metaKey || event.shiftKey;
+		if (!inNewTab && (event.target as Element).closest('a')) dialog.close();
+	});
+
+	// The dialog has no padding, so only the backdrop targets it. A press that
+	// starts inside, say selecting text, must not close it on release.
+	let pressedOutside = false;
+	dialog.addEventListener('pointerdown', (event) => {
+		pressedOutside = event.target === dialog;
+	});
+	dialog.addEventListener('click', (event) => {
+		if (pressedOutside && event.target === dialog) dialog.close();
+	});
+
+	dialog.addEventListener('keydown', (event) => {
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			const stops = [input, ...results.querySelectorAll('a')];
+			const index = stops.indexOf(document.activeElement as HTMLInputElement);
+			stops[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+			event.preventDefault();
+		} else if (
+			document.activeElement?.matches('.search-results a') &&
+			(event.key.length === 1 || event.key === 'Backspace') &&
+			!(event.ctrlKey || event.metaKey || event.altKey)
+		) {
+			// Typing on a result goes on in the search field.
+			input.focus();
+		}
+	});
+
+	document.addEventListener('keydown', (event) => {
+		const modifier = isMac ? event.metaKey : event.ctrlKey;
+		if (!modifier || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'k') return;
+		event.preventDefault();
+		if (dialog.open) dialog.close();
+		else open();
+	});
+</script>
+
+<style>
+	button {
+		border: 0;
+		background: none;
+		color: var(--type-soft);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	button:hover {
+		color: var(--type);
+	}
+
+	.search-open {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		font-weight: 500;
+	}
+
+	kbd {
+		padding: 0.1rem 0.35rem;
+		border: 1px solid var(--hairline);
+		border-radius: 4px;
+		font-size: 0.75rem;
+		font-weight: 400;
+		line-height: 1.3;
+		white-space: nowrap;
+	}
+
+	@media (scripting: none) {
+		.search-open {
+			display: none;
+		}
+	}
+
+	/* Placed from the top, so the field stays put while the results change. */
+	.search {
+		width: min(40rem, calc(100vw - 2 * var(--gutter)));
+		max-height: min(40rem, calc(100dvh - var(--top) - 0.75rem));
+		margin: var(--top) auto auto;
+		border: 1px solid var(--rule);
+		border-radius: 4px;
+		background: var(--surface);
+		color: var(--type);
+		box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+		overflow: hidden;
+		--top: 5.5rem;
+	}
+
+	.search[open] {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.search::backdrop {
+		background: rgb(0 0 0 / 60%);
+	}
+
+	form {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding-left: 1.25rem;
+		border-bottom: 1px solid var(--hairline);
+		color: var(--type-soft);
+	}
+
+	form > :global(svg) {
+		flex: none;
+	}
+
+	input {
+		flex: 1;
+		min-width: 0;
+		padding-block: 0.9rem;
+		border: 0;
+		/* The dialog opens with the cursor in here, which already shows the focus. */
+		outline: 0;
+		background: none;
+		color: var(--type);
+		font: inherit;
+		font-size: var(--text-md);
+	}
+
+	input::placeholder {
+		color: var(--type-soft);
+		opacity: 1;
+	}
+
+	.search-close {
+		display: grid;
+		place-items: center;
+		align-self: stretch;
+		width: 3.25rem;
+	}
+
+	.search-close:focus-visible {
+		outline-offset: -4px;
+	}
+
+	.search-body {
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	.search-status {
+		padding: 0.75rem 1.25rem;
+		color: var(--type-soft);
+		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
+	}
+
+	.search-results {
+		list-style: none;
+	}
+
+	/* The script builds the results, so they have no scope attribute. */
+	.search-results :global(a) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 0.2rem 1rem;
+		align-items: baseline;
+		padding: 0.7rem 1.25rem;
+		border-top: 1px solid var(--hairline);
+		color: var(--type);
+		line-height: 1.35;
+		text-decoration: none;
+	}
+
+	/* While you type, the first result is the one Enter opens. */
+	.search-results :global(a:is(:hover, :focus)),
+	form:has(input:focus) + .search-body :global(li:first-child a) {
+		background: var(--surface-raised);
+	}
+
+	.search-results :global(a:focus-visible) {
+		outline-offset: -2px;
+	}
+
+	.search-results :global(.search-heading) {
+		font-weight: 500;
+	}
+
+	.search-results :global(.search-page) {
+		color: var(--type-soft);
+		font-size: var(--text-sm);
+	}
+
+	.search-results :global(.search-excerpt) {
+		grid-column: 1 / -1;
+		display: -webkit-box;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		color: var(--type-soft);
+		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
+	}
+
+	.search-results :global(mark) {
+		background: none;
+		color: var(--accent);
+	}
+
+	@media (max-width: 40rem) {
+		.search {
+			--top: 0.75rem;
+			width: calc(100vw - 1.5rem);
+		}
+
+		kbd {
+			display: none;
+		}
+	}
+
+	@media (max-width: 30rem) {
+		/* Only the icon, with a larger area to tap that takes no extra space. */
+		.search-open {
+			padding: 0.5rem;
+			margin: -0.5rem;
+		}
+
+		.search-label {
+			position: absolute;
+			clip-path: inset(50%);
+		}
+
+		/* The section name gets the full width, with its page below. */
+		.search-results :global(a) {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>

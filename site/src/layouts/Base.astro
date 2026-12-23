@@ -6,6 +6,7 @@ import Scale from '@lucide/astro/icons/scale';
 import { siGithub } from 'simple-icons';
 import BrandIcon from '../components/BrandIcon.astro';
 import CodeCopy from '../components/CodeCopy.astro';
+import Search from '../components/Search.astro';
 import { repoUrl } from '../docs';
 
 interface Props {
@@ -45,6 +46,7 @@ const inDocs = path.startsWith('/docs');
 				sc-gate-dl
 			</a>
 			<nav aria-label="Site">
+				<Search />
 				<a href="/docs/" aria-current={inDocs ? 'page' : undefined}><BookOpen size={18} aria-hidden="true" /> Docs</a>
 				<a href={repoUrl}><BrandIcon icon={siGithub} size={17} /> GitHub</a>
 			</nav>
@@ -137,9 +139,13 @@ const inDocs = path.startsWith('/docs');
 		margin-right: 0.35rem;
 	}
 
-	/* On the narrowest phones the nav keeps its words and drops its icons. */
+	/* On the narrowest phones the links keep their words and drop their icons. */
 	@media (max-width: 24rem) {
-		nav :global(svg) {
+		nav {
+			gap: 0.85rem;
+		}
+
+		nav a :global(svg) {
 			display: none;
 		}
 	}
