@@ -14,7 +14,7 @@ export default defineConfig({
 	vite: {
 		server: {
 			fs: {
-				allow: ['.', '../src/types.ts'],
+				allow: ['.', '../src/types.ts', '../node_modules'],
 			},
 			// Allow embedding from SoundCloud via the userscript overlay iframe
 			headers: {
