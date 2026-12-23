@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sc-gate-dl
 // @namespace    https://github.com/D3SOX/sc-gate-dl
-// @version      1.16.0
+// @version      1.16.1
 // @description  Add sc-gate-dl download controls and remember your position in the SoundCloud feed
 // @author       D3SOX
 // @match        https://soundcloud.com/*
@@ -2015,6 +2015,21 @@
 	overflow-y: auto;
 	flex: 1;
 	min-height: 0;
+}
+/* Slim thumb without arrow buttons; touch devices keep their overlay scrollbars. */
+@media not (pointer: coarse) {
+	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar { width: 10px; }
+	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-track { background: transparent; }
+	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-thumb {
+		background: rgba(255, 255, 255, 0.4) content-box;
+		border: 2px solid transparent;
+		border-radius: 999px;
+	}
+	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.5); }
+}
+/* Firefox. Checks the thumb because Firefox 153 only knows ::-webkit-scrollbar. */
+@supports not selector(::-webkit-scrollbar-thumb) {
+	#${QUEUE_ID} .sc-gate-dl-queue-list { scrollbar-color: rgba(255, 255, 255, 0.4) transparent; }
 }
 #${QUEUE_ID} .sc-gate-dl-queue-item {
 	display: flex;

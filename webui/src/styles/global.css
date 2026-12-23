@@ -2,6 +2,8 @@
 @import url("https://fonts.bunny.net/css2?family=Jost:wght@400;500;700&display=swap");
 
 :root {
+	color-scheme: dark;
+
 	/* Page and surfaces */
 	--bg: #0a0a0f;
 	--surface: #12121a;
@@ -12,6 +14,7 @@
 	--type-soft: #8888a0;
 	--rule: #5a5a70;
 	--hairline: #2a2a3a;
+	--scrollbar: #6e6e86; /* 3:1 on every surface */
 
 	/* Action and progress; focus */
 	--accent: #ff6b35;
@@ -121,6 +124,38 @@ a:where(:hover) {
 ::selection {
 	background: var(--label);
 	color: var(--ink);
+}
+
+/* A slim thumb without arrow buttons. Chromium ignores these rules when
+   scrollbar-color is set, and touch devices keep their overlay scrollbars. */
+@media not (pointer: coarse) {
+	::-webkit-scrollbar {
+		width: 0.75rem;
+		height: 0.75rem;
+	}
+
+	::-webkit-scrollbar-track,
+	::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+
+	::-webkit-scrollbar-thumb {
+		background: var(--scrollbar) content-box;
+		border: 3px solid transparent;
+		border-radius: 999px;
+	}
+
+	::-webkit-scrollbar-thumb:hover,
+	::-webkit-scrollbar-thumb:active {
+		background-color: var(--type-soft);
+	}
+}
+
+/* Firefox. Checks the thumb because Firefox 153 only knows ::-webkit-scrollbar. */
+@supports not selector(::-webkit-scrollbar-thumb) {
+	:root {
+		scrollbar-color: var(--scrollbar) transparent;
+	}
 }
 
 .visually-hidden {
