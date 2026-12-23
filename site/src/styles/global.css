@@ -142,7 +142,8 @@ a:where(:hover) {
 	}
 }
 
-@supports not selector(::-webkit-scrollbar) {
+/* Firefox. Checks the thumb because Firefox 153 only knows ::-webkit-scrollbar. */
+@supports not selector(::-webkit-scrollbar-thumb) {
 	:root {
 		scrollbar-color: var(--rule) transparent;
 	}

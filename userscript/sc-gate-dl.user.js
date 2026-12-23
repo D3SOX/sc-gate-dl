@@ -2016,16 +2016,19 @@
 	flex: 1;
 	min-height: 0;
 }
-/* Slim thumb without arrow buttons; Firefox only knows scrollbar-color. */
-#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar { width: 10px; }
-#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-track { background: transparent; }
-#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-thumb {
-	background: rgba(255, 255, 255, 0.3) content-box;
-	border: 2px solid transparent;
-	border-radius: 999px;
+/* Slim thumb without arrow buttons; touch devices keep their overlay scrollbars. */
+@media not (pointer: coarse) {
+	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar { width: 10px; }
+	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-track { background: transparent; }
+	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-thumb {
+		background: rgba(255, 255, 255, 0.3) content-box;
+		border: 2px solid transparent;
+		border-radius: 999px;
+	}
+	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.5); }
 }
-#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.5); }
-@supports not selector(::-webkit-scrollbar) {
+/* Firefox. Checks the thumb because Firefox 153 only knows ::-webkit-scrollbar. */
+@supports not selector(::-webkit-scrollbar-thumb) {
 	#${QUEUE_ID} .sc-gate-dl-queue-list { scrollbar-color: rgba(255, 255, 255, 0.3) transparent; }
 }
 #${QUEUE_ID} .sc-gate-dl-queue-item {
