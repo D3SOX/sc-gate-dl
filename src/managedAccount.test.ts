@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runGuidedLogin } from './guidedLogin';
 import { forgetManagedLogin, managedLogin } from './managedAccount';
-import { envSoundcloudTokenRefresher } from './soundcloudAuth';
+import {
+	envSoundcloudTokenRefresher,
+	SoundcloudTokenRefresher,
+} from './soundcloudAuth';
 
 const KEYS = [
 	'MANAGED_SC_CLIENT_ID',
@@ -70,4 +73,26 @@ test('both accounts keep their own refresher', () => {
 	expect(managed).not.toBe(gate);
 	expect(managedLogin()?.tokenRefresher).toBe(managed);
 	expect(envSoundcloudTokenRefresher('web', 'gate-token')).toBe(gate);
+});
+
+test('a renewal under way when signing out does not bring the token file back', async () => {
+	const file = join(dir, 'token.json');
+	const asked = Promise.withResolvers<void>();
+	const answer = Promise.withResolvers<Response>();
+	const refresher = new SoundcloudTokenRefresher({
+		clientId: 'web',
+		refreshToken: 'own',
+		file,
+		fetch: () => {
+			asked.resolve();
+			return answer.promise;
+		},
+	});
+	const token = refresher.accessToken();
+	await asked.promise;
+	const retired = refresher.retire();
+	answer.resolve(Response.json({ access_token: 'new', refresh_token: 'next' }));
+	await retired;
+	expect(await token).toBe('new');
+	expect(await Bun.file(file).exists()).toBe(false);
 });

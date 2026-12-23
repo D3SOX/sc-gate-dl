@@ -7,6 +7,7 @@ import { SoundcloudClient } from './soundcloud.ts';
 if (process.argv.includes('--login')) {
 	const done = await runGuidedLogin(['feed']);
 	if (done.length === 0) process.exit(1);
+	console.log('Restart a running sc-gate-dl server to use this account.');
 }
 
 const login = managedLogin();

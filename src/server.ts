@@ -1352,7 +1352,7 @@ const server = Bun.serve({
 		},
 
 		'/api/logins': {
-			GET: async () => {
+			GET: webUiOnly(async () => {
 				// While a sign-in is open the Web UI polls; keep SoundCloud out of it.
 				if (!signingIn || !loginStates) {
 					const [soundcloud, spotify, feed] = await Promise.all([
@@ -1374,7 +1374,7 @@ const server = Bun.serve({
 					warning:
 						firefoxDisabled() || findFirefox() ? null : FIREFOX_MISSING_WARNING,
 				});
-			},
+			}),
 		},
 
 		'/api/logins/:provider': {
@@ -1413,6 +1413,7 @@ const server = Bun.serve({
 						if (ok && provider === 'soundcloud') {
 							soundcloudClient = new SoundcloudClient();
 						}
+						if (ok && provider === 'feed') trackStreams.forget();
 						lastSignIn = {
 							provider,
 							ok,
@@ -1442,6 +1443,7 @@ const server = Bun.serve({
 					);
 				}
 				await forgetManagedLogin();
+				trackStreams.forget();
 				loginStates = null;
 				return jsonResponse({ success: true });
 			}),

@@ -162,4 +162,6 @@ Gates like, repost, and follow with the throwaway account. You can also sign in 
 - **Feed:** Clients such as [Nevumi](https://github.com/D3SOX/Nevumi) show its [feed](/docs/api/#feed-and-streaming).
 - **Export:** `bun manage-acc` writes its follows, likes, reposts, and playlists to a timestamped folder in `./exports`.
 
-Sign in to **SoundCloud feed** under **Settings** in the Web UI, or run `bun manage-acc --login`. The login renews itself. **Sign out** in the Web UI removes it from the server.
+Sign in to **SoundCloud feed** under **Settings** in the Web UI, or run `bun manage-acc --login` and restart the server if it is running. The login renews itself. **Sign out** in the Web UI removes it from the server.
+
+Like the rest of the API, the feed has no login of its own. Everyone who can reach the server can read it, so keep the server on a [network you trust](/docs/server/#network-access).

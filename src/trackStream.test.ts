@@ -109,7 +109,7 @@ function soundcloud(transcodings = [transcoding('aac_160k')]) {
 				headers: range ? { Range: range } : {},
 			}),
 		);
-	return { state, get };
+	return { state, streams, get };
 }
 
 describe('TrackStreams', () => {
@@ -166,6 +166,16 @@ describe('TrackStreams', () => {
 		expect(Buffer.from(await response.arrayBuffer())).toEqual(
 			whole.subarray(INIT.length + 64),
 		);
+	});
+
+	test('opens a stream anew once another account signed in', async () => {
+		const { state, streams, get } = soundcloud();
+		await get('bytes=0-1');
+		streams.forget();
+		await get('bytes=0-1');
+		expect(
+			state.requests.filter((line) => line.endsWith('/resolve')),
+		).toHaveLength(2);
 	});
 
 	test('does not touch a copy-protected track', async () => {

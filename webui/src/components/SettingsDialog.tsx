@@ -1,5 +1,5 @@
 import { LogIn, LogOut, Save } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { SettingField, SettingValue } from '../../../src/types';
 import {
@@ -70,6 +70,17 @@ export function SettingsDialog({
 	const [saving, setSaving] = useState(false);
 	const [signingOut, setSigningOut] = useState(false);
 
+	const latestLoginCheck = useRef(0);
+	const loadLogins = useCallback(async () => {
+		const check = ++latestLoginCheck.current;
+		const response = await fetch(`${apiBase}/api/logins`).catch(() => null);
+		const data = response?.ok
+			? ((await response.json().catch(() => null)) as Logins | null)
+			: null;
+		// An older check may still show an account that signed out since.
+		if (data && check === latestLoginCheck.current) setLogins(data);
+	}, [apiBase]);
+
 	useEffect(() => {
 		if (!open) return;
 		let cancelled = false;
@@ -102,16 +113,12 @@ export function SettingsDialog({
 			}
 		})();
 		// The SoundCloud check asks SoundCloud, so it comes in on its own.
-		void fetch(`${apiBase}/api/logins`)
-			.then((response) => (response.ok ? response.json() : null))
-			.then((data: Logins | null) => {
-				if (!cancelled && data) setLogins(data);
-			})
-			.catch(() => {});
+		void loadLogins();
 		return () => {
 			cancelled = true;
+			latestLoginCheck.current++;
 		};
-	}, [open, apiBase]);
+	}, [open, apiBase, loadLogins]);
 
 	const signOut = async (provider: LoginProvider) => {
 		setSigningOut(true);
@@ -126,6 +133,7 @@ export function SettingsDialog({
 				(current) =>
 					current && { ...current, feed: 'missing', feedAccount: null },
 			);
+			void loadLogins();
 			toast.success(`Signed out of ${LOGIN_NAMES[provider]}`);
 		} catch (error) {
 			toast.error(`Could not sign out of ${LOGIN_NAMES[provider]}`, {

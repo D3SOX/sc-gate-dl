@@ -78,6 +78,7 @@ export async function forgetManagedLogin(
 	env: Partial<Record<string, string>> = process.env,
 	tokenFile = MANAGED_TOKEN_FILE,
 ): Promise<void> {
+	const refresher = managedLogin()?.tokenRefresher;
 	const values = {
 		MANAGED_SC_CLIENT_ID: '',
 		MANAGED_SC_REFRESH_TOKEN: '',
@@ -85,5 +86,6 @@ export async function forgetManagedLogin(
 	};
 	await setEnvValues(envPath, values);
 	for (const key of Object.keys(values)) delete env[key];
+	await refresher?.retire();
 	await rm(tokenFile, { force: true });
 }

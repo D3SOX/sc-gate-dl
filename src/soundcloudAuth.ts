@@ -68,6 +68,7 @@ export function tokenExpiresAt(token: string): number | null {
 export class SoundcloudTokenRefresher {
 	private tokens: StoredTokens | null = null;
 	private refreshing: Promise<string> | null = null;
+	private retired = false;
 	private readonly file: string;
 	private readonly fetch: NonNullable<SoundcloudTokenRefresherOptions['fetch']>;
 	private readonly now: () => number;
@@ -86,6 +87,15 @@ export class SoundcloudTokenRefresher {
 			this.refreshing = null;
 		});
 		return this.refreshing;
+	}
+
+	/**
+	 * After a sign-out: waits for a renewal that is under way and keeps it from
+	 * writing the tokens to the file again.
+	 */
+	async retire(): Promise<void> {
+		this.retired = true;
+		await this.refreshing?.catch(() => {});
 	}
 
 	private isFresh(token: string): boolean {
@@ -180,12 +190,13 @@ export class SoundcloudTokenRefresher {
 	}
 
 	private async save(tokens: StoredTokens): Promise<void> {
+		if (this.retired) return;
 		const temporary = `${this.file}.${crypto.randomUUID()}.tmp`;
 		try {
 			await writeFile(temporary, `${JSON.stringify(tokens, null, 2)}\n`, {
 				mode: 0o600,
 			});
-			await rename(temporary, this.file);
+			if (!this.retired) await rename(temporary, this.file);
 		} finally {
 			await rm(temporary, { force: true }).catch(() => {});
 		}

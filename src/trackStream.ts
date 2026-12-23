@@ -191,6 +191,11 @@ export class TrackStreams {
 		private readonly now: () => number = Date.now,
 	) {}
 
+	/** Opens every stream anew, such as after another account signed in or out. */
+	forget(): void {
+		this.streams.clear();
+	}
+
 	/** Answers a GET or HEAD for the track at [trackUrl], also for a range. */
 	async respond(
 		trackUrl: string,
@@ -287,7 +292,11 @@ export class TrackStreams {
 				// The addresses expire while a player stays paused.
 				await response.body?.cancel();
 				stream = await this.open(trackUrl, true);
-				if (stream.total !== opened.total) {
+				// The head holds the size of every segment.
+				if (
+					stream.skip !== opened.skip ||
+					!Buffer.from(stream.head).equals(opened.head)
+				) {
 					throw new Error('SoundCloud replaced the stream');
 				}
 				response = await get();
