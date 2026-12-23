@@ -9,6 +9,10 @@ updates:
     ignore:
       - dependency-name: "cloakbrowser"
         versions: [">=0.7.0"]
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

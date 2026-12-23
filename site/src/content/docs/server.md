@@ -1,17 +1,54 @@
 ---
 title: Running on a server
-description: "Deploy with `bun run serve` and systemd, watch a remote browser over noVNC, and expose it privately with Tailscale."
+description: "Deploy with Docker, or with `bun run serve` and systemd, watch a remote browser over noVNC, and expose it privately with Tailscale."
 order: 5
 ---
 
-Use `bun run serve` instead of `bun webui` on a server. It builds the production Web UI and serves it on port `4321` alongside the API on port `3000`.
+Run sc-gate-dl with [Docker](#docker), or directly on the host with the [install script](#install-script).
+
+Without Docker, use `bun run serve` instead of `bun webui` on a server. It builds the production Web UI and serves it on port `4321` alongside the API on port `3000`.
 
 ## Network access
 
 - **Auto-detected API host:** The Web UI listens on all interfaces and calls port `3000` on whatever host you opened it from (e.g. `http://192.168.1.50:4321` → `http://192.168.1.50:3000`). Set `PUBLIC_API_BASE_URL` if the API lives elsewhere.
 - **Cross-origin protection:** The API blocks `POST` requests from other browser origins (`403`). If you serve the Web UI behind a reverse proxy on another origin, add that origin to `SC_GATE_DL_ALLOWED_ORIGINS`. Non-browser clients without an `Origin` header are unaffected.
 
+## Docker
+
+The image for `amd64` and `arm64` holds everything the install script sets up: the API, the Web UI, ffmpeg, yt-dlp, Firefox, and the remote browser view. It has no CloakBrowser, whose license forbids redistributing it, so the first gate that needs a browser downloads it into the volume (about 200 MB, 700 MB unpacked).
+
+The API and Web UI have no login, the browser view is unencrypted, and ports that Docker publishes bypass firewalls such as `ufw`. Use the default ports only on a trusted network. On a server that is reachable from the internet, change the published address (see below) before you start the container.
+
+Download [`compose.yaml`](https://github.com/D3SOX/sc-gate-dl/blob/master/compose.yaml) into a new folder, choose a password for the remote browser view (only the first 8 characters count), and start it:
+
+```bash
+mkdir sc-gate-dl && cd sc-gate-dl
+curl -fsSLO https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/compose.yaml
+echo 'VNC_PASSWORD=CHANGE_ME' > .env
+docker compose up -d
+```
+
+Then open the Web UI at `http://SERVER:4321`, go to **Settings**, and sign in to SoundCloud. The sign-in window opens in the [browser view](#using-the-browser-view). Fill in the gate name, email, and comment there too.
+
+- **Data:** Logins, settings, history, and downloads are in the `data` volume, mounted at `/data`. Its `.env` holds what you save in **Settings**.
+- **Other settings:** Add [variables](/docs/configuration/) that **Settings** doesn't show under `environment` in `compose.yaml`. Variables set there override **Settings**.
+- **Music library:** To use [library jobs](/docs/api/#jobs), uncomment the two `/music` lines in `compose.yaml`. The folder must be writable for UID `1000`.
+- **Ports:** Keep the host ports `3000` and `4321`, because the Web UI calls the API on port `3000` of its own host. If you change `6080`, set `BROWSER_VIEW_URL` too.
+- **Published address:** For [Tailscale](#private-access-with-tailscale) or a reverse proxy running directly on the host, publish the ports as `127.0.0.1:3000:3000` and so on. A Tailscale container with bridge networking can't reach `127.0.0.1` of the host, so publish them on the address of Docker's bridge instead, usually `172.17.0.1:3000:3000`.
+
+Update to the newest image, which is rebuilt on every change and once a week for a current yt-dlp and Firefox:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+The Web UI's notice about new commits doesn't work in Docker, so pull now and then.
+
+Show the logs with `docker compose logs -f`.
+
 ## Remote headed browser with noVNC
+
+The Docker image already includes this.
 
 Run headed browsers on a headless Linux server using a virtual display (`Xvfb`), and control them from the Web UI over `noVNC`. You need this for signing in, OAuth consent, captchas, and manual gate steps.
 

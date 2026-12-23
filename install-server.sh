@@ -119,8 +119,8 @@ main() {
 	host=$(ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)
 	host=${host:-$(uname -n)}
 
-	# The API only starts with a SoundCloud login, so the first one runs here,
-	# in a browser on the virtual display that noVNC shows.
+	# Downloads need a SoundCloud login, so the first one runs here, in a
+	# browser on the virtual display that noVNC shows.
 	if ! has_login "$app_dir" "$bun"; then
 		step "Logging in to SoundCloud and Spotify"
 		printf 'Open http://%s:6080/vnc.html?autoconnect=true&resize=scale in a browser\n' "$host"
@@ -131,7 +131,7 @@ main() {
 		# bun start --login exits with 1 when SoundCloud is still not logged in.
 		if ! (cd "$app_dir" && env -u WAYLAND_DISPLAY DISPLAY=:99 XAUTHORITY="$xauthority" \
 			XDG_SESSION_TYPE=x11 OZONE_PLATFORM=x11 "$bun" start --login </dev/tty); then
-			fail "The SoundCloud login failed, so the API can't start. Run this script again to retry."
+			fail "The SoundCloud login failed. Run this script again to retry, or sign in under Settings in the Web UI."
 		fi
 		systemctl --user restart sc-gate-app.service
 	fi
@@ -241,8 +241,7 @@ set_env() {
 	fi
 }
 
-# True when .env holds the SoundCloud login the API needs to start, as the app
-# parses it.
+# True when .env holds a SoundCloud login, as the app parses it.
 has_login() {
 	(cd "$1" && env -u SC_CLIENT_ID -u SC_OAUTH_TOKEN -u SC_REFRESH_TOKEN "$2" -e \
 		"import { hasSoundcloudLogin } from './src/soundcloud'; process.exit(hasSoundcloudLogin() ? 0 : 1);")
