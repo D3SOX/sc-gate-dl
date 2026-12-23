@@ -2,7 +2,7 @@
 # and the Web UI. See https://sc-gate-dl.d3sox.me/docs/server/#docker
 
 # Nothing built here depends on the architecture, so it never runs emulated.
-FROM --platform=$BUILDPLATFORM docker.io/oven/bun:1.4.5-slim AS manifests
+FROM --platform=$BUILDPLATFORM docker.io/oven/bun:1.5.0-slim AS manifests
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY patches patches
@@ -25,7 +25,7 @@ RUN version=$(bun -p "require('./webui/package.json').dependencies['@novnc/novnc
 COPY . .
 RUN bun run build:webui
 
-FROM docker.io/oven/bun:1.4.5-slim
+FROM docker.io/oven/bun:1.5.0-slim
 LABEL org.opencontainers.image.source=https://github.com/D3SOX/sc-gate-dl
 LABEL org.opencontainers.image.licenses=AGPL-3.0-or-later
 
