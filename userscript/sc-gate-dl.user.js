@@ -2021,7 +2021,7 @@
 	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar { width: 10px; }
 	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-track { background: transparent; }
 	#${QUEUE_ID} .sc-gate-dl-queue-list::-webkit-scrollbar-thumb {
-		background: rgba(255, 255, 255, 0.3) content-box;
+		background: rgba(255, 255, 255, 0.4) content-box;
 		border: 2px solid transparent;
 		border-radius: 999px;
 	}
@@ -2029,7 +2029,7 @@
 }
 /* Firefox. Checks the thumb because Firefox 153 only knows ::-webkit-scrollbar. */
 @supports not selector(::-webkit-scrollbar-thumb) {
-	#${QUEUE_ID} .sc-gate-dl-queue-list { scrollbar-color: rgba(255, 255, 255, 0.3) transparent; }
+	#${QUEUE_ID} .sc-gate-dl-queue-list { scrollbar-color: rgba(255, 255, 255, 0.4) transparent; }
 }
 #${QUEUE_ID} .sc-gate-dl-queue-item {
 	display: flex;

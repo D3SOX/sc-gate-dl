@@ -14,6 +14,7 @@
 	--type-soft: #8888a0;
 	--rule: #5a5a70;
 	--hairline: #2a2a3a;
+	--scrollbar: #6e6e86; /* 3:1 on every surface */
 
 	/* Action and progress; focus */
 	--accent: #ff6b35;
@@ -139,7 +140,7 @@ a:where(:hover) {
 	}
 
 	::-webkit-scrollbar-thumb {
-		background: var(--rule) content-box;
+		background: var(--scrollbar) content-box;
 		border: 3px solid transparent;
 		border-radius: 999px;
 	}
@@ -153,7 +154,7 @@ a:where(:hover) {
 /* Firefox. Checks the thumb because Firefox 153 only knows ::-webkit-scrollbar. */
 @supports not selector(::-webkit-scrollbar-thumb) {
 	:root {
-		scrollbar-color: var(--rule) transparent;
+		scrollbar-color: var(--scrollbar) transparent;
 	}
 }
 
