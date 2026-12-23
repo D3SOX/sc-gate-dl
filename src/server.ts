@@ -27,6 +27,7 @@ import {
 import { DroploudDownloader } from './droploud';
 import { resolveGateIdentityEnv, setEnvValues } from './envFile';
 import { FangateDownloader } from './fangate';
+import { FeedSignInError, parseFeedQuery, readFeed } from './feed';
 import { findFirefox, firefoxDisabled } from './firefoxLogin';
 import { addGateFollows, type GateFollows } from './gateFollows';
 import { GaterushDownloader } from './gaterush';
@@ -46,6 +47,12 @@ import {
 import { JobQueue } from './jobQueue';
 import { jobStore } from './jobStore';
 import { libraryDirFromEnv, moveIntoLibrary } from './libraryDestination';
+import {
+	checkManagedLogin,
+	forgetManagedLogin,
+	MANAGED_NOT_SIGNED_IN,
+	managedLogin,
+} from './managedAccount';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
 import {
@@ -76,6 +83,11 @@ import {
 	soundcloudSessionFromFirefox,
 } from './soundcloudLogin';
 import { StillhypeDownloader } from './stillhype';
+import {
+	type StreamCredentials,
+	TrackStreamError,
+	TrackStreams,
+} from './trackStream';
 import {
 	type BrowserMode,
 	type GateConfig,
@@ -164,6 +176,8 @@ let lastSignIn: {
 let loginStates: {
 	soundcloud: Awaited<ReturnType<typeof checkSoundcloudLogin>>;
 	spotify: Awaited<ReturnType<typeof checkSpotifyCookies>>;
+	feed: Awaited<ReturnType<typeof checkManagedLogin>>['state'];
+	feedAccount: string | null;
 } | null = null;
 
 /**
@@ -179,6 +193,25 @@ function getSoundcloudClient(): SoundcloudClient {
 	if (!soundcloudClient) throw new Error(NOT_SIGNED_IN);
 	return soundcloudClient;
 }
+
+/**
+ * Streams play with the user's own account, which may hear more than others,
+ * and otherwise like for a visitor. Never with the gate account.
+ */
+async function streamCredentials(): Promise<StreamCredentials> {
+	const login = managedLogin();
+	if (login) {
+		try {
+			return { clientId: login.clientId, token: await login.accessToken() };
+		} catch (error) {
+			console.warn('Streaming without your account:', errorText(error));
+		}
+	}
+	const clientId = login?.clientId ?? process.env.SC_CLIENT_ID;
+	if (!clientId) throw new TrackStreamError(NOT_SIGNED_IN);
+	return { clientId, token: null };
+}
+const trackStreams = new TrackStreams(streamCredentials);
 
 const downloadHistory = new DownloadHistory();
 const audioProcessor = new AudioProcessor(
@@ -1127,6 +1160,30 @@ function wrapRoutes<Path extends string>(
 	return wrapped as Bun.Serve.Routes<undefined, Path>;
 }
 
+async function streamTrack(req: Request): Promise<Response> {
+	const requested = new URL(req.url).searchParams.get('url')?.trim();
+	if (!requested || validateSoundcloudUrl(requested) !== true) {
+		return jsonResponse(
+			{ error: 'url must be a SoundCloud track link' },
+			{ status: 400 },
+		);
+	}
+	// A paused player reads nothing for longer than idleTimeout allows.
+	server.timeout(req, 0);
+	try {
+		const response = await trackStreams.respond(requested, req);
+		for (const [name, value] of Object.entries(corsHeaders())) {
+			response.headers.set(name, value);
+		}
+		return response;
+	} catch (error) {
+		return jsonResponse(
+			{ error: errorText(error) },
+			{ status: error instanceof TrackStreamError ? error.status : 502 },
+		);
+	}
+}
+
 async function setJobGateUrl(
 	req: Request & { params: { id: string } },
 ): Promise<Response> {
@@ -1203,6 +1260,8 @@ const server = Bun.serve({
 				search: true,
 				libraryDestination: LIBRARY_DIR !== null,
 				reviewTags: REVIEW_TAGS,
+				stream: true,
+				feed: managedLogin() !== null,
 				signInWarning:
 					firefoxDisabled() || findFirefox() ? null : FIREFOX_MISSING_WARNING,
 			}),
@@ -1293,14 +1352,20 @@ const server = Bun.serve({
 		},
 
 		'/api/logins': {
-			GET: async () => {
+			GET: webUiOnly(async () => {
 				// While a sign-in is open the Web UI polls; keep SoundCloud out of it.
 				if (!signingIn || !loginStates) {
-					const [soundcloud, spotify] = await Promise.all([
+					const [soundcloud, spotify, feed] = await Promise.all([
 						checkSoundcloudLogin(),
 						checkSpotifyCookies(),
+						checkManagedLogin(),
 					]);
-					loginStates = { soundcloud, spotify };
+					loginStates = {
+						soundcloud,
+						spotify,
+						feed: feed.state,
+						feedAccount: feed.username,
+					};
 				}
 				return jsonResponse({
 					...loginStates,
@@ -1309,7 +1374,7 @@ const server = Bun.serve({
 					warning:
 						firefoxDisabled() || findFirefox() ? null : FIREFOX_MISSING_WARNING,
 				});
-			},
+			}),
 		},
 
 		'/api/logins/:provider': {
@@ -1317,7 +1382,11 @@ const server = Bun.serve({
 			// outlast a request, so the Web UI polls GET /api/logins.
 			POST: webUiOnly(async (req) => {
 				const provider = req.params.provider;
-				if (provider !== 'soundcloud' && provider !== 'spotify') {
+				if (
+					provider !== 'soundcloud' &&
+					provider !== 'feed' &&
+					provider !== 'spotify'
+				) {
 					return jsonResponse({ error: 'Unknown account' }, { status: 404 });
 				}
 				if (signingIn || loginsInitializing) {
@@ -1344,6 +1413,7 @@ const server = Bun.serve({
 						if (ok && provider === 'soundcloud') {
 							soundcloudClient = new SoundcloudClient();
 						}
+						if (ok && provider === 'feed') trackStreams.forget();
 						lastSignIn = {
 							provider,
 							ok,
@@ -1361,6 +1431,53 @@ const server = Bun.serve({
 					});
 				return jsonResponse({ started: true }, { status: 202 });
 			}),
+			// Only the user's own account; gates cannot run without the others.
+			DELETE: webUiOnly(async (req) => {
+				if (req.params.provider !== 'feed') {
+					return jsonResponse({ error: 'Unknown account' }, { status: 404 });
+				}
+				if (signingIn === 'feed') {
+					return jsonResponse(
+						{ error: 'Finish the sign-in that is already open first.' },
+						{ status: 409 },
+					);
+				}
+				await forgetManagedLogin();
+				trackStreams.forget();
+				loginStates = null;
+				return jsonResponse({ success: true });
+			}),
+		},
+
+		/** The feed of the user's own account. */
+		'/api/feed': {
+			GET: webUiOnly(async (req) => {
+				const query = parseFeedQuery(new URL(req.url).searchParams);
+				if (typeof query === 'string') {
+					return jsonResponse({ error: query }, { status: 400 });
+				}
+				const login = managedLogin();
+				if (!login) {
+					return jsonResponse(
+						{ error: MANAGED_NOT_SIGNED_IN },
+						{ status: 409 },
+					);
+				}
+				try {
+					return jsonResponse(await readFeed(login, query));
+				} catch (error) {
+					return jsonResponse(
+						{ error: `Could not load the feed: ${errorText(error)}` },
+						{ status: error instanceof FeedSignInError ? 401 : 502 },
+					);
+				}
+			}),
+		},
+
+		/** A track's audio as one MP4 file that players can seek in. */
+		'/api/stream': {
+			GET: streamTrack,
+			HEAD: streamTrack,
 		},
 
 		'/api/search': {

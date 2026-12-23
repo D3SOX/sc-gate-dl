@@ -77,6 +77,7 @@ describe('toSearchResult', () => {
 			durationMs: 245_000,
 			genre: 'House',
 			source: 'none',
+			playback: 'none',
 		});
 	});
 

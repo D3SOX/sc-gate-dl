@@ -20,6 +20,7 @@ function result(id: number): SearchResult {
 		durationMs: 1000,
 		genre: null,
 		source: 'none',
+		playback: 'full',
 	};
 }
 

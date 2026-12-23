@@ -5,6 +5,7 @@ import type {
 } from 'soundcloud.ts';
 import type { SoundcloudClient } from './soundcloud';
 import { isSoundcloudDownloadEnabled } from './soundcloudDownload';
+import { trackPlayback } from './trackStream';
 import type {
 	PlaylistResponse,
 	SearchResponse,
@@ -42,7 +43,10 @@ export function parseSearchQuery(
 	return { q, limit, offset };
 }
 
-function parseCount(value: string | null, fallback: number): number | null {
+export function parseCount(
+	value: string | null,
+	fallback: number,
+): number | null {
 	if (value === null || value === '') return fallback;
 	return /^\d+$/.test(value) ? Number(value) : null;
 }
@@ -68,6 +72,7 @@ export function toSearchResult(track: SoundcloudTrack): SearchResult {
 		durationMs: track.full_duration || track.duration,
 		genre: track.genre || null,
 		source: searchSource(track),
+		playback: trackPlayback(track),
 	};
 }
 

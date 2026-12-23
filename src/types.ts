@@ -62,6 +62,9 @@ export function isJobDestination(value: unknown): value is JobDestination {
  */
 export type SearchSource = 'download' | 'gate' | 'none';
 
+/** What `/api/stream` plays: the track, a 30-second preview, or nothing. */
+export type TrackPlayback = 'full' | 'preview' | 'none';
+
 export interface SearchResult {
 	id: number;
 	url: string;
@@ -72,11 +75,25 @@ export interface SearchResult {
 	durationMs: number;
 	genre: string | null;
 	source: SearchSource;
+	playback: TrackPlayback;
 }
 
 export interface SearchResponse {
 	results: SearchResult[];
 	nextOffset: number | null;
+}
+
+/** A track of the feed and why it is there. */
+export interface FeedItem extends SearchResult {
+	postedAt: string | null;
+	/** Who reposted it; null when its own uploader posted it. */
+	repostedBy: string | null;
+}
+
+/** `GET /api/feed` */
+export interface FeedResponse {
+	results: FeedItem[];
+	nextCursor: string | null;
 }
 
 /** `GET /api/playlist`: a SoundCloud playlist or album and its tracks. */

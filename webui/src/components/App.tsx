@@ -66,6 +66,7 @@ import { SettingsDialog } from './SettingsDialog';
 import {
 	type CleanupResult,
 	cleanupSummary,
+	LOGIN_NAMES,
 	type LoginProvider,
 	type Logins,
 } from './serverTools';
@@ -1715,7 +1716,7 @@ export default function App() {
 
 	/** Starts a sign-in on the server and waits until it ends. */
 	const signIn = async (provider: LoginProvider) => {
-		const name = provider === 'soundcloud' ? 'SoundCloud' : 'Spotify';
+		const name = LOGIN_NAMES[provider];
 		setSettingsOpen(false);
 		if (browserViewUrl) setBrowserViewOpen(true);
 		const toastId = toast.loading(`Signing in to ${name}`, {

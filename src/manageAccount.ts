@@ -1,22 +1,24 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { runGuidedLogin } from './guidedLogin';
+import { managedLogin } from './managedAccount';
 import { SoundcloudClient } from './soundcloud.ts';
 
-const clientId = process.env.MANAGED_SC_CLIENT_ID;
-const oauthToken = process.env.MANAGED_SC_OAUTH_TOKEN;
-
-if (!clientId || !oauthToken) {
-	throw new Error(
-		'MANAGED_SC_CLIENT_ID and MANAGED_SC_OAUTH_TOKEN are required. Please set them in your .env file.',
-	);
+if (process.argv.includes('--login')) {
+	const done = await runGuidedLogin(['feed']);
+	if (done.length === 0) process.exit(1);
+	console.log('Restart a running sc-gate-dl server to use this account.');
 }
 
-const client = new SoundcloudClient({
-	credentials: {
-		clientId,
-		oauthToken,
-	},
-});
+const login = managedLogin();
+if (!login) {
+	console.error(
+		'Your own SoundCloud account is not signed in. Run `bun manage-acc --login`.',
+	);
+	process.exit(1);
+}
+
+const client = new SoundcloudClient({ credentials: login });
 
 const exportData = await client.exportManagedAccountData();
 const me = exportData.me;
@@ -46,7 +48,6 @@ await Promise.all([
 	),
 	writeJson(join(exportDir, 'summary.json'), {
 		exportedAt: new Date().toISOString(),
-		credentialsSource: 'MANAGED_SC_CLIENT_ID / MANAGED_SC_OAUTH_TOKEN',
 		account: {
 			id: getString(me.id),
 			username: getString(me.username),

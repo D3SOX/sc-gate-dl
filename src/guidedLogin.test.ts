@@ -282,7 +282,7 @@ describe('client id after a Firefox sign-in', () => {
 			refreshToken: 'r',
 			accessToken: null,
 		});
-		expect(logs.join('\n')).toContain("from the gate browser's sign-in");
+		expect(logs.join('\n')).toContain('Could not read');
 	});
 
 	/** A gate browser whose sign-in page requests the SoundCloud API. */
