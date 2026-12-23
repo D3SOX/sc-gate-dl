@@ -7,12 +7,21 @@ import type {
 
 export type SoundcloudLogin = 'valid' | 'missing' | 'invalid' | 'unverifiable';
 export type SpotifyLogin = 'present' | 'missing' | 'invalid' | 'expired';
-export type LoginProvider = 'soundcloud' | 'spotify';
+export type LoginProvider = 'soundcloud' | 'feed' | 'spotify';
+
+export const LOGIN_NAMES: Record<LoginProvider, string> = {
+	soundcloud: 'SoundCloud',
+	feed: 'SoundCloud feed',
+	spotify: 'Spotify',
+};
 
 /** `GET /api/logins`. */
 export interface Logins {
 	soundcloud: SoundcloudLogin;
 	spotify: SpotifyLogin;
+	/** The user's own SoundCloud account and its name. */
+	feed: SoundcloudLogin;
+	feedAccount: string | null;
 	signingIn: LoginProvider | null;
 	last: { provider: LoginProvider; ok: boolean; message: string } | null;
 	warning: string | null;

@@ -1,9 +1,10 @@
-import { LogIn, Save } from 'lucide-react';
+import { LogIn, LogOut, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { SettingField, SettingValue } from '../../../src/types';
 import {
 	draftFromValues,
+	LOGIN_NAMES,
 	type LoginProvider,
 	type Logins,
 	loginView,
@@ -24,15 +25,17 @@ const GROUPS: { id: SettingField['group']; title: string; hint?: string }[] = [
 	{ id: 'history', title: 'History' },
 ];
 
-const PROVIDERS: { id: LoginProvider; name: string; hint: string }[] = [
+const PROVIDERS: { id: LoginProvider; hint: string }[] = [
 	{
 		id: 'soundcloud',
-		name: 'SoundCloud',
-		hint: 'Track lookups, search, and the follows, likes and reposts gates ask for.',
+		hint: 'Track lookups, search, and the follows, likes and reposts gates ask for. Use a throwaway account.',
+	},
+	{
+		id: 'feed',
+		hint: 'Your own account, whose feed clients such as Nevumi show. Only read, never used for gates.',
 	},
 	{
 		id: 'spotify',
-		name: 'Spotify',
 		hint: 'Gates that ask you to follow or save on Spotify.',
 	},
 ];
@@ -65,6 +68,7 @@ export function SettingsDialog({
 	const [logins, setLogins] = useState<Logins | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
+	const [signingOut, setSigningOut] = useState(false);
 
 	useEffect(() => {
 		if (!open) return;
@@ -108,6 +112,29 @@ export function SettingsDialog({
 			cancelled = true;
 		};
 	}, [open, apiBase]);
+
+	const signOut = async (provider: LoginProvider) => {
+		setSigningOut(true);
+		try {
+			const response = await fetch(`${apiBase}/api/logins/${provider}`, {
+				method: 'DELETE',
+			});
+			if (!response.ok) {
+				throw new Error(await readError(response, 'Check the server log.'));
+			}
+			setLogins(
+				(current) =>
+					current && { ...current, feed: 'missing', feedAccount: null },
+			);
+			toast.success(`Signed out of ${LOGIN_NAMES[provider]}`);
+		} catch (error) {
+			toast.error(`Could not sign out of ${LOGIN_NAMES[provider]}`, {
+				description: error instanceof Error ? error.message : undefined,
+			});
+		} finally {
+			setSigningOut(false);
+		}
+	};
 
 	const changes = fields ? settingChanges(fields, values, draft) : {};
 	const changed = Object.keys(changes).length > 0;
@@ -178,31 +205,47 @@ export function SettingsDialog({
 					Accounts
 				</h3>
 				<ul className="account-list">
-					{PROVIDERS.map(({ id, name, hint }) => {
+					{PROVIDERS.map(({ id, hint }) => {
 						const state = logins ? loginView(logins[id]) : null;
-						const busy = signingIn !== null || logins?.signingIn != null;
+						const account = id === 'feed' ? logins?.feedAccount : null;
+						const busy =
+							signingOut || signingIn !== null || logins?.signingIn != null;
 						return (
 							<li key={id} className="account">
 								<span className="account-info">
-									<span className="account-name">{name}</span>
+									<span className="account-name">{LOGIN_NAMES[id]}</span>
 									<span
 										className={`account-state${state ? (state.ok ? ' is-ok' : ' is-bad') : ''}`}
 									>
 										{signingIn === id || logins?.signingIn === id
 											? 'Signing in…'
 											: (state?.label ?? 'Checking…')}
+										{state?.ok && account ? ` as ${account}` : ''}
 									</span>
 									<span className="field-hint">{hint}</span>
 								</span>
-								<button
-									type="button"
-									className="btn-secondary btn-small"
-									disabled={busy || !logins}
-									onClick={() => onSignIn(id)}
-								>
-									<LogIn />
-									{state?.ok ? 'Sign in again' : 'Sign in'}
-								</button>
+								<span className="account-actions">
+									<button
+										type="button"
+										className="btn-secondary btn-small"
+										disabled={busy || !logins}
+										onClick={() => onSignIn(id)}
+									>
+										<LogIn />
+										{state?.ok ? 'Sign in again' : 'Sign in'}
+									</button>
+									{id === 'feed' && logins && logins.feed !== 'missing' ? (
+										<button
+											type="button"
+											className="btn-secondary btn-small"
+											disabled={busy}
+											onClick={() => void signOut(id)}
+										>
+											<LogOut />
+											Sign out
+										</button>
+									) : null}
+								</span>
 							</li>
 						);
 					})}

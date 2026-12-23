@@ -4,6 +4,7 @@ import { loadCookies } from './utils';
 
 const TOKEN_URL = 'https://secure.soundcloud.com/oauth/token';
 export const SOUNDCLOUD_TOKEN_FILE = 'soundcloud-token.json';
+const LOGIN_HINT = 'Log in again with `bun start --login`.';
 /** Refresh an hour early so a long cleanup never runs into the expiry. */
 const REFRESH_MARGIN_MS = 60 * 60_000;
 
@@ -19,16 +20,19 @@ export interface SoundcloudTokenRefresherOptions {
 	refreshToken: string;
 	accessToken?: string;
 	file?: string;
+	/** How to sign in again, for the error when SoundCloud rejects the login. */
+	loginHint?: string;
 	fetch?: (input: string, init: RequestInit) => Promise<Response>;
 	now?: () => number;
 }
 
 /** A refresh SoundCloud answered with an error status. */
 export class SoundcloudTokenRefreshError extends Error {
-	constructor(readonly status: number) {
-		super(
-			`SoundCloud token refresh failed with HTTP ${status}. Log in again with \`bun start --login\`.`,
-		);
+	constructor(
+		readonly status: number,
+		loginHint = LOGIN_HINT,
+	) {
+		super(`SoundCloud token refresh failed with HTTP ${status}. ${loginHint}`);
 		this.name = 'SoundcloudTokenRefreshError';
 	}
 }
@@ -101,13 +105,19 @@ export class SoundcloudTokenRefresher {
 			// its successor in the meantime; try that one once.
 			const latest = await this.load();
 			if (latest.refreshToken === this.tokens.refreshToken) {
-				throw new SoundcloudTokenRefreshError(response.status);
+				throw new SoundcloudTokenRefreshError(
+					response.status,
+					this.options.loginHint,
+				);
 			}
 			this.tokens = latest;
 			if (this.isFresh(latest.accessToken)) return latest.accessToken;
 			response = await this.requestRefresh(latest.refreshToken);
 			if (!response.ok) {
-				throw new SoundcloudTokenRefreshError(response.status);
+				throw new SoundcloudTokenRefreshError(
+					response.status,
+					this.options.loginHint,
+				);
 			}
 		}
 		const body = (await response.json()) as {
@@ -184,28 +194,97 @@ export class SoundcloudTokenRefresher {
 
 /**
  * Shared so every user in this process rotates the same `.env` login. A new
- * login (`bun start --login`) changes the seed and gets a new refresher.
+ * login (`bun start --login`) changes the seed and gets a new refresher. Each
+ * account's login has its own token file.
  */
-let envRefresher: { key: string; refresher: SoundcloudTokenRefresher } | null =
-	null;
+const envRefreshers = new Map<
+	string,
+	{ key: string; refresher: SoundcloudTokenRefresher }
+>();
 
 export function envSoundcloudTokenRefresher(
 	clientId: string,
 	refreshToken: string,
 	accessToken?: string,
+	{
+		file = SOUNDCLOUD_TOKEN_FILE,
+		loginHint,
+	}: Pick<SoundcloudTokenRefresherOptions, 'file' | 'loginHint'> = {},
 ): SoundcloudTokenRefresher {
 	const key = `${clientId}\n${refreshToken}`;
-	if (envRefresher?.key !== key) {
-		envRefresher = {
-			key,
-			refresher: new SoundcloudTokenRefresher({
-				clientId,
-				refreshToken,
-				accessToken,
-			}),
-		};
+	const current = envRefreshers.get(file);
+	if (current?.key === key) return current.refresher;
+	const refresher = new SoundcloudTokenRefresher({
+		clientId,
+		refreshToken,
+		accessToken,
+		file,
+		loginHint,
+	});
+	envRefreshers.set(file, { key, refresher });
+	return refresher;
+}
+
+export interface SoundcloudLoginCheck {
+	state: 'valid' | 'invalid' | 'unverifiable';
+	/** The account's name, when SoundCloud answered. */
+	username: string | null;
+}
+
+/**
+ * Renews the login when needed and reads `/me` once. Only a rejection counts
+ * as invalid; network errors, rate limits and server errors are unverifiable.
+ */
+export async function checkSoundcloudAccess(
+	clientId: string,
+	accessToken: () => Promise<string>,
+	request: (input: string, init: RequestInit) => Promise<Response> = fetch,
+): Promise<SoundcloudLoginCheck> {
+	const answer = (
+		state: SoundcloudLoginCheck['state'],
+		username: string | null = null,
+	) => ({ state, username });
+	let token: string;
+	try {
+		token = await accessToken();
+	} catch (error) {
+		return answer(
+			error instanceof SoundcloudTokenRefreshError &&
+				[400, 401, 403].includes(error.status)
+				? 'invalid'
+				: 'unverifiable',
+		);
 	}
-	return envRefresher.refresher;
+	try {
+		const response = await request(
+			`https://api-v2.soundcloud.com/me?${new URLSearchParams({ client_id: clientId })}`,
+			{
+				headers: {
+					Origin: 'https://soundcloud.com',
+					Referer: 'https://soundcloud.com/',
+					Authorization: `OAuth ${token}`,
+				},
+				signal: AbortSignal.timeout(15_000),
+			},
+		);
+		if (response.ok) {
+			const me = (await response.json().catch(() => null)) as {
+				username?: unknown;
+			} | null;
+			return answer(
+				'valid',
+				typeof me?.username === 'string' ? me.username : null,
+			);
+		}
+		await response.body?.cancel();
+		return answer(
+			response.status === 401 || response.status === 403
+				? 'invalid'
+				: 'unverifiable',
+		);
+	} catch {
+		return answer('unverifiable');
+	}
 }
 
 /**

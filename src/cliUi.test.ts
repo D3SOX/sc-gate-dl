@@ -109,6 +109,7 @@ describe('searchResultLabel', () => {
 		durationMs: 187_000,
 		genre: null,
 		source: 'gate',
+		playback: 'full',
 	};
 
 	test('shows the badge, title, artist and duration', () => {

@@ -7,8 +7,8 @@ import Soundcloud, {
 } from 'soundcloud.ts';
 import { chromeCurl } from './chromeCurl';
 import {
+	checkSoundcloudAccess,
 	envSoundcloudTokenRefresher,
-	SoundcloudTokenRefreshError,
 	type SoundcloudTokenRefresher,
 } from './soundcloudAuth';
 import { SoundcloudReadQueue } from './soundcloudReadQueue';
@@ -39,7 +39,9 @@ const GATE_PROVIDER_LABELS: Record<GateProvider, string> = {
 
 interface SoundcloudCredentials {
 	clientId: string;
-	oauthToken: string;
+	oauthToken?: string;
+	/** Renews the token; without it the client uses [oauthToken] as it is. */
+	tokenRefresher?: SoundcloudTokenRefresher;
 }
 
 interface SoundcloudClientOptions {
@@ -121,65 +123,44 @@ export class SoundcloudClient {
 	private readonly clientId: string;
 	private readonly readQueue: SoundcloudReadQueue;
 	private readonly tokenRefresher?: SoundcloudTokenRefresher;
+	/** Uses the gate login from `.env`, not explicit credentials. */
+	private readonly envLogin: boolean;
 
 	constructor(options?: SoundcloudClientOptions) {
 		this.readQueue = options?.readQueue ?? new SoundcloudReadQueue();
-		const clientId = options?.credentials?.clientId ?? process.env.SC_CLIENT_ID;
-		const oauthToken =
-			options?.credentials?.oauthToken ?? process.env.SC_OAUTH_TOKEN;
-		const refreshToken = options?.credentials
+		const credentials = options?.credentials;
+		const clientId = credentials?.clientId ?? process.env.SC_CLIENT_ID;
+		const oauthToken = credentials
+			? credentials.oauthToken
+			: process.env.SC_OAUTH_TOKEN;
+		const refreshToken = credentials
 			? undefined
 			: process.env.SC_REFRESH_TOKEN?.trim();
 
-		if (!clientId || (!oauthToken && !refreshToken)) {
+		if (
+			!clientId ||
+			(!oauthToken && !refreshToken && !credentials?.tokenRefresher)
+		) {
 			throw new Error(
 				'SC_CLIENT_ID and SC_REFRESH_TOKEN or SC_OAUTH_TOKEN are required. Please set them in your .env file.',
 			);
 		}
 
 		this.clientId = clientId;
+		this.envLogin = !credentials;
 		this.soundcloud = new Soundcloud(clientId, oauthToken);
-		if (refreshToken) {
-			this.tokenRefresher = envSoundcloudTokenRefresher(
-				clientId,
-				refreshToken,
-				oauthToken,
-			);
-		}
+		this.tokenRefresher = refreshToken
+			? envSoundcloudTokenRefresher(clientId, refreshToken, oauthToken)
+			: credentials?.tokenRefresher;
 	}
 
-	/**
-	 * Start check: renews the login when needed and reads `/me` once. Only a
-	 * rejection counts as invalid; network errors, rate limits and server errors
-	 * are unverifiable.
-	 */
+	/** Start check; see `checkSoundcloudAccess`. */
 	async checkLogin(): Promise<Exclude<SoundcloudLoginState, 'missing'>> {
-		try {
+		const { state } = await checkSoundcloudAccess(this.clientId, async () => {
 			await this.refreshLogin();
-		} catch (error) {
-			return error instanceof SoundcloudTokenRefreshError &&
-				[400, 401, 403].includes(error.status)
-				? 'invalid'
-				: 'unverifiable';
-		}
-		try {
-			const url = new URL('https://api-v2.soundcloud.com/me');
-			url.searchParams.set('client_id', this.clientId);
-			const response = await fetch(url, {
-				headers: {
-					...this.soundcloud.api.headers,
-					Authorization: `OAuth ${this.soundcloud.api.oauthToken ?? ''}`,
-				},
-				signal: AbortSignal.timeout(15_000),
-			});
-			await response.body?.cancel();
-			if (response.ok) return 'valid';
-			return response.status === 401 || response.status === 403
-				? 'invalid'
-				: 'unverifiable';
-		} catch {
-			return 'unverifiable';
-		}
+			return this.soundcloud.api.oauthToken ?? '';
+		});
+		return state;
 	}
 
 	/** Swaps in a renewed access token before calls that need the account. */
@@ -189,7 +170,7 @@ export class SoundcloudClient {
 		if (token === this.soundcloud.api.oauthToken) return;
 		// soundcloud.ts keeps the token in static fields, so rebuild the client.
 		this.soundcloud = new Soundcloud(this.clientId, token);
-		process.env.SC_OAUTH_TOKEN = token;
+		if (this.envLogin) process.env.SC_OAUTH_TOKEN = token;
 	}
 
 	/**

@@ -58,6 +58,7 @@ Logins are saved to:
 | --- | --- |
 | `.env` | `SC_CLIENT_ID`, `SC_REFRESH_TOKEN`, and `SC_OAUTH_TOKEN` |
 | `soundcloud-token.json` | Active SoundCloud tokens (renewed automatically) |
+| `soundcloud-managed-token.json` | The same for [your own account](/docs/usage/#your-own-account), if you sign in to it |
 | `soundcloud-cookies.json` | SoundCloud cookies for the gate browser and `yt-dlp` |
 | `spotify-cookies.json` | Spotify cookies |
 
@@ -69,7 +70,7 @@ Good to know:
 
 ### Logging in manually
 
-Only needed if guided login doesn't work for you, or for the separate account used by [`bun manage-acc`](/docs/usage/#exporting-a-second-account).
+Only needed if guided login doesn't work for you. The `SC_` values below are the gate account's; [your own account](/docs/usage/#your-own-account) uses the same ones with `MANAGED_SC_`.
 
 <details>
 <summary>SoundCloud API credentials</summary>

@@ -10,6 +10,7 @@ import {
 	firefoxDisabled,
 	removeTemporaryProfile,
 } from './firefoxLogin';
+import { saveManagedSession } from './managedAccount';
 import {
 	hasSoundcloudLogin,
 	SoundcloudClient,
@@ -25,11 +26,13 @@ import {
 import { SPOTIFY_COOKIES_FILE } from './spotifyAuth';
 import { timeout, writeBrowserCookies } from './utils';
 
-export type LoginProvider = 'soundcloud' | 'spotify';
+/** `feed` is the user's own SoundCloud account; see `managedAccount.ts`. */
+export type LoginProvider = 'soundcloud' | 'feed' | 'spotify';
 export type SpotifyLoginState = 'present' | 'missing' | 'invalid' | 'expired';
 
 const LABELS: Record<LoginProvider, string> = {
 	soundcloud: 'SoundCloud',
+	feed: 'Feed',
 	spotify: 'Spotify',
 };
 const LOGIN_HINT = 'Run `bun start --login` to log in.';
@@ -202,7 +205,6 @@ export async function captureWithFirefox(
 	clientIdLookup: () => Promise<string> = fetchSoundcloudClientId,
 	log: (line: string) => void = console.log,
 ): Promise<CapturedSoundcloudLogin> {
-	log('This first sign-in is the login for the API.');
 	// Looked up meanwhile; a failure must not cost the sign-in.
 	const clientId = clientIdLookup().catch(() => null);
 	const cookies = await signIn(firefox);
@@ -210,9 +212,7 @@ export async function captureWithFirefox(
 	if (!tokens) throw new Error('The SoundCloud login was lost before saving.');
 	const session = { ...tokens, clientId: await clientId };
 	if (!session.clientId) {
-		log(
-			"Could not read SoundCloud's client id from soundcloud.com; it is taken from the gate browser's sign-in instead.",
-		);
+		log("Could not read SoundCloud's client id from soundcloud.com.");
 	}
 	return { session, signInCookies: pickSoundcloudSignInCookies(cookies) };
 }
@@ -234,9 +234,7 @@ export async function captureWithCloakBrowser(
 			await page.goto('https://soundcloud.com/signin', {
 				waitUntil: 'domcontentloaded',
 			});
-			console.log(
-				'Sign in to SoundCloud in the new browser window (login for the API)...',
-			);
+			console.log('Sign in to SoundCloud in the new browser window...');
 			const context = browser.defaultBrowserContext();
 			const deadline = Date.now() + 10 * 60_000;
 			const hintIfBlocked = soundcloudBlockHint(page);
@@ -297,6 +295,7 @@ export async function loginToSoundcloud(
 		options: { signInCookies: CookieData[] },
 	) => Promise<void> = signInToSoundcloud,
 ): Promise<SoundcloudSession> {
+	console.log('This first sign-in is the login for the API.');
 	const { session, signInCookies } = await captureApiLogin();
 	console.log('Now the gate browser takes over that SoundCloud session...');
 	const browser = await gateBrowser();
@@ -324,6 +323,22 @@ export async function loginToSoundcloud(
 		throw new Error(
 			'Could not read the SoundCloud client id. Run `bun start --login` again.',
 		);
+	}
+	return { ...session, clientId };
+}
+
+/**
+ * The user's own account signs in in a throwaway profile only, so no gate
+ * browser ever holds its session.
+ */
+export async function loginToManagedAccount(
+	captureApiLogin: () => Promise<CapturedSoundcloudLogin> = captureSoundcloudApiLogin,
+): Promise<SoundcloudSession> {
+	const { session } = await captureApiLogin();
+	// Every web login uses the same client id.
+	const clientId = session.clientId ?? process.env.SC_CLIENT_ID;
+	if (!clientId) {
+		throw new Error('Could not read the SoundCloud client id. Try again.');
 	}
 	return { ...session, clientId };
 }
@@ -388,6 +403,7 @@ export interface GuidedLoginOptions {
 	soundcloud?: (
 		gateBrowser: () => Promise<Browser>,
 	) => Promise<SoundcloudSession>;
+	feed?: () => Promise<SoundcloudSession>;
 	spotify?: (browser: Browser) => Promise<void>;
 	envPath?: string;
 	env?: Partial<Record<string, string>>;
@@ -406,6 +422,7 @@ export async function runGuidedLogin(
 		openBrowser = () =>
 			launchAppBrowser({ headless: false, userDataDir: './browser-data' }),
 		soundcloud = loginToSoundcloud,
+		feed = loginToManagedAccount,
 		spotify = loginToSpotify,
 		envPath = '.env',
 		env = process.env,
@@ -431,6 +448,9 @@ export async function runGuidedLogin(
 					log(
 						`✓ SoundCloud: saved the login to ${envPath}. Restart a running sc-gate-dl server to use it.`,
 					);
+				} else if (provider === 'feed') {
+					await saveManagedSession(await feed(), envPath, env);
+					log(`✓ Your own SoundCloud account: saved the login to ${envPath}.`);
 				} else {
 					await spotify(await gateBrowser());
 					log(`✓ Spotify: saved the login to ${SPOTIFY_COOKIES_FILE}.`);

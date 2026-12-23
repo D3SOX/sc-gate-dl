@@ -1,6 +1,6 @@
 ---
 title: HTTP API
-description: "HTTP and SSE endpoints for download jobs, tag review, SoundCloud search, and artwork, used by clients like Nevumi."
+description: "HTTP and SSE endpoints for download jobs, tag review, SoundCloud search, feed, streaming, and artwork, used by clients like Nevumi."
 order: 6
 ---
 
@@ -67,9 +67,14 @@ Submit tags with `POST /api/job/:id/metadata`:
 
 ## Search and artwork
 
-- **`GET /api/search?q=…&limit=…&offset=…`:** Searches SoundCloud, or resolves a track/share link (`on.soundcloud.com`) or playlist/album link. Each item has a `source` hint: `download`, `gate`, or `none` (tracks marked `none` may still hide a gate behind a short link).
+- **`GET /api/search?q=…&limit=…&offset=…`:** Searches SoundCloud, or resolves a track/share link (`on.soundcloud.com`) or playlist/album link. Each item has a `source` hint: `download`, `gate`, or `none` (tracks marked `none` may still hide a gate behind a short link), and a `playback` hint: `full`, `preview` (30 seconds), or `none`.
 - **`GET /api/playlist?url=…`:** Returns playlist metadata (`title`, `url`, `uploader`, `trackCount`) and playable `results` in search format. (`POST /api/job` returns `400` with `playlistUrl` for playlists.)
 - **`GET /api/artwork?url=…`:** Proxies cover images from SoundCloud's CDN so clients never contact SoundCloud directly.
+
+## Feed and streaming
+
+- **`GET /api/feed?limit=…&cursor=…`:** The feed of [your own account](/docs/usage/#your-own-account), newest first. Each item has the search fields plus `postedAt` and `repostedBy` (`null` when the uploader posted it). Playlists and ads are left out. Pass `nextCursor` as `cursor` for the next page. Answers `409` until you sign in, and `401` once SoundCloud no longer accepts the sign-in; `feed` in `GET /api/capabilities` says whether you are.
+- **`GET /api/stream?url=…`:** A track's audio as one AAC MP4 file with range support, so any player can play it and seek without contacting SoundCloud. It plays with your own account when you are signed in, and otherwise as a visitor. Answers `409` for tracks SoundCloud blocks or only offers with copy protection.
 
 ## Endpoints
 
@@ -78,6 +83,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 | `GET /api/capabilities` | Available browser modes, `BROWSER_VIEW_URL`, library/tag-review flags, and Firefox status |
 | `GET /api/version` | Current `commit`, `latestCommit` on `origin`, and `outdated` flag |
 | `GET /api/search`, `GET /api/playlist`, `GET /api/artwork` | [Search, playlists, and artwork](#search-and-artwork) |
+| `GET /api/feed`, `GET /api/stream` | [Feed and streaming](#feed-and-streaming) |
 | `POST /api/job` | Create a job |
 | `GET /api/job/:id` | Job state and progress |
 | `GET /api/job/:id/events` | Progress stream (SSE) |
@@ -92,7 +98,8 @@ Submit tags with `POST /api/job/:id/metadata`:
 | `POST /api/soundcloud/cleanup` | Undo all gate actions on the SoundCloud account |
 | `GET /api/history`, `DELETE /api/history?id=…` | List finished downloads (newest first); `DELETE` without `id` clears all |
 | `GET /api/settings`, `PUT /api/settings` | Read/update editable `.env` settings (`""` clears a key; `null` keeps a proxy; proxy values are never returned) |
-| `GET /api/logins` | SoundCloud/Spotify login status and active `signingIn` state |
-| `POST /api/logins/:provider` | Start server-side login for `soundcloud` or `spotify` (`202`; poll `GET /api/logins`) |
+| `GET /api/logins` | Login status of `soundcloud`, `spotify`, and `feed` (your own account, named in `feedAccount`), and active `signingIn` state |
+| `POST /api/logins/:provider` | Start server-side login for `soundcloud`, `feed`, or `spotify` (`202`; poll `GET /api/logins`) |
+| `DELETE /api/logins/feed` | Sign out of your own account |
 | `POST /api/logins/initialize` | Refresh the gate browser's SoundCloud session (and load `spotify-cookies.json`) |
 | `GET /api/last-crash` | Returns the last server crash once, then `{ "crash": null }` |

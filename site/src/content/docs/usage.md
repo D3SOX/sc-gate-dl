@@ -155,6 +155,11 @@ http://100.x.y.z:8123
 
 The script checks each address in order via Violentmonkey and uses the first reachable one, so LAN and Tailscale addresses work even when the browser blocks private network requests. Clear the field to reset to localhost.
 
-## Exporting a second account
+## Your own account
 
-`bun manage-acc` exports follows, likes, reposts, and playlists for the separate account configured in `MANAGED_SC_CLIENT_ID` and `MANAGED_SC_OAUTH_TOKEN` (set these [manually](/docs/installation/#logging-in-manually)). Exports are written to a timestamped folder in `./exports`. The downloader itself doesn't use this account.
+Gates like, repost, and follow with the throwaway account. You can also sign in to your own account, which sc-gate-dl only reads and never uses for gates:
+
+- **Feed:** Clients such as [Nevumi](https://github.com/D3SOX/Nevumi) show its [feed](/docs/api/#feed-and-streaming).
+- **Export:** `bun manage-acc` writes its follows, likes, reposts, and playlists to a timestamped folder in `./exports`.
+
+Sign in to **SoundCloud feed** under **Settings** in the Web UI, or run `bun manage-acc --login`. The login renews itself. **Sign out** in the Web UI removes it from the server.

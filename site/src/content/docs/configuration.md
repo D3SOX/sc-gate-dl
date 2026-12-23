@@ -18,7 +18,7 @@ Create `.env` from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/mas
 | `SC_COMMENT` | Text for SoundCloud comment gates *(required, at least 2 characters)*. |
 | `INSTAGRAM_HANDLE`, `TIKTOK_HANDLE`, `X_HANDLE`, `YOUTUBE_HANDLE` | Handles for StillHype follow checks. Unset ones are prompted in the headed browser. |
 | `SC_CLIENT_ID`, `SC_REFRESH_TOKEN`, `SC_OAUTH_TOKEN` | SoundCloud login credentials, filled by `bun start --login` ([Installation](/docs/installation/#2-log-in)). |
-| `MANAGED_SC_CLIENT_ID`, `MANAGED_SC_OAUTH_TOKEN` | Separate account for [`bun manage-acc`](/docs/usage/#exporting-a-second-account). Unused by the downloader. |
+| `MANAGED_SC_CLIENT_ID`, `MANAGED_SC_REFRESH_TOKEN`, `MANAGED_SC_OAUTH_TOKEN` | [Your own account](/docs/usage/#your-own-account), filled by signing in to **SoundCloud feed** or by `bun manage-acc --login`. Gates never use it. |
 
 ## Output
 

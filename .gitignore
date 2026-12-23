@@ -40,6 +40,7 @@ downloads
 # soundcloud cookies and renewed login tokens
 soundcloud-cookies.json
 soundcloud-token.json
+soundcloud-managed-token.json
 # spotify cookies
 spotify-cookies.json
 # config file

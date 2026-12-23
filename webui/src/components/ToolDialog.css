@@ -119,6 +119,12 @@ legend.tool-section-title {
 	font-weight: 500;
 }
 
+.account-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-sm);
+}
+
 .account-state {
 	font-size: 0.875rem;
 	color: var(--type-soft);
