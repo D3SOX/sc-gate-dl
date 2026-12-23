@@ -117,6 +117,37 @@ a:where(:hover) {
 	color: var(--on-accent);
 }
 
+/* A slim thumb without arrow buttons. Chromium ignores these rules when
+   scrollbar-color is set, and touch devices keep their overlay scrollbars. */
+@media not (pointer: coarse) {
+	::-webkit-scrollbar {
+		width: 0.75rem;
+		height: 0.75rem;
+	}
+
+	::-webkit-scrollbar-track,
+	::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+
+	::-webkit-scrollbar-thumb {
+		background: var(--rule) content-box;
+		border: 3px solid transparent;
+		border-radius: 999px;
+	}
+
+	::-webkit-scrollbar-thumb:hover,
+	::-webkit-scrollbar-thumb:active {
+		background-color: var(--type-soft);
+	}
+}
+
+@supports not selector(::-webkit-scrollbar) {
+	:root {
+		scrollbar-color: var(--rule) transparent;
+	}
+}
+
 code,
 pre,
 kbd {
