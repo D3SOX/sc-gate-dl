@@ -102,3 +102,22 @@ By default, the CLI asks a few setup questions on each run. To answer them once,
 ```bash
 cp config.example.json config.json
 ```
+
+## Updating
+
+The Web UI tells you when a new version is out. Pull it in your sc-gate-dl folder, then restart sc-gate-dl:
+
+```bash
+git pull
+bun install
+```
+
+On a server, see [Docker](/docs/server/#docker) or [Managing the services](/docs/server/#managing-the-services).
+
+If you installed sc-gate-dl before version 1.0.0, it follows the development branch. Switch it to releases once:
+
+```bash
+git remote set-branches --add origin release
+git fetch
+git switch release
+```

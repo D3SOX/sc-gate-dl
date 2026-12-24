@@ -148,6 +148,7 @@ sc-gate-dl is running. The Web UI builds on each start, which takes a moment.
 
   Web UI:  http://$host:4321
   Logs:    journalctl --user -u sc-gate-app.service -f
+  Update:  run this script again
 
 $app_dir/.env holds the gate settings. Restart the app after changing it:
   systemctl --user restart sc-gate-app.service

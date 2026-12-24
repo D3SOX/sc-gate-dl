@@ -66,7 +66,7 @@ What it does:
 
 Afterwards, fill in the gate variables in `.env` (see [Installation](/docs/installation/#1-create-the-env-file)) and restart `sc-gate-app.service`.
 
-Re-run the script to update sc-gate-dl and restart the stack (keeps `.env` and your VNC password; rewrites the systemd unit files).
+**To update,** run the same command again. It installs the newest release, updates yt-dlp on Debian, rewrites the systemd unit files, and restarts the stack. Your `.env`, logins, and VNC password stay.
 
 ### Manual setup
 
@@ -249,7 +249,13 @@ systemctl --user status sc-gate-dl.target
 journalctl --user -u sc-gate-app.service -f
 ```
 
-**Update sc-gate-dl** (the Web UI tells you when a new version is out; restarting the app rebuilds it):
+**Update sc-gate-dl** when the Web UI tells you that a new version is out. If you used the [install script](#install-script), run it again:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/release/install-server.sh | bash
+```
+
+After a manual setup, pull the new version and restart the app, which rebuilds it:
 
 ```bash
 cd ~/sc-gate-dl
@@ -258,7 +264,7 @@ bun install --frozen-lockfile
 systemctl --user restart sc-gate-app.service
 ```
 
-If you installed it before version 1.0.0, switch to the `release` branch once, with `git fetch && git switch release`. The install script does this for you.
+If you installed it before version 1.0.0, [switch to releases](/docs/installation/#updating) first. The install script does this for you.
 
 **Restart the whole stack:**
 
