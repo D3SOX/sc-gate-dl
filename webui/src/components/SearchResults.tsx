@@ -48,7 +48,7 @@ export function SearchResults({
 	onPick: (result: SearchResult) => void;
 	onLoadMore: () => void;
 	onClear: () => void;
-	onBatchStarted: () => void;
+	onBatchStarted: (stillShown: boolean) => void;
 }) {
 	const { playlist } = search;
 	const [selected, setSelected] = useState<ReadonlySet<number>>(

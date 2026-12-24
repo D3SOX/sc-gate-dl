@@ -66,7 +66,9 @@ export default function App() {
 		stopSearch,
 		clearSearch,
 	} = useTrackSearch(download.setError);
-	const queue = useDownloadQueue(!embedded, job.jobId);
+	/** The userscript's small panel only shows the queue once it added to it. */
+	const [batchStarted, setBatchStarted] = useState(false);
+	const queue = useDownloadQueue(!embedded || batchStarted, job.jobId);
 	const [soundcloudUrl, setSoundcloudUrl] = useState('');
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [historyOpen, setHistoryOpen] = useState(false);
@@ -80,13 +82,14 @@ export default function App() {
 		if (mode !== 'headed') setBrowserViewOpen(false);
 	};
 
-	/** Looks a link up and downloads it, or lists its tracks when it is a playlist. */
+	/** Looks a link up and downloads it, or lists its tracks. True once a download started. */
 	const openLink = async (
 		url: string,
 		format?: Parameters<typeof download.createJob>[1],
 	) => {
-		const playlistUrl = await download.createJob(url, format);
+		const { started, playlistUrl } = await download.createJob(url, format);
 		if (playlistUrl) await showPlaylist(playlistUrl, url);
+		return started;
 	};
 
 	// Fetch a SoundCloud URL, or search for anything else
@@ -185,8 +188,11 @@ export default function App() {
 		void openLink(url);
 	};
 
+	/** Takes a track out of the queue, once this page has its own job for it. */
 	const openByHand = async (item: QueueItem) => {
-		if (await queue.remove(item.id)) downloadNext(item.soundcloudUrl);
+		resetToSearch();
+		setSoundcloudUrl(item.soundcloudUrl);
+		if (await openLink(item.soundcloudUrl)) await queue.remove(item.id);
 	};
 
 	const phaseIndex = phaseIndexFor(step);
@@ -406,7 +412,7 @@ export default function App() {
 							{queueList}
 							{search ? (
 								<SearchResults
-									key={search.playlist?.url ?? 'search'}
+									key={search.playlist ? search.id : 'search'}
 									search={search}
 									searchLoading={searchLoading}
 									isLoading={isLoading}
@@ -414,9 +420,11 @@ export default function App() {
 									onPick={pickResult}
 									onLoadMore={loadMoreSearchResults}
 									onClear={clearResults}
-									onBatchStarted={() => {
-										clearResults();
+									onBatchStarted={(stillShown) => {
+										setBatchStarted(true);
 										void queue.refresh();
+										// The user may have moved on to another search.
+										if (stillShown && searchLoading === null) clearResults();
 									}}
 								/>
 							) : searchLoading === 'new' ? (

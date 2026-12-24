@@ -634,6 +634,11 @@
 	cursor: not-allowed;
 }
 
+a[aria-disabled="true"] {
+	pointer-events: none;
+	opacity: 0.6;
+}
+
 .btn-small {
 	min-height: 44px;
 	padding-inline: var(--space-md);

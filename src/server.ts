@@ -1042,7 +1042,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 	}
 }
 
-// Finished jobs hold artwork buffers; forget them after a day of inactivity.
+// Finished jobs hold artwork buffers; free them after a day of inactivity.
 const JOB_RETENTION_MS = 24 * 60 * 60 * 1000;
 setInterval(
 	() => {
@@ -1736,9 +1736,12 @@ const server = Bun.serve({
 					if (!isSoundcloudPlaylistUrl(url)) {
 						return jsonResponse({ error: NOT_A_PLAYLIST }, { status: 400 });
 					}
-					const tracks = playlistTracks(
+					const playlist = playlistTracks(
 						await getSoundcloudClient().getPlaylist(url),
-					).filter((track) => batch.trackIds?.has(track.id) ?? true);
+					);
+					const tracks = playlist.tracks.filter(
+						(track) => batch.trackIds?.has(track.id) ?? true,
+					);
 					if (tracks.length === 0) {
 						return jsonResponse(
 							{ error: 'None of these tracks can be loaded.' },
@@ -2584,6 +2587,13 @@ const server = Bun.serve({
 						{ status: 400 },
 					);
 				}
+				// The answer to an earlier save may have been lost.
+				if (!job.destination && job.libraryFilename) {
+					return jsonResponse({
+						success: true,
+						libraryFilename: job.libraryFilename,
+					});
+				}
 				const { outputFilename, downloadFilename } = job;
 				const filename = outputFilename || downloadFilename;
 				if (
@@ -2610,7 +2620,12 @@ const server = Bun.serve({
 					jobStore.update(job.id, { libraryFilename });
 					return jsonResponse({ success: true, libraryFilename });
 				} catch (error) {
-					jobStore.update(job.id, { outputFilename, downloadFilename });
+					if (jobStore.isCancelled(job.id)) {
+						// The cancellation cleaned up without this file.
+						await rm(join('./downloads', filename), { force: true });
+					} else {
+						jobStore.update(job.id, { outputFilename, downloadFilename });
+					}
 					return jsonResponse(
 						{ error: `Could not save to the library: ${errorText(error)}` },
 						{ status: 500 },

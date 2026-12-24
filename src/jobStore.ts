@@ -303,22 +303,38 @@ class JobStore {
 	}
 
 	/**
-	 * Delete a job
+	 * Delete a job. Clients still waiting for it hear that it is cancelled.
 	 */
 	delete(id: string): boolean {
 		this.resolveBandcampTrackSelection(id, null);
+		const job = this.jobs.get(id);
+		if (job && !FINISHED_STAGES.has(job.progress.stage)) {
+			for (const listener of this.listeners.get(id) ?? []) {
+				listener({
+					stage: 'cancelled',
+					message: 'Download cancelled',
+					percent: 0,
+				});
+			}
+		}
 		this.listeners.delete(id);
 		return this.jobs.delete(id);
 	}
 
 	/**
 	 * Forget finished and never started jobs idle for longer than `maxIdleMs`,
-	 * releasing their artwork buffers. Their files stay in downloads/.
+	 * releasing their artwork buffers. Their files stay in downloads/. Batch
+	 * jobs stay in the queue until the user clears it, without the buffers.
 	 */
 	cleanup(maxIdleMs: number, now = Date.now()): number {
 		let deleted = 0;
 		for (const [id, job] of this.jobs) {
 			if (isIdleJob(job) && now - job.updatedAt.getTime() > maxIdleMs) {
+				if (job.batch) {
+					job.artworkBuffer = null;
+					job.existingArtworkBuffer = null;
+					continue;
+				}
 				this.delete(id);
 				deleted++;
 			}

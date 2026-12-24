@@ -139,4 +139,36 @@ describe('jobStore cleanup', () => {
 			jobStore.delete(active.id);
 		}
 	});
+
+	test('keeps batch jobs until they are cleared, without their covers', () => {
+		const job = jobStore.create('https://soundcloud.com/a/b', 'mp3-320');
+		try {
+			jobStore.update(job.id, {
+				batch: true,
+				artworkBuffer: new ArrayBuffer(8),
+			});
+			jobStore.updateProgress(job.id, 'waiting_gate', 'No gate link', 10);
+			jobStore.cleanup(1000, Date.now() + 5000);
+			expect(jobStore.get(job.id)).toBe(job);
+			expect(job.artworkBuffer).toBeNull();
+		} finally {
+			jobStore.delete(job.id);
+		}
+	});
+});
+
+describe('jobStore delete', () => {
+	test('ends the wait of clients following a job that never ran', () => {
+		const job = jobStore.create('https://soundcloud.com/a/b', 'mp3-320');
+		const finished: string[] = [];
+		const stop = jobStore.onFinish(({ id }) => finished.push(id));
+		const stages: string[] = [];
+		jobStore.updateProgress(job.id, 'queued', 'Waiting', 0);
+		jobStore.subscribe(job.id, ({ stage }) => stages.push(stage));
+		jobStore.delete(job.id);
+		stop();
+		expect(stages).toEqual(['cancelled']);
+		// The history lists finished jobs only.
+		expect(finished).toEqual([]);
+	});
 });

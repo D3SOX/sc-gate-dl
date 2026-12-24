@@ -8,6 +8,8 @@ import { API_BASE } from './apiBase';
 import { appendSearchResults } from './trackSearch';
 
 export interface SearchState {
+	/** A new one for every search and every time a playlist loads. */
+	id: number;
 	query: string;
 	results: SearchResult[];
 	nextOffset: number | null;
@@ -45,6 +47,7 @@ export function useTrackSearch(setError: (message: string | null) => void) {
 				if (!current()) return;
 				// Keep the link that worked: a private playlist's own one lacks its secret.
 				setSearch({
+					id: request,
 					query,
 					results,
 					nextOffset: null,
@@ -86,12 +89,17 @@ export function useTrackSearch(setError: (message: string | null) => void) {
 					// The search was cleared while more results loaded.
 					if (!prev || prev.query !== query) return prev;
 					return {
-						query,
+						...prev,
 						results: appendSearchResults(prev.results, page.results),
 						nextOffset: page.nextOffset,
 					};
 				}
-				return { query, results: page.results, nextOffset: page.nextOffset };
+				return {
+					id: request,
+					query,
+					results: page.results,
+					nextOffset: page.nextOffset,
+				};
 			});
 		} catch (err) {
 			if (!current()) return;

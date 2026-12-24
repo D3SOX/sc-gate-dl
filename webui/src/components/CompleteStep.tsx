@@ -49,7 +49,11 @@ export function CompleteStep({
 						{/* Navigate independently of the panel; the API serves an attachment. */}
 						<a
 							ref={downloadLinkRef}
-							href={`${API_BASE}/api/job/${job.jobId}/file`}
+							href={
+								// The file is on its way into the library.
+								isLoading ? undefined : `${API_BASE}/api/job/${job.jobId}/file`
+							}
+							aria-disabled={isLoading || undefined}
 							target="_blank"
 							rel="noopener noreferrer"
 							className="btn-primary"
@@ -71,7 +75,12 @@ export function CompleteStep({
 						) : null}
 					</>
 				)}
-				<button type="button" onClick={onReset} className="btn-secondary">
+				<button
+					type="button"
+					onClick={onReset}
+					className="btn-secondary"
+					disabled={isLoading}
+				>
 					<Plus />
 					Get another track
 				</button>

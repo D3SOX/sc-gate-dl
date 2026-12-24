@@ -447,14 +447,14 @@ export function useDownloadJob({
 		return () => window.removeEventListener('message', onMessage);
 	}, [cancelDownload]);
 
-	/** Looks a track up and starts it. Returns the link of a playlist instead, if it is one. */
+	/** Looks a track up and starts it. Says whether that worked, or that the link is a playlist. */
 	const createJob = useCallback(
 		async (
 			url: string,
 			formatOverride?: OutputFormat,
-		): Promise<string | null> => {
+		): Promise<{ started: boolean; playlistUrl?: string }> => {
 			const trimmed = url.trim();
-			if (!trimmed) return null;
+			if (!trimmed) return { started: false };
 
 			const format = formatOverride ?? outputFormat;
 
@@ -478,7 +478,7 @@ export function useDownloadJob({
 
 				// A share link can turn out to be a playlist.
 				if (!response.ok && typeof data.playlistUrl === 'string') {
-					return data.playlistUrl;
+					return { started: false, playlistUrl: data.playlistUrl };
 				}
 				if (!response.ok) {
 					throw new Error(
@@ -517,6 +517,7 @@ export function useDownloadJob({
 				} else {
 					startDownload(data.jobId);
 				}
+				return { started: true };
 			} catch (err) {
 				setJob((prev) => ({
 					...prev,
@@ -525,10 +526,10 @@ export function useDownloadJob({
 							? err.message
 							: 'The request failed. Try again.',
 				}));
+				return { started: false };
 			} finally {
 				setIsLoading(false);
 			}
-			return null;
 		},
 		[skipAutomaticGateFetch, outputFormat, startDownload],
 	);

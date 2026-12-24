@@ -1,5 +1,5 @@
 import { Download } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { JobDestination } from '../../../src/types';
 import { API_BASE, errorMessage, readAnswer } from './apiBase';
 import { SaveToField } from './parts';
@@ -19,7 +19,8 @@ export function PlaylistBatch({
 	playlistUrl: string;
 	selected: ReadonlySet<number>;
 	options: ServerOptions;
-	onStarted: () => void;
+	/** Tells whether the playlist is still on the page. */
+	onStarted: (stillShown: boolean) => void;
 }) {
 	// Batches go to the library by default: nobody wants to fetch 50 files by hand.
 	const [saveToChoice, setSaveToChoice] = useState<JobDestination>(() =>
@@ -31,6 +32,15 @@ export function PlaylistBatch({
 	const [starting, setStarting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const saveTo = options.libraryAvailable ? saveToChoice : 'client';
+	const onStartedRef = useRef(onStarted);
+	onStartedRef.current = onStarted;
+	const shownRef = useRef(true);
+	useEffect(() => {
+		shownRef.current = true;
+		return () => {
+			shownRef.current = false;
+		};
+	}, []);
 
 	const start = async () => {
 		setStarting(true);
@@ -51,7 +61,8 @@ export function PlaylistBatch({
 				}),
 				'The server could not queue these tracks.',
 			);
-			onStarted();
+			onStartedRef.current(shownRef.current);
+			setStarting(false);
 		} catch (err) {
 			setError(errorMessage(err));
 			setStarting(false);

@@ -394,36 +394,40 @@ async function expandPlaylists(
 	links: string[],
 	{ soundcloudClient }: RunContext,
 ): Promise<{ urls: string[]; failed: TrackResult[] }> {
-	const urls = new Set<string>();
+	/** The links to download by the track they lead to, so none runs twice. */
+	const urls = new Map<string, string>();
+	const add = (track: string, link: string) => {
+		if (!urls.has(track)) urls.set(track, link);
+	};
 	const failed: TrackResult[] = [];
 	for (const link of links) {
 		// runQueue reports links it cannot use.
 		if (validateSoundcloudUrl(link) !== true) {
-			urls.add(link);
+			add(link, link);
 			continue;
 		}
 		try {
 			// A share link only shows what it is once it is resolved.
 			const url = await resolveSoundcloudUrl(link);
 			if (!isSoundcloudPlaylistUrl(url)) {
-				urls.add(link);
+				add(url, link);
 				continue;
 			}
 			const playlist = await soundcloudClient.getPlaylist(url);
-			const tracks = playlistTracks(playlist);
+			const { tracks, trackCount } = playlistTracks(playlist);
 			if (tracks.length === 0) {
 				throw new CliError('None of the playlist’s tracks can be loaded.', {
 					code: 'PLAYLIST_EMPTY',
 					exitCode: EXIT.notFound,
 				});
 			}
-			const missing = (playlist.track_count ?? tracks.length) - tracks.length;
+			const missing = trackCount - tracks.length;
 			console.log(
 				`\n${c.magenta(symbols.note)} ${c.bold(playlist.title)} ${c.dim(
 					`— ${tracks.length} track${tracks.length === 1 ? '' : 's'}${missing > 0 ? `, ${missing} not available` : ''}`,
 				)}`,
 			);
-			for (const track of tracks) urls.add(track.permalink_url);
+			for (const { permalink_url } of tracks) add(permalink_url, permalink_url);
 		} catch (error) {
 			const info = classifyError(error);
 			printError(`${link}: ${info.message}`, info.fix);
@@ -431,7 +435,7 @@ async function expandPlaylists(
 			failed.push({ url: link, path: null, error: info });
 		}
 	}
-	return { urls: [...urls], failed };
+	return { urls: [...urls.values()], failed };
 }
 
 /** Downloads the tracks in order; one failure does not stop the rest. */

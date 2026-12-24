@@ -277,7 +277,7 @@ describe('toPlaylistResponse', () => {
 			title: 'Free DLs',
 			permalink_url: 'https://soundcloud.com/a/sets/free',
 			user: { username: 'curator' },
-			track_count: 3,
+			track_count: 4,
 			// A private or removed track comes back without its details, and a
 			// playlist can hold a track twice.
 			tracks: [track(), { id: 43 }, track({ id: 44, title: 'Other' }), track()],
