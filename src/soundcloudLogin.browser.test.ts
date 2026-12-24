@@ -90,6 +90,10 @@ describe("SoundCloud's authorize page", () => {
 			expect(await findSoundcloudAuthorizePage(browser)).toBe(page);
 			expect(await clickSoundcloudAllow(page)).toBeFalse();
 			expect(page.url()).toContain('/authorize');
+			// Nor on SoundCloud's other pages, whose cookie banner has an Accept.
+			await page.goto('https://soundcloud.com/cookies');
+			await page.setContent('<button>Accept</button>');
+			expect(await clickSoundcloudAllow(page)).toBeFalse();
 		} finally {
 			await context.close();
 		}

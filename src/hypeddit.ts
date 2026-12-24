@@ -681,17 +681,21 @@ export class HypedditDownloader {
 				),
 		});
 
-		const allowDeadline = Date.now() + 30_000;
-		while (!(await clickSoundcloudAllow(soundCloudWindow))) {
-			if (soundCloudWindow.isClosed()) return;
-			if (Date.now() > allowDeadline) {
-				throw new Error('SoundCloud Allow button not found');
+		// The window closes itself once SoundCloud accepted the click. Retry
+		// Allow only when the form is still up a while later.
+		const deadline = Date.now() + 120_000;
+		let lastAllowAt = 0;
+		while (!soundCloudWindow.isClosed()) {
+			if (Date.now() > deadline) {
+				throw new Error('Timed out waiting for SoundCloud OAuth Allow.');
+			}
+			if (
+				Date.now() - lastAllowAt > 4_000 &&
+				(await clickSoundcloudAllow(soundCloudWindow))
+			) {
+				lastAllowAt = Date.now();
 			}
 			await timeout(400);
-		}
-		// wait for window to close
-		while (!soundCloudWindow.isClosed()) {
-			await timeout(100);
 		}
 	}
 

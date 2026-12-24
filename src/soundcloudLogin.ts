@@ -398,15 +398,18 @@ async function findAllowButton(
 	page: Page,
 ): Promise<ElementHandle<HTMLButtonElement> | null> {
 	if (page.isClosed() || !isSoundcloudHost(page.url())) return null;
+	// Other SoundCloud pages can have an "Accept" button too, such as for cookies.
+	const matchLabel = isAuthorizeUrl(page.url());
 	for (const frame of page.frames()) {
 		try {
 			const handle = await frame.evaluateHandle(
-				(selector) =>
+				(selector, matchLabel) =>
 					document.querySelector<HTMLButtonElement>(selector) ??
 					// Newer authorize pages only label it. "Continue" belongs to the
 					// sign-in form and must never match.
 					Array.from(document.querySelectorAll('button')).find(
 						(button) =>
+							matchLabel &&
 							!button.disabled &&
 							/^(allow|accept|connect|authorize)$/i.test(
 								(button.textContent ?? '').trim(),
@@ -414,6 +417,7 @@ async function findAllowButton(
 					) ??
 					null,
 				Selectors.SC_SUBMIT_APPROVAL_BUTTON,
+				matchLabel,
 			);
 			const button =
 				handle.asElement() as ElementHandle<HTMLButtonElement> | null;
