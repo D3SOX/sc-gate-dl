@@ -23,7 +23,7 @@ order: 1
 ## Install
 
 ```bash
-git clone https://github.com/D3SOX/sc-gate-dl
+git clone -b release https://github.com/D3SOX/sc-gate-dl
 cd sc-gate-dl
 bun install
 ```

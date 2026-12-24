@@ -1,13 +1,9 @@
 name: Pages
 
+# The Release workflow deploys the site, so the docs match the newest release.
+# Run this by hand to publish a docs fix before the next one.
 on:
-  push:
-    branches:
-      - master
-    paths:
-      - "site/**"
-      - "bun.lock"
-      - ".github/workflows/pages.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
