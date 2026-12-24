@@ -278,8 +278,9 @@ describe('toPlaylistResponse', () => {
 			permalink_url: 'https://soundcloud.com/a/sets/free',
 			user: { username: 'curator' },
 			track_count: 3,
-			// A private or removed track comes back without its details.
-			tracks: [track(), { id: 43 }, track({ id: 44, title: 'Other' })],
+			// A private or removed track comes back without its details, and a
+			// playlist can hold a track twice.
+			tracks: [track(), { id: 43 }, track({ id: 44, title: 'Other' }), track()],
 		} as unknown as SoundcloudPlaylist;
 		const response = toPlaylistResponse(playlist);
 		expect(response).toMatchObject({

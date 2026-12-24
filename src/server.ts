@@ -8,6 +8,7 @@ import { ArtistfyDownloader } from './artistfy';
 import { AudioProcessor, outputBitrateFromEnv } from './audioProcessor';
 import { BackyardmixDownloader } from './backyardmix';
 import type { BandcampGateOptions } from './bandcampGate';
+import { isListedInQueue, parseBatchRequest, toQueueItem } from './batch';
 import { isXvfbSupported } from './browserLaunch';
 import { attachmentContentDisposition } from './contentDisposition';
 import { takeCrashReport, writeCrashReport } from './crashReport';
@@ -45,7 +46,7 @@ import {
 	reviewTagsFromEnv,
 } from './jobOptions';
 import { JobQueue } from './jobQueue';
-import { jobStore } from './jobStore';
+import { isIdleJob, jobStore } from './jobStore';
 import { libraryDirFromEnv, moveIntoLibrary } from './libraryDestination';
 import {
 	checkManagedLogin,
@@ -59,6 +60,7 @@ import {
 	isSoundcloudPlaylistUrl,
 	parseArtworkUrl,
 	parseSearchQuery,
+	playlistTracks,
 	searchSoundcloud,
 	toPlaylistResponse,
 } from './search';
@@ -83,6 +85,7 @@ import {
 	soundcloudSessionFromFirefox,
 } from './soundcloudLogin';
 import { StillhypeDownloader } from './stillhype';
+import { cleanMetadataFields } from './tagCleanup';
 import {
 	type StreamCredentials,
 	TrackStreamError,
@@ -187,6 +190,8 @@ let loginStates: {
 let soundcloudClient = hasSoundcloudLogin() ? new SoundcloudClient() : null;
 const NOT_SIGNED_IN =
 	'SoundCloud is not signed in. Sign in under Settings in the Web UI.';
+const NOT_A_PLAYLIST =
+	'Not a playlist or album link (soundcloud.com/artist/sets/name)';
 if (!soundcloudClient) console.warn(NOT_SIGNED_IN);
 
 function getSoundcloudClient(): SoundcloudClient {
@@ -646,6 +651,35 @@ async function recordGateFollows(
 	);
 }
 
+/** Finds a batch job's gate. False when it has none or was cancelled meanwhile. */
+async function findBatchJobGate(job: Job): Promise<boolean> {
+	jobStore.updateProgress(
+		job.id,
+		'fetching_track',
+		'Looking for the gate...',
+		5,
+	);
+	const track = await getSoundcloudClient().getTrack(job.soundcloudUrl);
+	const creatorDownload = await checkCreatorDownload(track, job.soundcloudUrl);
+	const gateUrl = creatorDownload.available
+		? job.soundcloudUrl
+		: ((await extractAndResolveGateUrl(track))?.url ??
+			(job.streamFallback ? job.soundcloudUrl : null));
+	if (jobStore.isCancelled(job.id)) return false;
+	if (!gateUrl) {
+		jobStore.updateProgress(job.id, 'waiting_gate', 'No gate link found', 10);
+		return false;
+	}
+	jobStore.update(job.id, { gateUrl });
+	return true;
+}
+
+async function runJob(jobId: string): Promise<void> {
+	const job = jobStore.get(jobId);
+	if (job?.batch && !job.gateUrl && !(await findBatchJobGate(job))) return;
+	await runDownloadProcess(jobId);
+}
+
 async function runDownloadProcess(jobId: string): Promise<void> {
 	const job = jobStore.get(jobId);
 	if (!job?.gateUrl) return;
@@ -784,7 +818,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 				downloadSourceUrl,
 				{
 					matchTitle: job.track?.title,
-					onAlbumMatchFailed: selectBandcampTrack(true),
+					onAlbumMatchFailed: job.batch ? undefined : selectBandcampTrack(true),
 				},
 			);
 			throwIfCancelled();
@@ -810,7 +844,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			);
 			downloadFilename = await downloader.downloadAudio(downloadSourceUrl, {
 				matchTitle: job.track?.title,
-				onAlbumMatchFailed: selectBandcampTrack(false),
+				onAlbumMatchFailed: job.batch ? undefined : selectBandcampTrack(false),
 			});
 			throwIfCancelled();
 		} else if (provider === 'direct') {
@@ -874,7 +908,9 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 					downloadSourceUrl,
 					{
 						matchTitle: job.track?.title,
-						onAlbumMatchFailed: selectBandcampTrack(false),
+						onAlbumMatchFailed: job.batch
+							? undefined
+							: selectBandcampTrack(false),
 					},
 				);
 				throwIfCancelled();
@@ -1184,6 +1220,47 @@ async function streamTrack(req: Request): Promise<Response> {
 	}
 }
 
+/** Cancels a job. False while its browser is still closing after 10 seconds. */
+async function cancelJob(job: Job): Promise<boolean> {
+	const stage = job.progress.stage;
+	if (stage === 'queued' && jobQueue.cancel(job.id)) {
+		// Nothing ran yet, so a cancelled batch leaves no trail in the history.
+		if (job.batch) jobStore.delete(job.id);
+		else jobStore.cancel(job.id);
+		return true;
+	}
+	if (
+		stage === 'ready' ||
+		stage === 'cancelled' ||
+		stage === 'waiting_metadata'
+	) {
+		jobStore.cancel(job.id);
+		await closeJobDownloader(job.id);
+		await cleanupCancelledJobDownloads(job.id, false);
+		jobQueue.releaseActive(job.id);
+		return true;
+	}
+
+	jobStore.requestCancellation(job.id);
+	const teardown = (async () => {
+		// The task owns the shared downloads directory until its final cleanup
+		// completes. JobQueue advances automatically when this resolves.
+		await closeJobDownloader(job.id);
+		await jobQueue.waitForCompletion(job.id);
+		jobStore.cancel(job.id, 'Download cancelled');
+	})();
+	const teardownCompleted = await Promise.race([
+		teardown.then(() => true),
+		Bun.sleep(10_000).then(() => false),
+	]);
+	if (!teardownCompleted) {
+		console.warn(
+			`Cancellation teardown is still pending for ${job.id}; retaining its queue slot`,
+		);
+	}
+	return teardownCompleted;
+}
+
 async function setJobGateUrl(
 	req: Request & { params: { id: string } },
 ): Promise<Response> {
@@ -1265,7 +1342,15 @@ const server = Bun.serve({
 				signInWarning:
 					firefoxDisabled() || findFirefox() ? null : FIREFOX_MISSING_WARNING,
 			}),
-		'/api/version': async () => jsonResponse(await serverVersion()),
+		'/api/version': async () => {
+			const version = await serverVersion();
+			return jsonResponse({
+				...version,
+				// For clients that still show commits, such as Nevumi.
+				commit: version.version,
+				latestCommit: version.latestVersion,
+			});
+		},
 
 		/** The .env settings the Web UI edits. Proxy values are never sent. */
 		'/api/settings': {
@@ -1326,17 +1411,15 @@ const server = Bun.serve({
 				try {
 					const url = await resolveSoundcloudUrl(requested);
 					if (!isSoundcloudPlaylistUrl(url)) {
-						return jsonResponse(
-							{
-								error:
-									'Not a playlist or album link (soundcloud.com/artist/sets/name)',
-							},
-							{ status: 400 },
-						);
+						return jsonResponse({ error: NOT_A_PLAYLIST }, { status: 400 });
 					}
-					return jsonResponse(
-						toPlaylistResponse(await getSoundcloudClient().getPlaylist(url)),
+					const playlist = toPlaylistResponse(
+						await getSoundcloudClient().getPlaylist(url),
 					);
+					return jsonResponse({
+						...playlist,
+						results: await downloadHistory.markDownloaded(playlist.results),
+					});
 				} catch (error) {
 					return jsonResponse(
 						{ error: `Could not load the playlist: ${errorText(error)}` },
@@ -1464,7 +1547,11 @@ const server = Bun.serve({
 					);
 				}
 				try {
-					return jsonResponse(await readFeed(login, query));
+					const feed = await readFeed(login, query);
+					return jsonResponse({
+						...feed,
+						results: await downloadHistory.markDownloaded(feed.results),
+					});
 				} catch (error) {
 					return jsonResponse(
 						{ error: `Could not load the feed: ${errorText(error)}` },
@@ -1487,9 +1574,11 @@ const server = Bun.serve({
 					return jsonResponse({ error: query }, { status: 400 });
 				}
 				try {
-					return jsonResponse(
-						await searchSoundcloud(getSoundcloudClient(), query),
-					);
+					const search = await searchSoundcloud(getSoundcloudClient(), query);
+					return jsonResponse({
+						...search,
+						results: await downloadHistory.markDownloaded(search.results),
+					});
 				} catch (error) {
 					return jsonResponse(
 						{
@@ -1605,6 +1694,108 @@ const server = Bun.serve({
 				} finally {
 					loginsInitializing = false;
 				}
+			}),
+		},
+
+		/** What the server downloads now and next, and what became of its batches. */
+		'/api/jobs': {
+			GET: webUiOnly(() =>
+				jsonResponse({
+					jobs: jobStore
+						.list()
+						.filter(isListedInQueue)
+						.map((job) => toQueueItem(job, gateFollowsOfJob.has(job.id))),
+				}),
+			),
+		},
+
+		/** Queues tracks of a playlist that download without the Web UI open. */
+		'/api/batch': {
+			POST: webUiOnly(async (req) => {
+				const body = await readJsonObject(req);
+				if (body instanceof Response) return body;
+				const batch = parseBatchRequest(
+					body,
+					availableBrowserModes,
+					LIBRARY_DIR !== null,
+				);
+				if (typeof batch === 'string') {
+					return jsonResponse({ error: batch }, { status: 400 });
+				}
+				if (validateSoundcloudUrl(batch.playlistUrl) !== true) {
+					return jsonResponse(
+						{ error: 'playlistUrl must be a SoundCloud playlist link' },
+						{ status: 400 },
+					);
+				}
+				if (!soundcloudClient) {
+					return jsonResponse({ error: NOT_SIGNED_IN }, { status: 400 });
+				}
+				try {
+					const url = await resolveSoundcloudUrl(batch.playlistUrl);
+					if (!isSoundcloudPlaylistUrl(url)) {
+						return jsonResponse({ error: NOT_A_PLAYLIST }, { status: 400 });
+					}
+					const tracks = playlistTracks(
+						await getSoundcloudClient().getPlaylist(url),
+					).filter((track) => batch.trackIds?.has(track.id) ?? true);
+					if (tracks.length === 0) {
+						return jsonResponse(
+							{ error: 'None of these tracks can be loaded.' },
+							{ status: 400 },
+						);
+					}
+					const jobIds = tracks.map((track) => {
+						const job = jobStore.create(
+							track.permalink_url,
+							batch.outputFormat,
+							batch.destination,
+						);
+						jobStore.update(job.id, {
+							batch: true,
+							streamFallback: batch.streamFallback,
+							track: serializeTrack(track),
+							// Nobody reviews these, so drop texts like [FREE DL] here.
+							defaultMetadata: cleanMetadataFields(getDefaultMetadata(track)),
+							...(batch.browserMode && { browserMode: batch.browserMode }),
+						});
+						jobQueue.enqueue(job.id, () => runJob(job.id), true);
+						return job.id;
+					});
+					return jsonResponse({ success: true, jobIds });
+				} catch (error) {
+					return jsonResponse(
+						{ error: `Could not load the playlist: ${errorText(error)}` },
+						{ status: 502 },
+					);
+				}
+			}),
+			/** Takes finished batch jobs off the list, or only `id`. Files stay. */
+			DELETE: webUiOnly((req) => {
+				const id = new URL(req.url).searchParams.get('id');
+				const jobs = jobStore
+					.list()
+					.filter((job) => job.batch && isIdleJob(job))
+					.filter((job) => !id || job.id === id);
+				for (const job of jobs) jobStore.delete(job.id);
+				return jsonResponse({ success: true, removed: jobs.length });
+			}),
+		},
+
+		/** Stops every batch job that waits or runs. */
+		'/api/batch/cancel': {
+			POST: webUiOnly(async () => {
+				const jobs = jobStore
+					.list()
+					.filter((job) => job.batch && !isIdleJob(job))
+					// Waiting ones first, or the next would start in between.
+					.sort(
+						(a, b) =>
+							Number(b.progress.stage === 'queued') -
+							Number(a.progress.stage === 'queued'),
+					);
+				for (const job of jobs) await cancelJob(job);
+				return jsonResponse({ success: true });
 			}),
 		},
 
@@ -1784,7 +1975,7 @@ const server = Bun.serve({
 					// Unattended jobs start as soon as their source is known.
 					const started = Boolean(updatedJob.destination && gateUrl);
 					if (started) {
-						jobQueue.enqueue(job.id, () => runDownloadProcess(job.id));
+						jobQueue.enqueue(job.id, () => runJob(job.id));
 					}
 
 					return jsonResponse({
@@ -1894,7 +2085,8 @@ const server = Bun.serve({
 						return jsonResponse({ error: 'Job not found' }, { status: 404 });
 					}
 
-					if (!job.gateUrl) {
+					// A batch job looks for its gate itself.
+					if (!job.gateUrl && !job.batch) {
 						return jsonResponse({ error: 'Gate URL not set' }, { status: 400 });
 					}
 
@@ -1945,9 +2137,7 @@ const server = Bun.serve({
 						// No/empty JSON body — keep job default / BROWSER_HEADLESS
 					}
 
-					const queueResult = jobQueue.enqueue(jobId, () =>
-						runDownloadProcess(jobId),
-					);
+					const queueResult = jobQueue.enqueue(jobId, () => runJob(jobId));
 
 					return jsonResponse({
 						success: true,
@@ -2002,48 +2192,12 @@ const server = Bun.serve({
 						return jsonResponse({ error: 'Job not found' }, { status: 404 });
 					}
 
-					const stage = job.progress.stage;
-					if (stage === 'queued' && jobQueue.cancel(jobId)) {
-						jobStore.cancel(jobId);
-						return jsonResponse({
-							success: true,
-							message: 'Queued download cancelled',
-						});
-					}
-					if (
-						stage === 'ready' ||
-						stage === 'cancelled' ||
-						stage === 'waiting_metadata'
-					) {
-						jobStore.cancel(jobId);
-						await closeJobDownloader(jobId);
-						await cleanupCancelledJobDownloads(jobId, false);
-						jobQueue.releaseActive(jobId);
-						return jsonResponse({ success: true, message: 'Cancelled' });
-					}
-
-					jobStore.requestCancellation(jobId);
-					const teardown = (async () => {
-						// The task owns the shared downloads directory until its final cleanup
-						// completes. JobQueue advances automatically when this resolves.
-						await closeJobDownloader(jobId);
-						await jobQueue.waitForCompletion(jobId);
-						jobStore.cancel(jobId, 'Download cancelled');
-					})();
-					const teardownCompleted = await Promise.race([
-						teardown.then(() => true),
-						Bun.sleep(10_000).then(() => false),
-					]);
-					if (!teardownCompleted) {
-						console.warn(
-							`Cancellation teardown is still pending for ${jobId}; retaining its queue slot`,
-						);
+					if (!(await cancelJob(job))) {
 						return jsonResponse(
 							{ success: true, message: 'Cancellation is still in progress' },
 							{ status: 202 },
 						);
 					}
-
 					return jsonResponse({ success: true, message: 'Download cancelled' });
 				} catch (error) {
 					return jsonResponse(
@@ -2411,6 +2565,54 @@ const server = Bun.serve({
 						{
 							error: error instanceof Error ? error.message : 'Unknown error',
 						},
+						{ status: 500 },
+					);
+				}
+			},
+		},
+
+		/** Moves a finished Web UI download into the music library. */
+		'/api/job/:id/library': {
+			POST: async (req) => {
+				const job = jobStore.get(req.params.id);
+				if (!job) {
+					return jsonResponse({ error: 'Job not found' }, { status: 404 });
+				}
+				if (!LIBRARY_DIR) {
+					return jsonResponse(
+						{ error: 'SC_GATE_DL_LIBRARY_DIR is not set on the server' },
+						{ status: 400 },
+					);
+				}
+				const { outputFilename, downloadFilename } = job;
+				const filename = outputFilename || downloadFilename;
+				if (
+					job.destination ||
+					job.progress.stage !== 'ready' ||
+					!(job.tagsSubmitted || job.outputFormat === 'original') ||
+					!filename
+				) {
+					return jsonResponse(
+						{ error: 'Job has no finished file to save' },
+						{ status: 409 },
+					);
+				}
+				// Claimed first, so a second request cannot move it again.
+				jobStore.update(job.id, {
+					outputFilename: null,
+					downloadFilename: null,
+				});
+				try {
+					const libraryFilename = await moveIntoLibrary(
+						join('./downloads', filename),
+						LIBRARY_DIR,
+					);
+					jobStore.update(job.id, { libraryFilename });
+					return jsonResponse({ success: true, libraryFilename });
+				} catch (error) {
+					jobStore.update(job.id, { outputFilename, downloadFilename });
+					return jsonResponse(
+						{ error: `Could not save to the library: ${errorText(error)}` },
 						{ status: 500 },
 					);
 				}

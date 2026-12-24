@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DownloadHistory, historyEnabledFromEnv } from './downloadHistory';
-import type { HistoryEntry } from './types';
+import type { HistoryEntry, SearchResult } from './types';
 
 let dir: string;
 let file: string;
@@ -42,6 +42,28 @@ describe('DownloadHistory', () => {
 			['c', 'ready'],
 			['a', 'error'],
 		]);
+	});
+
+	test('marks tracks that were downloaded, however their link was written', async () => {
+		const history = new DownloadHistory(file);
+		await history.add(entry('done'));
+		await history.add(entry('failed', 'error'));
+		const results = [
+			{ url: 'https://soundcloud.com/A/Done/?in=a/sets/b' },
+			{ url: 'https://soundcloud.com/a/failed' },
+			{ url: 'https://soundcloud.com/a/new' },
+		] as SearchResult[];
+		const marked = await history.markDownloaded(results);
+		expect(marked.map((result) => result.downloaded)).toEqual([
+			true,
+			undefined,
+			undefined,
+		]);
+		// A broken file must not break a search.
+		await writeFile(file, '{');
+		expect(await new DownloadHistory(file).markDownloaded(results)).toEqual(
+			results,
+		);
 	});
 
 	test('removes one entry or all of them', async () => {

@@ -114,19 +114,25 @@ export function isSoundcloudPlaylistUrl(url: string): boolean {
 	);
 }
 
-/** A playlist's tracks as search results; ones the API left out are skipped. */
-export function toPlaylistResponse(
-	playlist: SoundcloudPlaylist,
-): PlaylistResponse {
+/** A playlist's tracks, each once and without the ones the API left out. */
+export function playlistTracks(
+	playlist: Pick<SoundcloudPlaylist, 'tracks'>,
+): SoundcloudTrack[] {
 	const tracks = playlist.tracks.filter((track) =>
 		Boolean(track?.permalink_url && track.title && track.user),
 	);
+	return [...new Map(tracks.map((track) => [track.id, track])).values()];
+}
+
+export function toPlaylistResponse(
+	playlist: SoundcloudPlaylist,
+): PlaylistResponse {
 	return {
 		title: playlist.title,
 		url: playlist.permalink_url,
 		uploader: playlist.user.username,
 		trackCount: playlist.track_count ?? playlist.tracks.length,
-		results: tracks.map(toSearchResult),
+		results: playlistTracks(playlist).map(toSearchResult),
 	};
 }
 

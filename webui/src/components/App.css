@@ -526,7 +526,7 @@
 }
 
 .mode input,
-.checkbox-row input {
+:is(.checkbox-row, .search-result-check) input {
 	flex: none;
 	width: 1.25rem;
 	height: 1.25rem;
@@ -550,7 +550,7 @@
 	border-radius: 50%;
 }
 
-.checkbox-row input {
+:is(.checkbox-row, .search-result-check) input {
 	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='%230a0a0f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 	border-radius: var(--radius-sm);
 }
@@ -560,19 +560,19 @@
 	border-color: var(--accent);
 }
 
-.checkbox-row input:checked {
+:is(.checkbox-row, .search-result-check) input:checked {
 	background-color: var(--accent);
 	background-size: 0.875rem;
 	border-color: var(--accent);
 }
 
 .mode:hover input:not(:disabled),
-.checkbox-row:hover input:not(:disabled) {
+:is(.checkbox-row, .search-result-check):hover input:not(:disabled) {
 	border-color: var(--type);
 }
 
 .mode input:disabled,
-.checkbox-row input:disabled {
+:is(.checkbox-row, .search-result-check) input:disabled {
 	opacity: 0.6;
 	cursor: not-allowed;
 }
@@ -1073,6 +1073,151 @@ span.search-result-artwork > .lucide {
 	align-self: flex-start;
 }
 
+/* A playlist's tracks carry a checkbox next to the button that opens them. */
+.search-result-list li:has(> .search-result-check) {
+	display: flex;
+}
+
+.search-result-check {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 2.75rem;
+	cursor: pointer;
+}
+
+.search-result-check input {
+	margin: 0;
+}
+
+/* Downloading a playlist's tracks together */
+.playlist-batch {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-md);
+	padding: var(--space-md);
+	background: var(--surface);
+	border: 1px solid var(--hairline);
+	border-radius: var(--radius-lg);
+}
+
+.playlist-batch > .btn-primary {
+	align-self: flex-start;
+}
+
+/* Lines up with the checkboxes below it. */
+.select-all {
+	display: flex;
+	align-items: center;
+	min-height: 44px;
+	margin-bottom: calc(-1 * var(--space-md));
+	cursor: pointer;
+}
+
+.playlist-batch-error {
+	color: var(--error);
+}
+
+/* The server's other downloads */
+.queue {
+	margin-top: var(--space-xl);
+}
+
+.queue > .options {
+	border-bottom: 0;
+}
+
+.queue-list {
+	max-height: 28rem;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	list-style: none;
+	/* Fades out while there is more below; does nothing when all rows fit. */
+	animation: queue-more linear;
+	animation-timeline: scroll(self);
+}
+
+@keyframes queue-more {
+	from,
+	98% {
+		mask-image: linear-gradient(#000 calc(100% - 4rem), transparent);
+	}
+
+	to {
+		mask-image: none;
+	}
+}
+
+.queue-item {
+	display: flex;
+	align-items: center;
+	gap: var(--space-md);
+	padding: var(--space-sm) 0;
+}
+
+.queue-item + .queue-item {
+	border-top: 1px solid var(--hairline);
+}
+
+.queue-item .search-result-title a {
+	color: inherit;
+	text-decoration: none;
+}
+
+.queue-item .search-result-title a:hover {
+	text-decoration: underline;
+}
+
+.queue-item:is(.is-waiting, .is-done) .search-result-artwork {
+	opacity: 0.6;
+}
+
+.queue-status {
+	display: -webkit-box;
+	overflow: hidden;
+	font-size: 0.875rem;
+	color: var(--type-soft);
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	font-variant-numeric: tabular-nums;
+}
+
+.is-running .queue-status {
+	color: var(--accent);
+}
+
+.queue-status.is-error {
+	color: var(--error);
+}
+
+.queue-status.is-waiting_gate {
+	color: var(--warning);
+}
+
+.queue-status.is-ready {
+	color: var(--success);
+}
+
+.queue-choices {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--space-md);
+	font-size: 0.9375rem;
+}
+
+/* Starts at the edge of the text above it. */
+.queue-choices > .btn-text {
+	padding-inline: 0;
+}
+
+.queue-actions {
+	display: flex;
+	flex: none;
+	margin-left: auto;
+}
+
 /* Tags */
 .note {
 	padding: var(--space-sm) var(--space-md);
@@ -1434,7 +1579,7 @@ span.search-result-artwork > .lucide {
 	}
 
 	.mode input,
-	.checkbox-row input {
+	:is(.checkbox-row, .search-result-check) input {
 		transition:
 			background-color var(--transition-fast),
 			background-size var(--transition-fast),

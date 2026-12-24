@@ -142,18 +142,35 @@ describe('output format and review settings', () => {
 });
 
 describe('outdated server notice', () => {
-	test('returns both commits when the server is outdated', () => {
+	test('returns both versions when the server is outdated', () => {
 		expect(
-			parseOutdatedServer({ commit: 'a', latestCommit: 'b', outdated: true }),
-		).toEqual({ commit: 'a', latestCommit: 'b' });
+			parseOutdatedServer({
+				version: '1.0.0',
+				latestVersion: '1.1.0',
+				releaseUrl: 'https://github.com/D3SOX/sc-gate-dl/releases/tag/v1.1.0',
+				outdated: true,
+			}),
+		).toEqual({
+			version: '1.0.0',
+			latestVersion: '1.1.0',
+			releaseUrl: 'https://github.com/D3SOX/sc-gate-dl/releases/tag/v1.1.0',
+		});
 	});
 
 	test('ignores up-to-date and malformed responses', () => {
 		expect(
-			parseOutdatedServer({ commit: 'a', latestCommit: 'a', outdated: false }),
+			parseOutdatedServer({
+				version: '1.0.0',
+				latestVersion: '1.0.0',
+				outdated: false,
+			}),
 		).toBeNull();
 		expect(
-			parseOutdatedServer({ commit: null, latestCommit: 'b', outdated: true }),
+			parseOutdatedServer({
+				version: null,
+				latestVersion: '1.1.0',
+				outdated: true,
+			}),
 		).toBeNull();
 		expect(parseOutdatedServer(null)).toBeNull();
 	});

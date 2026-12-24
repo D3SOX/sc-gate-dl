@@ -36,7 +36,7 @@ export interface CliArgs {
 	help: boolean;
 	version: boolean;
 	debug: boolean;
-	/** Track URLs from the command line, in order. */
+	/** Track and playlist URLs from the command line, in order. */
 	urls: string[];
 	/** File with one track URL per line; `-` reads standard input. */
 	input: string | undefined;
@@ -62,9 +62,10 @@ export interface CliArgs {
 
 export const CLI_USAGE = `Usage: bun start [options] [url ...]
 
-Downloads SoundCloud tracks through their download gates. Without a URL,
-in a terminal, the CLI opens a menu: paste a link or search SoundCloud,
-queue several tracks, change the output settings, or log in again.
+Downloads SoundCloud tracks through their download gates. A playlist or
+album link downloads all of its tracks. Without a URL, in a terminal, the
+CLI opens a menu: paste a link or search SoundCloud, queue several tracks,
+change the output settings, or log in again.
 
 Examples:
   bun start                                  Open the menu

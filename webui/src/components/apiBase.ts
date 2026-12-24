@@ -10,3 +10,24 @@ export function resolveApiBase(
 	url.port = '3000';
 	return url.origin;
 }
+
+export const API_BASE = resolveApiBase(
+	typeof window === 'undefined' ? undefined : window.location,
+	import.meta.env.PUBLIC_API_BASE_URL,
+);
+
+/** The answer's JSON, or an error with the server's message or [fallback]. */
+export async function readAnswer<T>(
+	response: Response,
+	fallback: string,
+): Promise<T> {
+	const data = await response.json().catch(() => null);
+	if (!response.ok) throw new Error(data?.error || fallback);
+	return data as T;
+}
+
+export function errorMessage(error: unknown): string {
+	return error instanceof Error
+		? error.message
+		: 'The request failed. Try again.';
+}
