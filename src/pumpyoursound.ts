@@ -11,9 +11,13 @@ import { DirectDownloader } from './directDownload';
 import { urlLooksLikeDirectDownload } from './directLinkRules';
 import { PhaseTimer } from './phaseTimer';
 import { safeFetch } from './safeOutboundUrl';
-import Selectors from './selectors';
 import { loadSoundcloudCookies } from './soundcloudAuth';
-import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
+import {
+	clickSoundcloudAllow,
+	findSoundcloudAuthorizePage,
+	signInToSoundcloud,
+	waitForSoundcloudLogin,
+} from './soundcloudLogin';
 import {
 	completeSpotifyAuthorization,
 	injectSpotifyCookies,
@@ -695,20 +699,14 @@ export class PumpyoursoundDownloader {
 				return;
 			}
 
-			const authorizePage = await this.findAuthorizePageWithAllow();
-			if (authorizePage) {
-				const canRetry = Date.now() - lastAllowAt > 4_000;
-				if (lastAllowAt === 0 || canRetry) {
-					const method = await this.clickSoundcloudAllow(authorizePage);
-					console.log(
-						`PumpYourSound: Allow → ${method} (${authorizePage.url().slice(0, 100)})`,
-					);
-					if (method !== 'miss') {
-						// The loop polls for the step every 400ms; the 4s guard above
-						// keeps a slow redirect from getting a second Allow click.
-						lastAllowAt = Date.now();
-						continue;
-					}
+			// The loop polls for the step every 400ms; the 4s guard keeps a slow
+			// redirect from getting a second Allow click.
+			if (lastAllowAt === 0 || Date.now() - lastAllowAt > 4_000) {
+				const authorizePage = await findSoundcloudAuthorizePage(this.browser);
+				if (authorizePage && (await clickSoundcloudAllow(authorizePage))) {
+					console.log('PumpYourSound: clicked SoundCloud Allow');
+					lastAllowAt = Date.now();
+					continue;
 				}
 			}
 
@@ -759,57 +757,6 @@ export class PumpyoursoundDownloader {
 		throw new Error(
 			`Timed out waiting for PumpYourSound ${expect} step after SoundCloud OAuth.`,
 		);
-	}
-
-	private async findAuthorizePageWithAllow(): Promise<Page | null> {
-		const pages = (await this.browser.pages(true)).filter((p) => !p.isClosed());
-		for (const candidate of [...pages].reverse()) {
-			if (!SC_AUTHORIZE_RE.test(candidate.url())) continue;
-			try {
-				for (const frame of candidate.frames()) {
-					const handle = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-					if (handle) {
-						await handle.dispose().catch(() => {});
-						return candidate;
-					}
-				}
-			} catch {
-				// navigated
-			}
-		}
-		return null;
-	}
-
-	private async clickSoundcloudAllow(oauthPage: Page): Promise<string> {
-		await oauthPage.bringToFront().catch(() => {});
-		for (const frame of oauthPage.frames()) {
-			try {
-				const submit = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-				if (submit) {
-					await submit.click({ delay: 40 });
-					return 'submit_approval';
-				}
-			} catch {
-				// frame gone
-			}
-		}
-		for (const frame of oauthPage.frames()) {
-			try {
-				const clicked = await frame.evaluate(() => {
-					const btn = Array.from(document.querySelectorAll('button')).find(
-						(b) =>
-							/^(allow|accept|connect)$/i.test((b.textContent || '').trim()),
-					) as HTMLButtonElement | undefined;
-					if (!btn) return null;
-					btn.click();
-					return (btn.textContent || '').trim();
-				});
-				if (clicked) return clicked;
-			} catch {
-				// ignore
-			}
-		}
-		return 'miss';
 	}
 
 	/**

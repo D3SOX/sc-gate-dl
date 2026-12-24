@@ -37,6 +37,30 @@ How `destination` affects the job lifecycle:
 
 If `needsGateUrl` is `true`, send `POST /api/job/:id/gate` with `{ "gateUrl": "…" }` and then call `POST /api/job/:id/start`.
 
+## Playlist batches
+
+`POST /api/batch` queues the tracks of a playlist or album. Each track looks for its gate when its turn comes, and other jobs go ahead of waiting batch jobs:
+
+```json
+{
+  "playlistUrl": "https://soundcloud.com/artist/sets/name",
+  "trackIds": [123, 456],
+  "fallback": "ytdlp"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `playlistUrl` | Playlist or album URL *(required)*. |
+| `trackIds` | The `id`s of the tracks to download, from `GET /api/playlist`. Defaults to all tracks. |
+| `outputFormat`, `browserMode` | Same as for [single jobs](#jobs). |
+| `destination` | `library` *(default if the server has a library)* or `client`. |
+| `fallback` | For tracks without a gate: `skip` *(default, the job stops at `waiting_gate`)* or `ytdlp` (download the SoundCloud stream). |
+
+The response lists the `jobIds`. Batch jobs are normal jobs, so every `/api/job/:id` endpoint works with them. They never stop at `waiting_metadata` or `waiting_bandcamp_track`.
+
+`GET /api/jobs` returns the queue as `jobs`: every batch job until you clear it, and other jobs while they wait or run. Each has its `title`, `artist`, `artworkUrl`, `destination`, `progress` and `filename`. `downloadable` says whether `GET /api/job/:id/file` has the file.
+
 ## Reviewing tags
 
 Web UI jobs pause for tag review unless `SC_GATE_DL_REVIEW_TAGS=false`. API jobs pause when `"reviewTags": true` is passed.
@@ -67,7 +91,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 
 ## Search and artwork
 
-- **`GET /api/search?q=…&limit=…&offset=…`:** Searches SoundCloud, or resolves a track/share link (`on.soundcloud.com`) or playlist/album link. Each item has a `source` hint: `download`, `gate`, or `none` (tracks marked `none` may still hide a gate behind a short link), and a `playback` hint: `full`, `preview` (30 seconds), or `none`.
+- **`GET /api/search?q=…&limit=…&offset=…`:** Searches SoundCloud, or resolves a track/share link (`on.soundcloud.com`) or playlist/album link. Each item has a `source` hint: `download`, `gate`, or `none` (tracks marked `none` may still hide a gate behind a short link), and a `playback` hint: `full`, `preview` (30 seconds), or `none`. Tracks in the server's history have `downloaded: true`.
 - **`GET /api/playlist?url=…`:** Returns playlist metadata (`title`, `url`, `uploader`, `trackCount`) and playable `results` in search format. (`POST /api/job` returns `400` with `playlistUrl` for playlists.)
 - **`GET /api/artwork?url=…`:** Proxies cover images from SoundCloud's CDN so clients never contact SoundCloud directly.
 
@@ -81,10 +105,14 @@ Submit tags with `POST /api/job/:id/metadata`:
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/capabilities` | Available browser modes, `BROWSER_VIEW_URL`, library/tag-review flags, and Firefox status |
-| `GET /api/version` | Current `commit`, `latestCommit` on `origin`, and `outdated` flag |
+| `GET /api/version` | Running `version`, `latestVersion` released on GitHub, its `releaseUrl`, and `outdated` flag (`commit` and `latestCommit` repeat the versions for older clients) |
 | `GET /api/search`, `GET /api/playlist`, `GET /api/artwork` | [Search, playlists, and artwork](#search-and-artwork) |
 | `GET /api/feed`, `GET /api/stream` | [Feed and streaming](#feed-and-streaming) |
 | `POST /api/job` | Create a job |
+| `GET /api/jobs` | [The queue](#playlist-batches) |
+| `POST /api/batch` | [Queue a playlist](#playlist-batches) |
+| `POST /api/batch/cancel` | Cancel every waiting or running batch job |
+| `DELETE /api/batch?id=…` | Remove a finished batch job from the queue, or all of them without `id` (files stay) |
 | `GET /api/job/:id` | Job state and progress |
 | `GET /api/job/:id/events` | Progress stream (SSE) |
 | `POST /api/job/:id/gate` | Provide `{ "gateUrl": "…" }` when `needsGateUrl` is `true` |
@@ -93,6 +121,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 | `POST /api/job/:id/metadata` | Submit tags to finish a [tag review](#reviewing-tags) |
 | `GET /api/job/:id/artwork`, `GET /api/job/:id/existing-artwork` | Cover images for tag review |
 | `GET /api/job/:id/file` | Download the finished file |
+| `POST /api/job/:id/library` | Move the finished file of a Web UI job into the music library |
 | `POST /api/job/:id/cancel` | Cancel the job and close its browser |
 | `POST /api/job/:id/soundcloud-cleanup` | Undo only this job's SoundCloud follows, like, repost, and comments |
 | `POST /api/soundcloud/cleanup` | Undo all gate actions on the SoundCloud account |

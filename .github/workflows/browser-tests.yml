@@ -1,0 +1,45 @@
+name: Browser tests
+
+# These run the gates against local copies of their pages. Every run downloads
+# CloakBrowser (about 200 MB), so they run nightly instead of on every push.
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  pull_request:
+    branches:
+      - master
+    paths:
+      - ".github/workflows/browser-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # One file at a time, because its tests share a browser and all fail when
+      # that crashes. A second try with a new browser tells crashes from bugs.
+      - name: Test
+        run: |
+          failed=0
+          for file in $(git ls-files '*.browser.test.ts'); do
+            echo "::group::$file"
+            if ! bun test "./$file" --timeout 30000; then
+              echo "::warning file=$file::Failed on the first try"
+              bun test "./$file" --timeout 30000 || { echo "::error file=$file::Failed twice"; failed=1; }
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"

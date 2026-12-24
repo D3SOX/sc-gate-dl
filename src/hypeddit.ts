@@ -15,7 +15,11 @@ import { PhaseTimer } from './phaseTimer';
 import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { loadSoundcloudCookies } from './soundcloudAuth';
-import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
+import {
+	clickSoundcloudAllow,
+	signInToSoundcloud,
+	waitForSoundcloudLogin,
+} from './soundcloudLogin';
 import { completeSpotifyAuthorization } from './spotifyAuth';
 import type {
 	GateConfig,
@@ -677,17 +681,21 @@ export class HypedditDownloader {
 				),
 		});
 
-		const submitApprovalButton = await soundCloudWindow.waitForSelector(
-			Selectors.SC_SUBMIT_APPROVAL_BUTTON,
-		);
-		if (!submitApprovalButton) {
-			throw new Error('Submit approval button not found');
-		}
-
-		await soundCloudWindow.click(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-		// wait for window to close
+		// The window closes itself once SoundCloud accepted the click. Retry
+		// Allow only when the form is still up a while later.
+		const deadline = Date.now() + 120_000;
+		let lastAllowAt = 0;
 		while (!soundCloudWindow.isClosed()) {
-			await timeout(100);
+			if (Date.now() > deadline) {
+				throw new Error('Timed out waiting for SoundCloud OAuth Allow.');
+			}
+			if (
+				Date.now() - lastAllowAt > 4_000 &&
+				(await clickSoundcloudAllow(soundCloudWindow))
+			) {
+				lastAllowAt = Date.now();
+			}
+			await timeout(400);
 		}
 	}
 

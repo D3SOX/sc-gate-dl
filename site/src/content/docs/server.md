@@ -19,11 +19,11 @@ The image for `amd64` and `arm64` holds everything the install script sets up: t
 
 The API and Web UI have no login, the browser view is unencrypted, and ports that Docker publishes bypass firewalls such as `ufw`. Use the default ports only on a trusted network. On a server that is reachable from the internet, change the published address (see below) before you start the container.
 
-Download [`compose.yaml`](https://github.com/D3SOX/sc-gate-dl/blob/master/compose.yaml) into a new folder, choose a password for the remote browser view (only the first 8 characters count), and start it:
+Download [`compose.yaml`](https://github.com/D3SOX/sc-gate-dl/blob/release/compose.yaml) into a new folder, choose a password for the remote browser view (only the first 8 characters count), and start it:
 
 ```bash
 mkdir sc-gate-dl && cd sc-gate-dl
-curl -fsSLO https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/D3SOX/sc-gate-dl/release/compose.yaml
 echo 'VNC_PASSWORD=CHANGE_ME' > .env
 docker compose up -d
 ```
@@ -32,17 +32,15 @@ Then open the Web UI at `http://SERVER:4321`, go to **Settings**, and sign in to
 
 - **Data:** Logins, settings, history, and downloads are in the `data` volume, mounted at `/data`. Its `.env` holds what you save in **Settings**.
 - **Other settings:** Add [variables](/docs/configuration/) that **Settings** doesn't show under `environment` in `compose.yaml`. Variables set there override **Settings**.
-- **Music library:** To use [library jobs](/docs/api/#jobs), uncomment the two `/music` lines in `compose.yaml`. The folder must be writable for UID `1000`.
+- **Music library:** To save finished files into a folder of the server, uncomment the two `/music` lines in `compose.yaml`. The folder must be writable for UID `1000`.
 - **Ports:** Keep the host ports `3000` and `4321`, because the Web UI calls the API on port `3000` of its own host. If you change `6080`, set `BROWSER_VIEW_URL` too.
 - **Published address:** For [Tailscale](#private-access-with-tailscale) or a reverse proxy running directly on the host, publish the ports as `127.0.0.1:3000:3000` and so on. A Tailscale container with bridge networking can't reach `127.0.0.1` of the host, so publish them on the address of Docker's bridge instead, usually `172.17.0.1:3000:3000`.
 
-Update to the newest image, which is rebuilt on every change and once a week for a current yt-dlp and Firefox:
+The Web UI tells you when a new version is out. Update to the newest image, which is also rebuilt once a week for a current yt-dlp and Firefox:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
-
-The Web UI's notice about new commits doesn't work in Docker, so pull now and then.
 
 Show the logs with `docker compose logs -f`.
 
@@ -57,7 +55,7 @@ Run headed browsers on a headless Linux server using a virtual display (`Xvfb`),
 On **Arch Linux** or **Debian**, run this as the user that should own the services:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/install-server.sh | bash
+curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/release/install-server.sh | bash
 ```
 
 What it does:
@@ -68,7 +66,7 @@ What it does:
 
 Afterwards, fill in the gate variables in `.env` (see [Installation](/docs/installation/#1-create-the-env-file)) and restart `sc-gate-app.service`.
 
-Re-run the script to update sc-gate-dl and restart the stack (keeps `.env` and your VNC password; rewrites the systemd unit files).
+**To update,** run the same command again. It installs the newest release, updates yt-dlp on Debian, rewrites the systemd unit files, and restarts the stack. Your `.env`, logins, and VNC password stay.
 
 ### Manual setup
 
@@ -251,7 +249,13 @@ systemctl --user status sc-gate-dl.target
 journalctl --user -u sc-gate-app.service -f
 ```
 
-**Update sc-gate-dl** (the Web UI notifies you when new commits are available; restarting the app rebuilds it):
+**Update sc-gate-dl** when the Web UI tells you that a new version is out. If you used the [install script](#install-script), run it again:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/release/install-server.sh | bash
+```
+
+After a manual setup, pull the new version and restart the app, which rebuilds it:
 
 ```bash
 cd ~/sc-gate-dl
@@ -259,6 +263,8 @@ git pull --ff-only
 bun install --frozen-lockfile
 systemctl --user restart sc-gate-app.service
 ```
+
+If you installed it before version 1.0.0, [switch to releases](/docs/installation/#updating) first. The install script does this for you.
 
 **Restart the whole stack:**
 

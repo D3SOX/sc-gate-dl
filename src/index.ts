@@ -2,6 +2,7 @@ import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { confirm, input, Separator, select } from '@inquirer/prompts';
 import type { CookieData } from 'puppeteer';
+import { version } from '../package.json';
 import { resolveDownloadedAudio } from './archiveAudio';
 import { ArtistfyDownloader } from './artistfy';
 import { AudioProcessor } from './audioProcessor';
@@ -59,7 +60,11 @@ import { moveIntoLibrary } from './libraryDestination';
 import { MypresskitDownloader } from './mypresskit';
 import { PumpyoursoundDownloader } from './pumpyoursound';
 import { RUN_ID_ENV, type RunLog, startRunLog } from './runLog';
-import { searchSoundcloud } from './search';
+import {
+	isSoundcloudPlaylistUrl,
+	playlistTracks,
+	searchSoundcloud,
+} from './search';
 import { type CleanupResult, SoundcloudClient } from './soundcloud';
 import { tokenAccount } from './soundcloudAuth';
 import { checkCreatorDownload } from './soundcloudDownload';
@@ -243,7 +248,7 @@ function versionText(): string {
 	} catch {
 		// No git: the commit stays unknown.
 	}
-	return `sc-gate-dl ${commit} (Bun ${Bun.version}, ${process.platform} ${process.arch})`;
+	return `sc-gate-dl ${version} (commit ${commit}, Bun ${Bun.version}, ${process.platform} ${process.arch})`;
 }
 
 // Errors outside the awaited flow, such as from a browser event handler,
@@ -381,12 +386,64 @@ function checkLogins(force: boolean) {
 	});
 }
 
+/**
+ * Replaces playlist and album links with their tracks, each track once. Links
+ * that cannot be loaded become failed results.
+ */
+async function expandPlaylists(
+	links: string[],
+	{ soundcloudClient }: RunContext,
+): Promise<{ urls: string[]; failed: TrackResult[] }> {
+	/** The links to download by the track they lead to, so none runs twice. */
+	const urls = new Map<string, string>();
+	const add = (track: string, link: string) => {
+		if (!urls.has(track)) urls.set(track, link);
+	};
+	const failed: TrackResult[] = [];
+	for (const link of links) {
+		// runQueue reports links it cannot use.
+		if (validateSoundcloudUrl(link) !== true) {
+			add(link, link);
+			continue;
+		}
+		try {
+			// A share link only shows what it is once it is resolved.
+			const url = await resolveSoundcloudUrl(link);
+			if (!isSoundcloudPlaylistUrl(url)) {
+				add(url, link);
+				continue;
+			}
+			const playlist = await soundcloudClient.getPlaylist(url);
+			const { tracks, trackCount } = playlistTracks(playlist);
+			if (tracks.length === 0) {
+				throw new CliError('None of the playlist’s tracks can be loaded.', {
+					code: 'PLAYLIST_EMPTY',
+					exitCode: EXIT.notFound,
+				});
+			}
+			const missing = trackCount - tracks.length;
+			console.log(
+				`\n${c.magenta(symbols.note)} ${c.bold(playlist.title)} ${c.dim(
+					`— ${tracks.length} track${tracks.length === 1 ? '' : 's'}${missing > 0 ? `, ${missing} not available` : ''}`,
+				)}`,
+			);
+			for (const { permalink_url } of tracks) add(permalink_url, permalink_url);
+		} catch (error) {
+			const info = classifyError(error);
+			printError(`${link}: ${info.message}`, info.fix);
+			reportStack(error);
+			failed.push({ url: link, path: null, error: info });
+		}
+	}
+	return { urls: [...urls.values()], failed };
+}
+
 /** Downloads the tracks in order; one failure does not stop the rest. */
 async function runQueue(
-	urls: string[],
+	links: string[],
 	context: RunContext,
 ): Promise<TrackResult[]> {
-	const results: TrackResult[] = [];
+	const { urls, failed: results } = await expandPlaylists(links, context);
 	for (const [index, url] of urls.entries()) {
 		if (urls.length > 1) {
 			console.log(
@@ -395,7 +452,8 @@ async function runQueue(
 		}
 		const validation = validateSoundcloudUrl(url);
 		if (validation !== true) {
-			const fix = 'Use a track link like https://soundcloud.com/artist/track.';
+			const fix =
+				'Use a track or playlist link like https://soundcloud.com/artist/track.';
 			printError(validation, fix);
 			results.push({
 				url,
@@ -635,7 +693,8 @@ async function runMenu(context: RunContext): Promise<number> {
 					{
 						name: 'Download a track',
 						value: 'download',
-						description: 'Paste a SoundCloud link, or type words to search',
+						description:
+							'Paste a track or playlist link, or type words to search',
 					},
 					{
 						name: 'Download several tracks',

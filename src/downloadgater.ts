@@ -3,16 +3,21 @@ import type { Browser, CookieData, Frame, Page } from 'puppeteer';
 import { CancellableBrowserLaunch } from './browserLaunch';
 import { progressBarStream } from './downloadStream';
 import { PhaseTimer } from './phaseTimer';
-import Selectors from './selectors';
 import { loadSoundcloudCookies } from './soundcloudAuth';
-import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
+import {
+	clickSoundcloudAllow,
+	findSoundcloudAuthorizePage,
+	isSoundcloudHost,
+	signInToSoundcloud,
+	waitForSoundcloudLogin,
+} from './soundcloudLogin';
 import {
 	completeSpotifyAuthorization,
 	injectSpotifyCookies,
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
 import type { GateConfig, ProgressCallback } from './types';
-import { timeout } from './utils';
+import { isNavigationError, timeout } from './utils';
 
 const DG_EMAIL_INPUT =
 	'section.gate-flow .email-capture-row input[type="email"]';
@@ -645,8 +650,6 @@ export class DownloadgaterDownloader {
 			await timeout(300);
 		}
 
-		const pagesBefore = new Set(await this.browser.pages(true));
-
 		const clicked = await page.evaluate(() => {
 			// "Connect & Follow on Spotify" is the Spotify step, not this one.
 			const btn = Array.from(document.querySelectorAll('button')).find((el) => {
@@ -671,23 +674,23 @@ export class DownloadgaterDownloader {
 		const hardDeadline = Date.now() + 12 * 60_000;
 		let deadline = Date.now() + 120_000;
 		while (Date.now() < deadline) {
-			const oauthPage = await this.findSoundcloudOauthPage(page, pagesBefore);
+			// Authorize may open in this tab or in another one.
 			const active =
-				oauthPage ??
-				(!page.isClosed() ? page : null) ??
-				(await this.findPageWithApprovalButton());
+				(await findSoundcloudAuthorizePage(this.browser)) ??
+				[page, ...(await this.browser.pages(true))].find(
+					(candidate) =>
+						!candidate.isClosed() && isSoundcloudHost(candidate.url()),
+				) ??
+				page;
 
-			if (!active || active.isClosed()) {
+			if (active.isClosed()) {
 				await timeout(300);
 				continue;
 			}
 
 			const url = active.url();
 
-			if (
-				/soundcloud\.com|secure\.soundcloud\.com/i.test(url) &&
-				!url.includes('downloadgater.com')
-			) {
+			if (isSoundcloudHost(url)) {
 				const allowed = await this.clickSoundcloudOauthAllow(active);
 				if (!allowed) {
 					// Authorize shell can render before #submit_approval is attached.
@@ -699,20 +702,6 @@ export class DownloadgaterDownloader {
 					);
 					await timeout(1_000);
 				}
-				continue;
-			}
-
-			// Gate tab may still be downloadgater while authorize is another target.
-			const approvalTab = await this.findPageWithApprovalButton();
-			if (approvalTab) {
-				const allowed = await this.clickSoundcloudOauthAllow(approvalTab);
-				if (allowed) {
-					deadline = Math.min(
-						hardDeadline,
-						Math.max(deadline, Date.now() + 120_000),
-					);
-				}
-				await timeout(1_000);
 				continue;
 			}
 
@@ -735,25 +724,11 @@ export class DownloadgaterDownloader {
 				);
 			}
 
-			await this.clickUnlockFinishIfPresent(active);
-
-			if (await this.hasDownloadButton(active)) {
-				await timeout(500);
-				return;
-			}
-
-			// Unlock query is present briefly, then stripped into localStorage by the SPA.
-			if (/[?&]unlock=/i.test(url)) {
-				await timeout(1_500);
-				return;
-			}
-
-			if (!page.isClosed()) {
-				const pane = await this.detectPane(page);
-				if (pane !== 'soundcloud' && pane !== 'unknown') {
-					await timeout(500);
-					return;
-				}
+			try {
+				if (await this.soundcloudStepDone(page, active)) return;
+			} catch (error) {
+				// The gate's tab itself goes to SoundCloud and back.
+				if (!isNavigationError(error)) throw error;
 			}
 
 			await timeout(400);
@@ -764,130 +739,45 @@ export class DownloadgaterDownloader {
 		);
 	}
 
-	private async findSoundcloudOauthPage(
-		gatePage: Page,
-		pagesBefore: Set<Page>,
-	): Promise<Page | null> {
-		const pages = await this.browser.pages(true);
-
-		const byAuthorizeUrl = pages.find((candidate) => {
-			if (candidate.isClosed()) return false;
-			return /secure\.soundcloud\.com\/authorize|soundcloud\.com\/.*\/?authorize/i.test(
-				candidate.url(),
-			);
-		});
-		if (byAuthorizeUrl) return byAuthorizeUrl;
-
-		if (!gatePage.isClosed()) {
-			const gateUrl = gatePage.url();
-			if (/soundcloud\.com|secure\.soundcloud\.com/i.test(gateUrl)) {
-				return gatePage;
-			}
+	/** Whether the gate went on after the SoundCloud step. */
+	private async soundcloudStepDone(page: Page, active: Page): Promise<boolean> {
+		await this.clickUnlockFinishIfPresent(active);
+		if (await this.hasDownloadButton(active)) {
+			await timeout(500);
+			return true;
 		}
-
-		return (
-			pages.find((candidate) => {
-				if (candidate === gatePage || candidate.isClosed()) return false;
-				const candidateUrl = candidate.url();
-				return (
-					/soundcloud\.com|secure\.soundcloud\.com/i.test(candidateUrl) ||
-					(!pagesBefore.has(candidate) &&
-						candidateUrl !== 'about:blank' &&
-						/soundcloud/i.test(candidateUrl))
-				);
-			}) ?? null
-		);
+		// Unlock query is present briefly, then stripped into localStorage by the SPA.
+		if (/[?&]unlock=/i.test(active.url())) {
+			await timeout(1_500);
+			return true;
+		}
+		if (page.isClosed()) return false;
+		const pane = await this.detectPane(page);
+		if (pane === 'soundcloud' || pane === 'unknown') return false;
+		await timeout(500);
+		return true;
 	}
 
-	private async findPageWithApprovalButton(): Promise<Page | null> {
-		for (const candidate of await this.browser.pages(true)) {
-			if (candidate.isClosed()) continue;
-			try {
-				for (const frame of candidate.frames()) {
-					const handle = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-					if (handle) {
-						await handle.dispose();
-						return candidate;
-					}
-				}
-			} catch {
-				// page/frame navigated
-			}
-		}
-		return null;
-	}
-
-	/** Approve OAuth only — never the sign-in email "Continue". */
 	private async clickSoundcloudOauthAllow(oauthPage: Page): Promise<boolean> {
-		try {
-			await oauthPage.bringToFront();
-		} catch {
-			// tab may be navigating
+		if (await clickSoundcloudAllow(oauthPage)) {
+			console.log('DownloadGater: clicked SoundCloud Allow');
+			return true;
 		}
-
-		const needsLogin = await oauthPage
-			.evaluate(() =>
-				/sign in or create an account/i.test(document.body?.innerText || ''),
-			)
-			.catch(() => false);
-
-		// Trusted pointer click — authorize ignores plain DOM click() under CloakBrowser.
-		for (const frame of oauthPage.frames()) {
-			try {
-				const submit = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-				if (submit) {
-					await submit.click({ delay: 40 });
-					console.log(
-						'DownloadGater: clicked SoundCloud OAuth submit_approval',
-					);
-					return true;
-				}
-			} catch {
-				// frame detached / navigated
-			}
-		}
-
-		for (const frame of oauthPage.frames()) {
-			try {
-				const clicked = await frame.evaluate(() => {
-					const approve = Array.from(document.querySelectorAll('button')).find(
-						(btn) =>
-							/^(connect|allow|authorize|accept)$/i.test(
-								(btn.textContent || '').trim(),
-							) && !(btn as HTMLButtonElement).disabled,
-					) as HTMLButtonElement | undefined;
-					if (!approve) return null;
-					approve.click();
-					return (approve.textContent || '').trim();
-				});
-				if (clicked) {
-					console.log(`DownloadGater: clicked SoundCloud OAuth ${clicked}`);
-					return true;
-				}
-			} catch {
-				// frame detached / navigated
-			}
-		}
-
-		if (needsLogin) {
-			await waitForSoundcloudLogin(oauthPage, {
-				interactive: this.config.browserMode === 'headed',
-				onWaiting: () =>
-					this.emitProgress(
-						'handling_gates',
-						'Log in to SoundCloud in the browser to continue...',
-						50,
-						{
-							currentGate: 'soundcloud',
-							browserActive: true,
-							requiresAttention: true,
-						},
-					),
-			});
-			return this.clickSoundcloudOauthAllow(oauthPage);
-		}
-
-		return false;
+		const loggedIn = await waitForSoundcloudLogin(oauthPage, {
+			interactive: this.config.browserMode === 'headed',
+			onWaiting: () =>
+				this.emitProgress(
+					'handling_gates',
+					'Log in to SoundCloud in the browser to continue...',
+					50,
+					{
+						currentGate: 'soundcloud',
+						browserActive: true,
+						requiresAttention: true,
+					},
+				),
+		});
+		return loggedIn && clickSoundcloudAllow(oauthPage);
 	}
 
 	private async handleDownload(page: Page) {

@@ -3,6 +3,8 @@ type QueueTask = () => Promise<void>;
 interface QueuedJob {
 	id: string;
 	run: QueueTask;
+	/** Part of a batch, which lets every other job go first. */
+	batch: boolean;
 }
 
 interface JobQueueHooks {
@@ -24,22 +26,26 @@ export class JobQueue {
 
 	constructor(private readonly hooks: JobQueueHooks) {}
 
-	enqueue(id: string, run: QueueTask): EnqueueResult {
+	enqueue(id: string, run: QueueTask, batch = false): EnqueueResult {
 		if (this.activeJobId === id) return { queued: false, position: 0 };
 		const existingPosition = this.getPosition(id);
 		if (existingPosition > 0) {
 			return { queued: true, position: existingPosition };
 		}
 
-		const queuedJob = { id, run };
+		const queuedJob = { id, run, batch };
 		if (!this.activeJobId) {
 			this.start(queuedJob);
 			return { queued: false, position: 0 };
 		}
 
-		this.waiting.push(queuedJob);
+		const firstBatchJob = batch
+			? -1
+			: this.waiting.findIndex((job) => job.batch);
+		const index = firstBatchJob === -1 ? this.waiting.length : firstBatchJob;
+		this.waiting.splice(index, 0, queuedJob);
 		this.notifyPositions();
-		return { queued: true, position: this.waiting.length };
+		return { queued: true, position: index + 1 };
 	}
 
 	/** Removes a waiting job. Active jobs are cancelled by their downloader. */

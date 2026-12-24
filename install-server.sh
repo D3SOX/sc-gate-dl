@@ -3,7 +3,7 @@
 # https://sc-gate-dl.d3sox.me/docs/server/:
 # Xvfb, x11vnc, noVNC and the app as systemd user services.
 #
-#   curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/install-server.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/release/install-server.sh | bash
 #
 # Supports Arch Linux and Debian. Run it as the user the services should run
 # as, not as root. Running it again updates sc-gate-dl, rewrites the unit files
@@ -46,10 +46,16 @@ main() {
 
 	if [ -d "$app_dir/.git" ]; then
 		step "Updating $app_dir"
+		# Installs from before version 1.0.0 follow master.
+		if [ "$(git -C "$app_dir" branch --show-current)" = master ]; then
+			git -C "$app_dir" remote set-branches --add origin release
+			git -C "$app_dir" fetch origin
+			git -C "$app_dir" switch release
+		fi
 		git -C "$app_dir" pull --ff-only
 	else
 		step "Cloning sc-gate-dl to $app_dir"
-		git clone "$repo_url" "$app_dir"
+		git clone --branch release "$repo_url" "$app_dir"
 	fi
 	# When this runs from an older local copy, such as $app_dir/install-server.sh
 	# before the pull, bash has already read the old script and would still write
@@ -142,6 +148,7 @@ sc-gate-dl is running. The Web UI builds on each start, which takes a moment.
 
   Web UI:  http://$host:4321
   Logs:    journalctl --user -u sc-gate-app.service -f
+  Update:  run this script again
 
 $app_dir/.env holds the gate settings. Restart the app after changing it:
   systemctl --user restart sc-gate-app.service

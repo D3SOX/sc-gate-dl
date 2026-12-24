@@ -24,9 +24,9 @@ import Base from '../layouts/Base.astro';
 import { sources } from '../sources';
 
 const userscriptUrl =
-	'https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js';
+	'https://raw.githubusercontent.com/D3SOX/sc-gate-dl/release/userscript/sc-gate-dl.user.js';
 
-const install = `git clone https://github.com/D3SOX/sc-gate-dl
+const install = `git clone -b release https://github.com/D3SOX/sc-gate-dl
 cd sc-gate-dl
 bun install
 cp .env.example .env
@@ -100,7 +100,7 @@ bun start --login`;
 			<article>
 				<h3><AppWindow aria-hidden="true" /> Web UI</h3>
 				<p>
-					Search SoundCloud, pick from playlists, and review tags before saving.
+					Search SoundCloud, queue whole playlists, and review tags before saving.
 					Control the browser right in the page when a gate needs input.
 				</p>
 				<Code code="bun webui" lang="bash" theme="css-variables" />

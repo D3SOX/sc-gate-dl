@@ -21,12 +21,17 @@ import {
 } from './downloadStream';
 import { PhaseTimer } from './phaseTimer';
 import { safeFetch } from './safeOutboundUrl';
-import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { loadSoundcloudCookies } from './soundcloudAuth';
-import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
+import {
+	clickSoundcloudAllow,
+	findSoundcloudAuthorizePage,
+	signInToSoundcloud,
+	waitForSoundcloudLogin,
+} from './soundcloudLogin';
 import type { GateConfig, ProgressCallback } from './types';
 import {
+	isNavigationError,
 	resolveGateUrlOrFollow,
 	safeDecodeURIComponent,
 	sanitizeFilenamePart,
@@ -76,13 +81,6 @@ const PLATFORM_BY_INPUT_NAME: Record<string, SocialPlatform> = {
 	X: 'twitter',
 	YouTube: 'youtube',
 };
-
-function isNavigationError(error: unknown): boolean {
-	const message = error instanceof Error ? error.message : String(error);
-	return /Execution context was destroyed|Cannot find context|frame was detached|Target closed|Session closed|Navigating frame/i.test(
-		message,
-	);
-}
 
 function safePageUrl(page: Page): string {
 	try {
@@ -223,7 +221,7 @@ export class StillhypeDownloader {
 					continue;
 				}
 				if (!STILLHYPE_ORIGIN_RE.test(pageUrl)) {
-					const oauthTab = await this.findSoundcloudOauthPage();
+					const oauthTab = await findSoundcloudAuthorizePage(this.browser);
 					if (oauthTab) {
 						await timer.time('soundcloud oauth', () =>
 							this.completeSoundcloudOauth(oauthTab),
@@ -851,7 +849,7 @@ export class StillhypeDownloader {
 			if (SC_AUTHORIZE_RE.test(url) || SC_OAUTH_CALLBACK_RE.test(url)) {
 				return 'oauth';
 			}
-			const oauthTab = await this.findSoundcloudOauthPage();
+			const oauthTab = await findSoundcloudAuthorizePage(this.browser);
 			if (oauthTab && oauthTab !== page) return 'oauth';
 
 			if (STILLHYPE_ORIGIN_RE.test(url)) {
@@ -870,7 +868,7 @@ export class StillhypeDownloader {
 			if (SC_AUTHORIZE_RE.test(url) || SC_OAUTH_CALLBACK_RE.test(url)) {
 				return true;
 			}
-			if (await this.findSoundcloudOauthPage()) return true;
+			if (await findSoundcloudAuthorizePage(this.browser)) return true;
 			await timeout(200);
 		}
 		return false;
@@ -886,14 +884,9 @@ export class StillhypeDownloader {
 		let allowClicks = 0;
 
 		while (Date.now() < deadline) {
-			const oauthPage =
-				(await this.findSoundcloudOauthPage()) ??
-				(SC_AUTHORIZE_RE.test(safePageUrl(startPage)) && !startPage.isClosed()
-					? startPage
-					: null) ??
-				(await this.findPageWithApprovalButton());
+			const oauthPage = await findSoundcloudAuthorizePage(this.browser);
 
-			if (oauthPage && !oauthPage.isClosed()) {
+			if (oauthPage) {
 				sawAuthorize = true;
 				const canRetry = Date.now() - lastAllowAt > 3_000;
 				if (lastAllowAt === 0 || canRetry) {
@@ -976,148 +969,22 @@ export class StillhypeDownloader {
 		return null;
 	}
 
-	private async findSoundcloudOauthPage(): Promise<Page | null> {
-		for (const candidate of await this.browser.pages(true)) {
-			if (candidate.isClosed()) continue;
-			if (SC_AUTHORIZE_RE.test(safePageUrl(candidate))) return candidate;
-		}
-		return null;
-	}
-
-	private async findPageWithApprovalButton(): Promise<Page | null> {
-		for (const candidate of await this.browser.pages(true)) {
-			if (candidate.isClosed()) continue;
-			try {
-				for (const frame of candidate.frames()) {
-					const handle = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-					if (handle) {
-						await handle.dispose();
-						return candidate;
-					}
-				}
-			} catch {
-				// page/frame navigated
-			}
-		}
-		return null;
-	}
-
 	private async clickSoundcloudOauthAllow(oauthPage: Page): Promise<boolean> {
-		try {
-			await oauthPage.bringToFront();
-		} catch {
-			// tab may be navigating
-		}
-
-		const ready = await oauthPage
-			.waitForFunction(
-				() => {
-					const text = document.body?.innerText || '';
-					if (/sign in or create an account/i.test(text)) return 'login';
-					if (document.querySelector('#submit_approval')) return 'submit';
-					if (
-						Array.from(document.querySelectorAll('button')).some((btn) =>
-							/^(allow|connect|authorize|accept)$/i.test(
-								(btn.textContent || '').trim(),
-							),
-						)
-					) {
-						return 'allow';
-					}
-					return false;
-				},
-				{ timeout: 20_000 },
-			)
-			.then(async (handle) => {
-				const value = await handle.jsonValue();
-				await handle.dispose().catch(() => {});
-				return value as string;
-			})
-			.catch(() => null);
-
-		if (ready === 'login') {
-			await waitForSoundcloudLogin(oauthPage, {
-				interactive: this.config.browserMode === 'headed',
-				onWaiting: () =>
-					this.emitProgress(
-						'handling_gates',
-						'Log in to SoundCloud in the browser to continue...',
-						50,
-						{
-							currentGate: 'soundcloud',
-							browserActive: true,
-							requiresAttention: true,
-						},
-					),
-			});
-			return this.clickSoundcloudOauthAllow(oauthPage);
-		}
-
-		if (ready !== 'submit' && ready !== 'allow') {
-			return false;
-		}
-
-		for (const frame of oauthPage.frames()) {
-			try {
-				const submit = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-				if (submit) {
-					await submit.click({ delay: 40 });
-					await submit.dispose().catch(() => {});
-					return true;
-				}
-			} catch {
-				// frame detached
-			}
-		}
-
-		// Newer authorize UI: plain "Allow" button (no #submit_approval).
-		// CloakBrowser ignores synthetic DOM click() — use a trusted pointer click.
-		try {
-			const handle = await oauthPage.evaluateHandle(() => {
-				const btn = Array.from(document.querySelectorAll('button')).find(
-					(el) =>
-						/^(allow|connect|authorize|accept)$/i.test(
-							(el.textContent || '').trim(),
-						) && !(el as HTMLButtonElement).disabled,
-				);
-				return btn ?? null;
-			});
-			const element = handle.asElement();
-			if (element) {
-				const button = await element.toElement('button');
-				await button.click({ delay: 40 });
-				await handle.dispose().catch(() => {});
-				return true;
-			}
-			await handle.dispose().catch(() => {});
-		} catch {
-			// navigating
-		}
-
-		try {
-			const box = await oauthPage.evaluate(() => {
-				const btn = Array.from(document.querySelectorAll('button')).find(
-					(el) =>
-						/^(allow|connect|authorize|accept)$/i.test(
-							(el.textContent || '').trim(),
-						) && !(el as HTMLButtonElement).disabled,
-				);
-				if (!btn) return null;
-				const rect = btn.getBoundingClientRect();
-				return {
-					x: rect.x + rect.width / 2,
-					y: rect.y + rect.height / 2,
-				};
-			});
-			if (box) {
-				await oauthPage.mouse.click(box.x, box.y, { delay: 40 });
-				return true;
-			}
-		} catch {
-			// navigating
-		}
-
-		return false;
+		await waitForSoundcloudLogin(oauthPage, {
+			interactive: this.config.browserMode === 'headed',
+			onWaiting: () =>
+				this.emitProgress(
+					'handling_gates',
+					'Log in to SoundCloud in the browser to continue...',
+					50,
+					{
+						currentGate: 'soundcloud',
+						browserActive: true,
+						requiresAttention: true,
+					},
+				),
+		});
+		return clickSoundcloudAllow(oauthPage);
 	}
 
 	/**

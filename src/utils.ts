@@ -936,6 +936,13 @@ export function getDefaultMetadata(track: SoundcloudTrack): Metadata {
 	};
 }
 
+export function isNavigationError(error: unknown): boolean {
+	const message = error instanceof Error ? error.message : String(error);
+	return /Execution context was destroyed|Cannot find context|frame was detached|Target closed|Session closed|Navigating frame/i.test(
+		message,
+	);
+}
+
 export function safeDecodeURIComponent(value: string): string {
 	try {
 		return decodeURIComponent(value);

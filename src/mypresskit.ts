@@ -16,7 +16,12 @@ import {
 import { PhaseTimer } from './phaseTimer';
 import { safeFetch } from './safeOutboundUrl';
 import { loadSoundcloudCookies } from './soundcloudAuth';
-import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
+import {
+	clickSoundcloudAllow,
+	findSoundcloudAuthorizePage,
+	signInToSoundcloud,
+	waitForSoundcloudLogin,
+} from './soundcloudLogin';
 import {
 	completeSpotifyAuthorization,
 	findSpotifyAuthorizePage,
@@ -26,7 +31,6 @@ import {
 import type { GateConfig, ProgressCallback } from './types';
 import { safeDecodeURIComponent, sanitizeFilenamePart, timeout } from './utils';
 
-const SC_AUTHORIZE_RE = /secure\.soundcloud\.com\/authorize/i;
 const USER_AGENT =
 	'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
@@ -43,15 +47,6 @@ type VerifyBody = {
 	downloadToken?: string | null;
 	capturedEmail?: string | null;
 };
-
-function safePageUrl(page: Page): string {
-	try {
-		if (page.isClosed()) return '';
-		return page.url();
-	} catch {
-		return '';
-	}
-}
 
 export class MypresskitDownloader {
 	private browser!: Browser;
@@ -496,7 +491,7 @@ export class MypresskitDownloader {
 		console.log(`MyPressKit OAuth open for step ${step.index} (${step.type})`);
 
 		let oauthPage = await popupPromise;
-		if (!oauthPage) oauthPage = await this.findSoundcloudOauthPage();
+		if (!oauthPage) oauthPage = await findSoundcloudAuthorizePage(this.browser);
 		if (oauthPage) {
 			await this.completeSoundcloudOauth(oauthPage);
 		} else {
@@ -534,14 +529,6 @@ export class MypresskitDownloader {
 		);
 	}
 
-	private async findSoundcloudOauthPage(): Promise<Page | null> {
-		for (const candidate of await this.browser.pages()) {
-			if (candidate.isClosed()) continue;
-			if (SC_AUTHORIZE_RE.test(safePageUrl(candidate))) return candidate;
-		}
-		return null;
-	}
-
 	private async completeSoundcloudOauth(startPage: Page) {
 		const hardDeadline = Date.now() + 12 * 60_000;
 		let deadline = Date.now() + 180_000;
@@ -550,13 +537,9 @@ export class MypresskitDownloader {
 		let allowClicks = 0;
 
 		while (Date.now() < deadline) {
-			const oauthPage =
-				(await this.findSoundcloudOauthPage()) ??
-				(SC_AUTHORIZE_RE.test(safePageUrl(startPage)) && !startPage.isClosed()
-					? startPage
-					: null);
+			const oauthPage = await findSoundcloudAuthorizePage(this.browser);
 
-			if (oauthPage && !oauthPage.isClosed()) {
+			if (oauthPage) {
 				sawAuthorize = true;
 				const canRetry = Date.now() - lastAllowAt > 3_000;
 				if (lastAllowAt === 0 || canRetry) {
@@ -591,8 +574,6 @@ export class MypresskitDownloader {
 	}
 
 	private async clickSoundcloudOauthAllow(oauthPage: Page): Promise<boolean> {
-		await oauthPage.bringToFront().catch(() => {});
-
 		await waitForSoundcloudLogin(oauthPage, {
 			interactive: this.config.browserMode === 'headed',
 			onWaiting: () => {
@@ -609,30 +590,7 @@ export class MypresskitDownloader {
 			},
 		});
 
-		const clicked = await oauthPage
-			.evaluate(() => {
-				const buttons = Array.from(document.querySelectorAll('button'));
-				const allow = buttons.find((b) =>
-					/^(allow|connect|authorize|accept)$/i.test(
-						(b.textContent || '').trim(),
-					),
-				);
-				if (allow) {
-					(allow as HTMLButtonElement).click();
-					return true;
-				}
-				const byId = document.querySelector(
-					'button#submit_approval, button[name="accept"]',
-				) as HTMLButtonElement | null;
-				if (byId) {
-					byId.click();
-					return true;
-				}
-				return false;
-			})
-			.catch(() => false);
-
-		return clicked;
+		return clickSoundcloudAllow(oauthPage);
 	}
 
 	private async downloadWithToken(

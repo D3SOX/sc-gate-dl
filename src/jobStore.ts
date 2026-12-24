@@ -7,6 +7,16 @@ import type {
 } from './types';
 
 const FINISHED_STAGES = new Set<JobStage>(['ready', 'error', 'cancelled']);
+/** Stages nothing leaves without the user: finished, or a job never started. */
+const IDLE_STAGES = new Set<JobStage>([
+	...FINISHED_STAGES,
+	'pending',
+	'waiting_gate',
+]);
+
+export function isIdleJob(job: Job): boolean {
+	return IDLE_STAGES.has(job.progress.stage);
+}
 
 type ProgressListener = (progress: JobProgress) => void;
 type FinishListener = (job: Job) => void;
@@ -44,6 +54,8 @@ class JobStore {
 			destination,
 			libraryFilename: null,
 			reviewTags: false,
+			batch: false,
+			streamFallback: false,
 			cancelled: false,
 			track: null,
 			defaultMetadata: null,
@@ -74,6 +86,11 @@ class JobStore {
 	 */
 	get(id: string): Job | undefined {
 		return this.jobs.get(id);
+	}
+
+	/** Every job, oldest first. */
+	list(): Job[] {
+		return [...this.jobs.values()];
 	}
 
 	/** True when another job already claims this downloads/ filename. */
@@ -286,25 +303,38 @@ class JobStore {
 	}
 
 	/**
-	 * Delete a job
+	 * Delete a job. Clients still waiting for it hear that it is cancelled.
 	 */
 	delete(id: string): boolean {
 		this.resolveBandcampTrackSelection(id, null);
+		const job = this.jobs.get(id);
+		if (job && !FINISHED_STAGES.has(job.progress.stage)) {
+			for (const listener of this.listeners.get(id) ?? []) {
+				listener({
+					stage: 'cancelled',
+					message: 'Download cancelled',
+					percent: 0,
+				});
+			}
+		}
 		this.listeners.delete(id);
 		return this.jobs.delete(id);
 	}
 
 	/**
-	 * Forget finished jobs idle for longer than `maxIdleMs`, releasing their
-	 * artwork buffers. Their files stay in downloads/.
+	 * Forget finished and never started jobs idle for longer than `maxIdleMs`,
+	 * releasing their artwork buffers. Their files stay in downloads/. Batch
+	 * jobs stay in the queue until the user clears it, without the buffers.
 	 */
 	cleanup(maxIdleMs: number, now = Date.now()): number {
 		let deleted = 0;
 		for (const [id, job] of this.jobs) {
-			if (
-				FINISHED_STAGES.has(job.progress.stage) &&
-				now - job.updatedAt.getTime() > maxIdleMs
-			) {
+			if (isIdleJob(job) && now - job.updatedAt.getTime() > maxIdleMs) {
+				if (job.batch) {
+					job.artworkBuffer = null;
+					job.existingArtworkBuffer = null;
+					continue;
+				}
 				this.delete(id);
 				deleted++;
 			}

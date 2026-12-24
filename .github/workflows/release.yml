@@ -1,0 +1,151 @@
+name: Release
+
+# People only get releases: the Docker image, the site, and the release branch,
+# which clones, the install script and the userscript use. To publish one, raise
+# the version in package.json on master.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "package.json"
+      - ".github/workflows/release.yml"
+  pull_request:
+    branches:
+      - master
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker/**"
+      - ".github/workflows/release.yml"
+  schedule:
+    # Rebuilds the newest release's image weekly, for a current yt-dlp,
+    # curl-impersonate, Firefox and Debian.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      ref: ${{ steps.version.outputs.ref }}
+      build: ${{ steps.version.outputs.build }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Look for a version without a release
+        id: version
+        run: |
+          version=$(jq -r .version package.json)
+          released=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*/v||' | sort -V)
+          ref=$GITHUB_SHA build=true new=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            : # Only checks that the image builds.
+          elif [ "$GITHUB_EVENT_NAME" != schedule ] && ! grep -qxF "$version" <<< "$released"; then
+            new=true
+          elif [ "$GITHUB_EVENT_NAME" = push ] || [ -z "$released" ]; then
+            build=false # Nothing new to release, or nothing to rebuild yet.
+          else
+            version=$(tail -n 1 <<< "$released")
+            ref=v$version
+          fi
+          printf '%s\n' "version=$version" "ref=$ref" "build=$build" "new=$new" | tee -a "$GITHUB_OUTPUT"
+
+  image:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+
+      - name: Setup QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ghcr.io/d3sox/sc-gate-dl:latest
+            ghcr.io/d3sox/sc-gate-dl:${{ needs.version.outputs.version }}
+
+  # After the image, because servers show the release as an update.
+  release:
+    needs: [version, image]
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Move the release branch
+        run: git push origin HEAD:refs/heads/release
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          # Lists the commits of one type, without the ones users don't notice.
+          section() {
+            local lines
+            lines=$(git log --no-merges --format=%s "$previous..HEAD" \
+              | grep -vE '^[a-z]+\((site|ci|deps|deps-dev)\)' \
+              | sed -nE -e "s/^$2\(([^)]+)\)!?: (.*)/- **\1:** \2/p;t" -e "s/^$2!?: (.*)/- \1/p" || true)
+            if [ -n "$lines" ]; then printf '## %s\n\n%s\n\n' "$1" "$lines"; fi
+          }
+          if [ -n "$previous" ]; then
+            {
+              section 'New' feat
+              section 'Fixed' fix
+              echo "**All changes:** https://github.com/$GITHUB_REPOSITORY/compare/$previous...$TAG"
+            } > notes.md
+          else
+            echo 'The first release. From now on, the Web UI tells you when a new version is out.' > notes.md
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+
+  site:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

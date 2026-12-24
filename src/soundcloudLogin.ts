@@ -1,4 +1,10 @@
-import type { Browser, BrowserContext, CookieData, Page } from 'puppeteer';
+import type {
+	Browser,
+	BrowserContext,
+	CookieData,
+	ElementHandle,
+	Page,
+} from 'puppeteer';
 import {
 	findFirefox,
 	firefoxDisabled,
@@ -102,7 +108,7 @@ export async function soundcloudSessionFromFirefox({
 	}
 }
 
-function isSoundcloudHost(pageUrl: string): boolean {
+export function isSoundcloudHost(pageUrl: string): boolean {
 	try {
 		return SOUNDCLOUD_HOST_RE.test(new URL(pageUrl).hostname);
 	} catch {
@@ -384,27 +390,84 @@ export async function signInToSoundcloud(
 	}
 }
 
-/** Approve SoundCloud's authorize form when `page` shows it. */
-export async function clickSoundcloudAllow(page: Page): Promise<boolean> {
-	let host: string;
-	try {
-		host = new URL(page.url()).hostname;
-	} catch {
-		return false;
-	}
-	if (!SOUNDCLOUD_HOST_RE.test(host)) return false;
+const isAuthorizeUrl = (pageUrl: string): boolean =>
+	/secure\.soundcloud\.com\/authorize/i.test(pageUrl);
+
+/** SoundCloud's "Allow" button in any of the page's frames. */
+async function findAllowButton(
+	page: Page,
+): Promise<ElementHandle<HTMLButtonElement> | null> {
+	if (page.isClosed() || !isSoundcloudHost(page.url())) return null;
+	// Other SoundCloud pages can have an "Accept" button too, such as for cookies.
+	const matchLabel = isAuthorizeUrl(page.url());
 	for (const frame of page.frames()) {
 		try {
-			const submit = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-			if (!submit) continue;
-			await page.bringToFront().catch(() => {});
-			// CloakBrowser can ignore a plain DOM click() on this button.
-			await Promise.race([submit.click({ delay: 40 }), timeout(4_000)]);
-			await submit.dispose().catch(() => {});
-			return true;
+			const handle = await frame.evaluateHandle(
+				(selector, matchLabel) =>
+					document.querySelector<HTMLButtonElement>(selector) ??
+					// Newer authorize pages only label it. "Continue" belongs to the
+					// sign-in form and must never match.
+					Array.from(document.querySelectorAll('button')).find(
+						(button) =>
+							matchLabel &&
+							!button.disabled &&
+							/^(allow|accept|connect|authorize)$/i.test(
+								(button.textContent ?? '').trim(),
+							),
+					) ??
+					null,
+				Selectors.SC_SUBMIT_APPROVAL_BUTTON,
+				matchLabel,
+			);
+			const button =
+				handle.asElement() as ElementHandle<HTMLButtonElement> | null;
+			if (button) return button;
+			await handle.dispose();
 		} catch {
-			// Frame detached while the authorize page navigated.
+			// Frame detached while the page navigated.
 		}
 	}
-	return false;
+	return null;
+}
+
+/**
+ * The tab where SoundCloud asks to grant a gate access: the newest one with
+ * an "Allow" button, else an authorize page that still loads or wants a login.
+ */
+export async function findSoundcloudAuthorizePage(
+	browser: Browser,
+): Promise<Page | null> {
+	const pages = (await browser.pages(true))
+		.filter((page) => !page.isClosed())
+		.reverse();
+	for (const page of pages) {
+		const button = await findAllowButton(page);
+		if (!button) continue;
+		await button.dispose().catch(() => {});
+		return page;
+	}
+	return pages.find((page) => isAuthorizeUrl(page.url())) ?? null;
+}
+
+/** Grants the gate access when `page` shows SoundCloud's authorize form. */
+export async function clickSoundcloudAllow(page: Page): Promise<boolean> {
+	const button = await findAllowButton(page);
+	if (!button) return false;
+	try {
+		await page.bringToFront().catch(() => {});
+		// A real pointer click, because CloakBrowser can ignore a DOM click().
+		await Promise.race([button.click({ delay: 40 }), timeout(4_000)]);
+		return true;
+	} catch {
+		// Covered or moving. Fails too when the page is already navigating.
+		return await button
+			.evaluate((element) => {
+				if (element.form) element.form.requestSubmit(element);
+				else element.click();
+				return true;
+			})
+			.catch(() => false);
+	} finally {
+		await button.dispose().catch(() => {});
+	}
 }

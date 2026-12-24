@@ -1,12 +1,12 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { switchIsOn } from './serverSettings';
-import type { HistoryEntry } from './types';
+import type { HistoryEntry, SearchResult } from './types';
 
 export type { HistoryEntry } from './types';
 
-/** Newest entries kept; older ones are dropped. */
-export const HISTORY_LIMIT = 500;
+/** Newest entries kept; older ones are dropped, and no longer marked in searches. */
+export const HISTORY_LIMIT = 2000;
 
 /** `SC_GATE_DL_KEEP_HISTORY`: on unless set to 0, false, no or off. */
 export function historyEnabledFromEnv(
@@ -32,6 +32,11 @@ function isHistoryEntry(value: unknown): value is HistoryEntry {
 			entry.status === 'error' ||
 			entry.status === 'cancelled')
 	);
+}
+
+/** The part of a track link that stays the same however it was pasted. */
+function trackPath(url: string): string {
+	return URL.parse(url)?.pathname.toLowerCase().replace(/\/+$/, '') ?? url;
 }
 
 /**
@@ -84,6 +89,22 @@ export class DownloadHistory {
 
 	list(): Promise<HistoryEntry[]> {
 		return this.run(async () => [...(await this.load())]);
+	}
+
+	/** Marks the tracks that were downloaded before. */
+	async markDownloaded<T extends SearchResult>(results: T[]): Promise<T[]> {
+		// A history that cannot be read must not break a search.
+		const entries = await this.list().catch(() => []);
+		const downloaded = new Set(
+			entries
+				.filter((entry) => entry.status === 'ready')
+				.map((entry) => trackPath(entry.soundcloudUrl)),
+		);
+		return results.map((result) =>
+			downloaded.has(trackPath(result.url))
+				? { ...result, downloaded: true }
+				: result,
+		);
 	}
 
 	add(entry: HistoryEntry): Promise<void> {

@@ -4,7 +4,7 @@ description: "Reference for every `.env` variable and `config.json` key: account
 order: 3
 ---
 
-Create `.env` from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/master/.env.example).
+Create `.env` from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/release/.env.example).
 
 - **Precedence:** Shell/systemd environment variables override `.env`.
 - **Web UI editing:** Most gate, audio, and proxy settings can also be edited live in [Web UI Settings](/docs/usage/#web-ui).
@@ -52,13 +52,13 @@ Create `.env` from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/mas
 | `PUBLIC_API_BASE_URL` | API URL for the Web UI when it isn't on port `3000` of the same host. |
 | `SC_GATE_DL_ALLOWED_ORIGINS` | Comma-separated extra origins allowed to send `POST` requests (e.g. a reverse-proxied Web UI). |
 | `SC_GATE_DL_DELETE_AFTER_DOWNLOAD` | Set to `true` to delete finished files after a completed transfer. |
-| `SC_GATE_DL_LIBRARY_DIR` | Music library folder for [library jobs](/docs/api/#jobs) (e.g. `/home/YOUR_USER/Music/SoundCloud`). |
+| `SC_GATE_DL_LIBRARY_DIR` | Music library folder the Web UI and [library jobs](/docs/api/#jobs) can save into (e.g. `/home/YOUR_USER/Music/SoundCloud`). |
 | `SC_GATE_DL_KEEP_HISTORY` | Set to `false` to stop recording downloads in Web UI history. |
 | `SC_GATE_DL_HISTORY_FILE` | Path to the history file *(default `data/download-history.json`)*. |
 
 ## `config.json`
 
-Copy [`config.example.json`](https://github.com/D3SOX/sc-gate-dl/blob/master/config.example.json) to `config.json` so the CLI doesn't prompt for these answers on every run:
+Copy [`config.example.json`](https://github.com/D3SOX/sc-gate-dl/blob/release/config.example.json) to `config.json` so the CLI doesn't prompt for these answers on every run:
 
 | Key | Meaning |
 | --- | --- |

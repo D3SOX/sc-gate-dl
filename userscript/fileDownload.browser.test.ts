@@ -4,63 +4,38 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchAppBrowser } from '../src/browserLaunch';
 
+/** The Web UI's finished step, whose download link and message to the panel this tests. */
+async function buildCompleteStep(apiBase: string): Promise<string> {
+	const entry = new URL(
+		'../webui/src/components/download-fixture.tsx',
+		import.meta.url,
+	).pathname;
+	const bundle = await Bun.build({
+		entrypoints: [entry],
+		files: {
+			[entry]: `
+				import { createRoot } from 'react-dom/client';
+				import { CompleteStep } from './CompleteStep';
+				import { emptyJob } from './jobState';
+				const job = { ...emptyJob('mp3-320'), jobId: 'fixture', outputFilename: 'fixture.mp3' };
+				createRoot(document.getElementById('root')).render(
+					<CompleteStep download={{ job }} libraryAvailable={false} onReset={() => {}} />,
+				);
+			`,
+		},
+		target: 'browser',
+		define: {
+			'import.meta.env.PUBLIC_API_BASE_URL': JSON.stringify(apiBase),
+		},
+	});
+	const output = bundle.outputs[0];
+	if (!output) throw new Error('Download fixture bundle is missing');
+	return output.text();
+}
+
 test.each([false, true])(
 	'file download survives panel auto-close (separate API origin: %s)',
 	async (separateApiOrigin) => {
-		const appSource = await Bun.file(
-			new URL('../webui/src/components/App.tsx', import.meta.url),
-		).text();
-		// Exercise the actual completion link and parent notification with the full
-		// userscript, without running a gate or downloading somebody's track.
-		const onClickIndex = appSource.indexOf(
-			"onClick={() => notifyParent('file-download')}",
-		);
-		expect(onClickIndex).toBeGreaterThan(0);
-		const linkStart = appSource.lastIndexOf('<a\n', onClickIndex);
-		expect(linkStart).toBeGreaterThan(0);
-		const linkClose = appSource.indexOf('</a>', onClickIndex);
-		expect(linkClose).toBeGreaterThan(onClickIndex);
-		const linkEnd = linkClose + 4;
-		const notifyStart = appSource.indexOf('function notifyParent(');
-		expect(notifyStart).toBeGreaterThan(0);
-		const notifyEnd = appSource.indexOf('\n/**', notifyStart);
-		expect(notifyEnd).toBeGreaterThan(notifyStart);
-		const bundle = await Bun.build({
-			entrypoints: ['download-fixture'],
-			target: 'browser',
-			plugins: [
-				{
-					name: 'download-fixture',
-					setup(build) {
-						build.onResolve({ filter: /^react(?:-dom)?\// }, ({ path }) => ({
-							path: Bun.resolveSync(
-								path,
-								new URL('../webui/', import.meta.url).pathname,
-							),
-						}));
-						build.onResolve({ filter: /^download-fixture$/ }, () => ({
-							path: 'download-fixture',
-							namespace: 'fixture',
-						}));
-						build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-							loader: 'tsx',
-							resolveDir: new URL('../webui', import.meta.url).pathname,
-							contents: `
-						import { createRoot } from 'react-dom/client';
-						const API_BASE = location.origin${separateApiOrigin ? ".replace('localhost', '127.0.0.1')" : ''};
-						const job = { jobId: 'fixture', outputFormat: 'mp3-320' };
-						${appSource.slice(notifyStart, notifyEnd)}
-						createRoot(document.getElementById('root')).render(${appSource.slice(linkStart, linkEnd)});
-					`,
-						}));
-					},
-				},
-			],
-		});
-		expect(bundle.success).toBeTrue();
-		const output = bundle.outputs[0];
-		if (!output) throw new Error('Download fixture bundle is missing');
-		const script = await output.text();
 		const responseReady = Promise.withResolvers<void>();
 		const fileRequested = Promise.withResolvers<void>();
 		const server = Bun.serve({
@@ -77,7 +52,7 @@ test.each([false, true])(
 					});
 				}
 				if (new URL(request.url).pathname === '/fixture.js') {
-					return new Response(script, {
+					return new Response(await script, {
 						headers: { 'Content-Type': 'text/javascript' },
 					});
 				}
@@ -89,6 +64,9 @@ test.each([false, true])(
 				);
 			},
 		});
+		const script = buildCompleteStep(
+			`http://${separateApiOrigin ? '127.0.0.1' : 'localhost'}:${server.port}`,
+		);
 		const downloadPath = await mkdtemp(join(tmpdir(), 'sc-gate-dl-file-'));
 		const browser = await launchAppBrowser({
 			headless: true,
@@ -136,8 +114,8 @@ test.each([false, true])(
 			const frame = await page.waitForFrame((frame) =>
 				frame.url().startsWith(base),
 			);
-			await frame.waitForSelector('a');
-			await frame.$eval('a', (link) => link.click());
+			const link = await frame.waitForSelector('a');
+			await link?.evaluate((element) => element.click());
 			await Promise.race([
 				fileRequested.promise,
 				Bun.sleep(3_000).then(() => {

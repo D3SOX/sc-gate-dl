@@ -159,4 +159,35 @@ describe('JobQueue', () => {
 
 		retry.resolve();
 	});
+
+	test('lets a single job go before a waiting batch', async () => {
+		const active = deferred();
+		const started: string[] = [];
+		const queue = new JobQueue({ onQueued: () => {}, onTaskError: () => {} });
+		const add = (id: string, batch: boolean, until?: Promise<void>) =>
+			queue.enqueue(
+				id,
+				async () => {
+					started.push(id);
+					await until;
+				},
+				batch,
+			);
+		add('batch 1', true, active.promise);
+		add('batch 2', true);
+		add('batch 3', true);
+		expect(add('single 1', false)).toEqual({ queued: true, position: 1 });
+		expect(add('single 2', false)).toEqual({ queued: true, position: 2 });
+		expect(queue.getPosition('batch 2')).toBe(3);
+
+		active.resolve();
+		await Bun.sleep(5);
+		expect(started).toEqual([
+			'batch 1',
+			'single 1',
+			'single 2',
+			'batch 2',
+			'batch 3',
+		]);
+	});
 });

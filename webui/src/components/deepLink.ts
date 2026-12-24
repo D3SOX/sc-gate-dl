@@ -43,29 +43,36 @@ export function shouldUseEmbeddedLayout(search: string): boolean {
 	return new URLSearchParams(search).get('embedded') === '1';
 }
 
-/** Whether the server wants tags reviewed (`SC_GATE_DL_REVIEW_TAGS`); true when unknown. */
 /** Shown before a server sign-in, e.g. when Firefox is missing there. */
 export function parseSignInWarning(value: unknown): string | null {
 	const warning = (value as { signInWarning?: unknown } | null)?.signInWarning;
 	return typeof warning === 'string' && warning ? warning : null;
 }
 
-/** The running and latest commit from `GET /api/version` when the server is behind. */
-export function parseOutdatedServer(
-	value: unknown,
-): { commit: string; latestCommit: string } | null {
-	const version = value as {
-		commit?: unknown;
-		latestCommit?: unknown;
+/** The running and the newest release from `GET /api/version` when the server is behind. */
+export function parseOutdatedServer(value: unknown): {
+	version: string;
+	latestVersion: string;
+	releaseUrl: string | null;
+} | null {
+	const answer = value as {
+		version?: unknown;
+		latestVersion?: unknown;
+		releaseUrl?: unknown;
 		outdated?: unknown;
 	} | null;
-	if (version?.outdated !== true) return null;
-	const { commit, latestCommit } = version;
-	return typeof commit === 'string' && typeof latestCommit === 'string'
-		? { commit, latestCommit }
+	if (answer?.outdated !== true) return null;
+	const { version, latestVersion, releaseUrl } = answer;
+	return typeof version === 'string' && typeof latestVersion === 'string'
+		? {
+				version,
+				latestVersion,
+				releaseUrl: typeof releaseUrl === 'string' ? releaseUrl : null,
+			}
 		: null;
 }
 
+/** Whether the server wants tags reviewed (`SC_GATE_DL_REVIEW_TAGS`); true when unknown. */
 export function parseReviewTags(value: unknown): boolean {
 	return (value as { reviewTags?: unknown } | null)?.reviewTags !== false;
 }

@@ -76,6 +76,8 @@ export interface SearchResult {
 	genre: string | null;
 	source: SearchSource;
 	playback: TrackPlayback;
+	/** The server's history has it as downloaded. */
+	downloaded?: boolean;
 }
 
 export interface SearchResponse {
@@ -176,6 +178,10 @@ export interface Job {
 	libraryFilename: string | null;
 	/** An unattended job stops at `waiting_metadata` instead of tagging itself. */
 	reviewTags: boolean;
+	/** Part of a batch: it looks for its gate when its turn comes and never waits for a person. */
+	batch: boolean;
+	/** A batch job without a gate takes the SoundCloud stream instead of `waiting_gate`. */
+	streamFallback: boolean;
 	/** Set when the user cancels; download loop should stop and close the browser. */
 	cancelled: boolean;
 	track: {
@@ -211,6 +217,24 @@ export interface Job {
 	error: string | null;
 	createdAt: Date;
 	updatedAt: Date;
+}
+
+/** A job in `GET /api/jobs`. */
+export interface QueueItem {
+	id: string;
+	soundcloudUrl: string;
+	title: string;
+	artist: string | null;
+	artworkUrl: string | null;
+	batch: boolean;
+	destination: JobDestination | null;
+	progress: JobProgress;
+	/** The finished file's name, in the library or ready at `/api/job/:id/file`. */
+	filename: string | null;
+	/** Whether `/api/job/:id/file` still has the file. */
+	downloadable: boolean;
+	/** A browser gate ran, so it may have followed, liked or reposted. */
+	usedAccount: boolean;
 }
 
 /** A `.env` setting the Web UI's Settings can change (`GET /api/settings`). */

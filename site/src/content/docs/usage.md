@@ -12,6 +12,7 @@ Complete [Installation](/docs/installation/) first. All interfaces accept regula
 bun start                                              # interactive menu
 bun start https://soundcloud.com/artist/track          # single track
 bun start URL1 URL2 URL3                               # batch queue
+bun start https://soundcloud.com/artist/sets/name      # every track of a playlist or album
 bun start -i tracks.txt                                # URLs from a file
 bun start -f flac -o ~/Music URL                       # override format & folder
 bun start -b headed URL                                # show the gate browser
@@ -36,7 +37,7 @@ Finished files land in `./downloads` with SoundCloud tags and cover art (customi
 | `--no-input` | Disable all prompts (also triggered by `SC_GATE_DL_NO_INPUT=1` or `CI=true`). |
 | `--login` | Sign in to missing/invalid accounts or refresh valid ones. Exits after login if no URL is given. |
 | `--debug` | Print full stack traces on failure. |
-| `-V`, `--version` | Print commit hash, Bun version, OS, and architecture. |
+| `-V`, `--version` | Print the version, commit hash, Bun version, OS, and architecture. |
 | `-h`, `--help` | Print usage and options. |
 
 ### Interactive menu
@@ -52,6 +53,7 @@ Press `Ctrl+C` at a prompt to return to the menu, or at the main menu to exit.
 
 ### Multiple tracks and logs
 
+- **Playlists:** Playlist and album links work wherever track links do, also in list files. The CLI replaces them with their tracks.
 - **Batch queues:** Duplicates are skipped, failed tracks don't stop the queue, and SoundCloud cleanup runs once after the last track.
 - **Retrying failures:** If 2 or more tracks fail, their URLs are saved to `logs/failed-urls.txt` so you can re-run with `bun start -i logs/failed-urls.txt`.
 - **Run logs:** Every run overwrites `logs/last-run.log` with full plain-text output and stack traces.
@@ -111,10 +113,24 @@ bun webui
 
 For production on a server, use `bun run serve` instead (see [Running on a server](/docs/server/)). To access the Web UI from other devices or behind a reverse proxy, see [Network access](/docs/server/#network-access).
 
-- **Search & playlists:** Paste a track URL, a playlist/album URL, or search terms. **Free download** and **Gate** badges mark known sources (unbadged tracks may still hide a gate behind a short link). If no gate is found, you can paste one or download via `yt-dlp`.
+- **Search & playlists:** Paste a track URL, a playlist/album URL, or search terms. **Free download** and **Gate** badges mark known sources (unbadged tracks may still hide a gate behind a short link). If no gate is found, you can paste one or download via `yt-dlp`. Tracks in your history are marked **Downloaded**.
+- **Whole playlists:** Select tracks of a playlist and click **Download** to queue them (see [Playlist downloads](#playlist-downloads)).
+- **Music library:** With [`SC_GATE_DL_LIBRARY_DIR`](/docs/configuration/#server) set on the server, **Options** lets you save finished files into that folder instead of downloading them.
 - **SoundCloud cleanup:** Click **Undo this gate on SoundCloud** on the finished screen to revert just that track's follows, likes, reposts, and comments, or use **Clean up SoundCloud** in the menu to undo everything on the account.
 - **History:** Search, re-download, or clear past jobs from the menu (saved in `data/download-history.json`).
 - **Settings & logins:** Open **Settings** in the menu to check login status, sign in to SoundCloud/Spotify in the [browser view](/docs/server/#using-the-browser-view), or edit gate, audio, and proxy `.env` settings without restarting. Use **Initialize logins** in the menu to refresh an expired gate browser session.
+
+### Playlist downloads
+
+Paste a playlist or album link and select the tracks you want. All tracks start selected, except the ones you already downloaded. The server then downloads them one after another, so you can close the page and come back later.
+
+- **Tags:** The files get SoundCloud's tags without a review. Texts like `[FREE DL]` are removed.
+- **Where the files go:** Into the music library if the server has one, or into the queue, where you download each file.
+- **Tracks without a gate:** The queue sets them aside. You can then get the SoundCloud stream or continue by hand with your own gate link. To get the stream for all of them, turn that on before you start.
+- **Failed tracks:** They don't stop the others. Retry them in the queue, or continue by hand with another gate link or browser mode.
+- **Other downloads:** A track you start yourself goes ahead of the waiting playlist tracks.
+
+The queue is lost when the server restarts.
 
 ### Direct links
 
@@ -128,7 +144,7 @@ http://localhost:4321/?url=https://soundcloud.com/artist/track&outputFormat=mp3-
 
 Adds a download icon next to store/buy links on SoundCloud. Clicking it opens the Web UI in a movable floating panel; clicking more tracks queues them automatically.
 
-<a class="button" href="https://raw.githubusercontent.com/D3SOX/sc-gate-dl/master/userscript/sc-gate-dl.user.js">Install userscript</a>
+<a class="button" href="https://raw.githubusercontent.com/D3SOX/sc-gate-dl/release/userscript/sc-gate-dl.user.js">Install userscript</a>
 
 1. Install [Violentmonkey](https://violentmonkey.github.io/) (or Tampermonkey).
 2. Click **Install userscript** above and confirm.
