@@ -48,6 +48,7 @@ main() {
 		step "Updating $app_dir"
 		# Installs from before version 1.0.0 follow master.
 		if [ "$(git -C "$app_dir" branch --show-current)" = master ]; then
+			git -C "$app_dir" remote set-branches --add origin release
 			git -C "$app_dir" fetch origin
 			git -C "$app_dir" switch release
 		fi

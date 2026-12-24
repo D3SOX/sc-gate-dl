@@ -48,15 +48,16 @@ jobs:
         id: version
         run: |
           version=$(jq -r .version package.json)
-          tag=$(git ls-remote --tags origin "refs/tags/v$version")
+          released=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*/v||' | sort -V)
           ref=$GITHUB_SHA build=true new=false
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             : # Only checks that the image builds.
-          elif [ -z "$tag" ]; then
+          elif [ "$GITHUB_EVENT_NAME" != schedule ] && ! grep -qxF "$version" <<< "$released"; then
             new=true
-          elif [ "$GITHUB_EVENT_NAME" = push ]; then
-            build=false # package.json changed, but not its version.
+          elif [ "$GITHUB_EVENT_NAME" = push ] || [ -z "$released" ]; then
+            build=false # Nothing new to release, or nothing to rebuild yet.
           else
+            version=$(tail -n 1 <<< "$released")
             ref=v$version
           fi
           printf '%s\n' "version=$version" "ref=$ref" "build=$build" "new=$new" | tee -a "$GITHUB_OUTPUT"
