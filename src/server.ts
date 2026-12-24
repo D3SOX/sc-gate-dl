@@ -930,10 +930,11 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			return;
 		}
 
-		// A retry must not finalize the output of an earlier failed attempt.
+		// A new attempt must not use the output of an earlier one.
 		jobStore.update(jobId, {
 			downloadFilename,
 			outputFilename: null,
+			libraryFilename: null,
 			tagsSubmitted: false,
 		});
 		const downloadedPath = join('./downloads', downloadFilename);
