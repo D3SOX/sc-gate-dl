@@ -43,7 +43,8 @@ const SC_NEXT_BUTTON = '#skipper_sc_next';
 // Legacy SoundCloud gate (OAuth connect flow)
 const SC_COMMENT_TEXT_INPUT = '#sc_comment_text';
 const SC_LOGIN_BUTTON = '#login_to_sc';
-const SC_SUBMIT_APPROVAL_BUTTON = '#submit_approval';
+const SC_SUBMIT_APPROVAL_BUTTON =
+	'button#submit_approval, button[name="accept"]';
 
 // Instagram gate
 const IG_SKIPPER_BUTTON = '#skipper_ig';

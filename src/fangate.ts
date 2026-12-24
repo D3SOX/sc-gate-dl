@@ -4,6 +4,7 @@ import { DirectDownloader } from './directDownload';
 import { loadSoundcloudCookies } from './soundcloudAuth';
 import {
 	clickSoundcloudAllow,
+	findSoundcloudAuthorizePage,
 	saveSoundcloudLogin,
 	signInToSoundcloud,
 	waitForSoundcloudLogin,
@@ -453,12 +454,10 @@ export class FangateDownloader {
 
 			// Retry Allow only when the form is still up a while later.
 			if (Date.now() - lastAllowAt > 4_000) {
-				for (const candidate of pages) {
-					if (await clickSoundcloudAllow(candidate)) {
-						console.log('Fangate: clicked SoundCloud Allow');
-						lastAllowAt = Date.now();
-						break;
-					}
+				const authorizePage = await findSoundcloudAuthorizePage(this.browser);
+				if (authorizePage && (await clickSoundcloudAllow(authorizePage))) {
+					console.log('Fangate: clicked SoundCloud Allow');
+					lastAllowAt = Date.now();
 				}
 			}
 			await timeout(1_000);

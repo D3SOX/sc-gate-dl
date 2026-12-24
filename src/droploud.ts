@@ -11,7 +11,12 @@ import { PhaseTimer } from './phaseTimer';
 import Selectors from './selectors';
 import { hasSoundcloudLogin, SoundcloudClient } from './soundcloud';
 import { loadSoundcloudCookies } from './soundcloudAuth';
-import { signInToSoundcloud, waitForSoundcloudLogin } from './soundcloudLogin';
+import {
+	clickSoundcloudAllow,
+	findSoundcloudAuthorizePage,
+	signInToSoundcloud,
+	waitForSoundcloudLogin,
+} from './soundcloudLogin';
 import type { GateConfig, ProgressCallback } from './types';
 import { timeout } from './utils';
 
@@ -2106,97 +2111,19 @@ export class DroploudDownloader {
 					deadline = Date.now() + 90_000;
 					continue;
 				}
-
-				const clicked = await this.clickSoundcloudOauthAllow(oauthPage);
-				if (clicked) {
-					await timeout(1_000);
-					continue;
-				}
 			}
 
-			const approvalTab = await this.findPageWithApprovalButton(oauthPage);
-			if (approvalTab) {
-				const clicked = await this.clickSoundcloudOauthAllow(approvalTab);
-				if (clicked) {
-					await timeout(1_000);
-					continue;
-				}
+			const approvalTab = await findSoundcloudAuthorizePage(this.browser);
+			if (approvalTab && (await clickSoundcloudAllow(approvalTab))) {
+				console.log('Droploud: clicked SoundCloud Allow');
+				await timeout(1_000);
+				continue;
 			}
 
 			await timeout(300);
 		}
 
 		throw new Error('Timed out waiting for SoundCloud OAuth to complete');
-	}
-
-	private async findPageWithApprovalButton(
-		prefer?: Page,
-	): Promise<Page | null> {
-		const pages = await this.browser.pages(true);
-		const ordered = prefer
-			? [prefer, ...pages.filter((p) => p !== prefer)]
-			: pages;
-		for (const candidate of ordered) {
-			if (candidate.isClosed()) continue;
-			try {
-				for (const frame of candidate.frames()) {
-					const handle = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-					if (handle) {
-						await handle.dispose();
-						return candidate;
-					}
-				}
-			} catch {
-				// page/frame navigated
-			}
-		}
-		return null;
-	}
-
-	/** Approve OAuth only — never the sign-in email "Continue". */
-	private async clickSoundcloudOauthAllow(oauthPage: Page): Promise<boolean> {
-		try {
-			await oauthPage.bringToFront();
-		} catch {
-			// tab may be navigating
-		}
-
-		for (const frame of oauthPage.frames()) {
-			try {
-				const submit = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-				if (submit) {
-					await submit.click({ delay: 40 });
-					console.log('Droploud: clicked SoundCloud OAuth submit_approval');
-					return true;
-				}
-			} catch {
-				// frame detached / navigated
-			}
-		}
-
-		for (const frame of oauthPage.frames()) {
-			try {
-				const clicked = await frame.evaluate(() => {
-					const approve = Array.from(document.querySelectorAll('button')).find(
-						(btn) =>
-							/^(connect|allow|authorize|accept)$/i.test(
-								(btn.textContent || '').trim(),
-							) && !(btn as HTMLButtonElement).disabled,
-					) as HTMLButtonElement | undefined;
-					if (!approve) return null;
-					approve.click();
-					return (approve.textContent || '').trim();
-				});
-				if (clicked) {
-					console.log(`Droploud: clicked SoundCloud OAuth ${clicked}`);
-					return true;
-				}
-			} catch {
-				// frame detached / navigated
-			}
-		}
-
-		return false;
 	}
 
 	private async handleDownload(page: Page) {

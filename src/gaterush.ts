@@ -18,6 +18,8 @@ import Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
 import { loadSoundcloudCookies } from './soundcloudAuth';
 import {
+	clickSoundcloudAllow,
+	findSoundcloudAuthorizePage,
 	isSoundcloudLoginPage,
 	saveSoundcloudLogin,
 	signInToSoundcloud,
@@ -406,21 +408,15 @@ export class GaterushDownloader {
 				break;
 			}
 
-			const authorizePage = await this.findAuthorizePageWithAllow();
-			if (authorizePage) {
-				// Retry Allow if the form is still up after a previous attempt.
-				const canRetry = Date.now() - lastAllowAt > 4_000;
-				if (lastAllowAt === 0 || canRetry) {
-					const method = await this.clickSoundcloudAllow(authorizePage);
-					console.log(
-						`GateRush: Allow → ${method} (${authorizePage.url().slice(0, 100)})`,
-					);
-					if (method !== 'miss') {
-						// The loop polls every 400ms; the 4s guard above keeps a slow
-						// redirect from getting a second Allow click.
-						lastAllowAt = Date.now();
-						continue;
-					}
+			// Retry Allow if the form is still up after a previous attempt. The
+			// loop polls every 400ms; the 4s guard keeps a slow redirect from
+			// getting a second click.
+			if (lastAllowAt === 0 || Date.now() - lastAllowAt > 4_000) {
+				const authorizePage = await findSoundcloudAuthorizePage(this.browser);
+				if (authorizePage && (await clickSoundcloudAllow(authorizePage))) {
+					console.log('GateRush: clicked SoundCloud Allow');
+					lastAllowAt = Date.now();
+					continue;
 				}
 			}
 
@@ -467,80 +463,6 @@ export class GaterushDownloader {
 		throw new Error(
 			'Timed out waiting for SoundCloud OAuth Allow / GateRush callback.',
 		);
-	}
-
-	/** Fresh handle for authorize tab that has visible #submit_approval. */
-	private async findAuthorizePageWithAllow(): Promise<Page | null> {
-		const pages = (await this.browser.pages(true)).filter((p) => !p.isClosed());
-
-		for (const candidate of [...pages].reverse()) {
-			if (!/secure\.soundcloud\.com\/authorize/i.test(candidate.url())) {
-				continue;
-			}
-			try {
-				for (const frame of candidate.frames()) {
-					const hasAllow = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-					if (hasAllow) {
-						await hasAllow.dispose().catch(() => {});
-						return candidate;
-					}
-				}
-			} catch {
-				// detached / navigating
-			}
-		}
-
-		return null;
-	}
-
-	/**
-	 * Live authorize HTML:
-	 * <form class="connect-form approve-authorize-form">
-	 *   <button type="submit" id="submit_approval">Allow</button>
-	 * </form>
-	 * CloakBrowser ignores plain DOM click() — prefer Puppeteer pointer click.
-	 */
-	private async clickSoundcloudAllow(oauthPage: Page): Promise<string> {
-		try {
-			await oauthPage.bringToFront();
-		} catch {
-			// ignore
-		}
-
-		for (const frame of oauthPage.frames()) {
-			try {
-				const submit = await frame.$(Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-				if (!submit) continue;
-				await Promise.race([submit.click({ delay: 40 }), timeout(4_000)]);
-				await submit.dispose().catch(() => {});
-				return 'trusted-click';
-			} catch {
-				// frame detached / navigating
-			}
-		}
-
-		for (const frame of oauthPage.frames()) {
-			try {
-				const method = await frame.evaluate((selector) => {
-					const submit = document.querySelector(
-						selector,
-					) as HTMLButtonElement | null;
-					if (!submit) return null;
-					const form = submit.closest('form');
-					if (form && typeof form.requestSubmit === 'function') {
-						form.requestSubmit(submit);
-						return 'requestSubmit';
-					}
-					submit.click();
-					return 'dom-click';
-				}, Selectors.SC_SUBMIT_APPROVAL_BUTTON);
-				if (method) return method;
-			} catch {
-				// frame detached / navigating
-			}
-		}
-
-		return 'miss';
 	}
 
 	/**

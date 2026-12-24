@@ -1,7 +1,11 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Browser } from 'puppeteer';
 import { launchAppBrowser } from './browserLaunch';
-import { isSoundcloudPageBlocked } from './soundcloudLogin';
+import {
+	clickSoundcloudAllow,
+	findSoundcloudAuthorizePage,
+	isSoundcloudPageBlocked,
+} from './soundcloudLogin';
 
 let browser: Browser;
 beforeAll(async () => {
@@ -37,3 +41,57 @@ test('sees a DataDome block shown in a frame inside the sign-in form', async () 
 		await context.close();
 	}
 }, 30_000);
+
+describe("SoundCloud's authorize page", () => {
+	const allowed = '<h1>Allowed</h1>';
+	/** Opens SoundCloud's authorize page showing [body], next to the gate's tab. */
+	async function openAuthorize(body: string) {
+		const context = await browser.createBrowserContext();
+		const gate = await context.newPage();
+		const page = await context.newPage();
+		await page.setRequestInterception(true);
+		page.on('request', (request) => {
+			const { hostname, pathname } = new URL(request.url());
+			void request.respond({
+				status: 200,
+				contentType: 'text/html',
+				body:
+					hostname === 'secure.soundcloud.com' && pathname === '/authorize'
+						? body
+						: allowed,
+			});
+		});
+		await page.goto('https://secure.soundcloud.com/authorize?client_id=x');
+		return { context, gate, page };
+	}
+
+	test.each([
+		'<form action="/allowed"><button id="submit_approval">Zulassen</button></form>',
+		'<form action="/allowed"><button>Cancel</button><button> Allow </button></form>',
+	])('grants access through %s', async (body) => {
+		const { context, gate, page } = await openAuthorize(body);
+		try {
+			expect(await findSoundcloudAuthorizePage(browser)).toBe(page);
+			expect(await clickSoundcloudAllow(gate)).toBeFalse();
+			expect(await clickSoundcloudAllow(page)).toBeTrue();
+			await page.waitForFunction(() => document.body.innerText === 'Allowed');
+			expect(await clickSoundcloudAllow(page)).toBeFalse();
+			expect(await findSoundcloudAuthorizePage(browser)).toBeNull();
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('finds the page but clicks nothing while it asks for a login', async () => {
+		const { context, page } = await openAuthorize(
+			'<h1>Sign in or create an account</h1><form action="/allowed"><input><button>Continue</button></form>',
+		);
+		try {
+			expect(await findSoundcloudAuthorizePage(browser)).toBe(page);
+			expect(await clickSoundcloudAllow(page)).toBeFalse();
+			expect(page.url()).toContain('/authorize');
+		} finally {
+			await context.close();
+		}
+	});
+});
