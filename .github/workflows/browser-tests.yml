@@ -29,6 +29,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # Popups open late on a busy runner, so one retry keeps that out of the results.
+      # One file at a time, because its tests share a browser and all fail when
+      # that crashes. A second try with a new browser tells crashes from bugs.
       - name: Test
-        run: bun run test:browser --timeout 30000 --retry 1
+        run: |
+          failed=0
+          for file in $(git ls-files '*.browser.test.ts'); do
+            echo "::group::$file"
+            if ! bun test "./$file" --timeout 30000; then
+              echo "::warning file=$file::Failed on the first try"
+              bun test "./$file" --timeout 30000 || { echo "::error file=$file::Failed twice"; failed=1; }
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
