@@ -6,7 +6,7 @@ import { apiPortFromEnv } from './apiPort';
 import { hasZipSignature, resolveDownloadedAudio } from './archiveAudio';
 import { AudioProcessor, outputBitrateFromEnv } from './audioProcessor';
 import { isListedInQueue, parseBatchRequest, toQueueItem } from './batch';
-import { isXvfbSupported } from './browserLaunch';
+import { hasDisplay, isXvfbSupported } from './browserLaunch';
 import { attachmentContentDisposition } from './contentDisposition';
 import { takeCrashReport, writeCrashReport } from './crashReport';
 import { cleanupCancelledDownloadArtifacts } from './downloadCleanup';
@@ -215,9 +215,11 @@ const audioProcessor = new AudioProcessor(
 	ffprobeBin,
 	outputBitrateFromEnv(),
 );
-const availableBrowserModes: BrowserMode[] = isXvfbSupported()
-	? ['headless', 'xvfb', 'headed']
-	: ['headless', 'headed'];
+const availableBrowserModes: BrowserMode[] = [
+	'headless',
+	...(isXvfbSupported() ? (['xvfb'] as const) : []),
+	...(hasDisplay() ? (['headed'] as const) : []),
+];
 
 async function renameDownloadFile(
 	jobId: string,
@@ -361,7 +363,7 @@ async function finishUnattendedJob(
 		jobStore.updateProgress(
 			job.id,
 			'processing_audio',
-			'Saving to library...',
+			'Saving to the music folder...',
 			98,
 		);
 		const libraryFilename = await moveIntoLibrary(
@@ -377,7 +379,7 @@ async function finishUnattendedJob(
 			outputFilename: null,
 			downloadFilename: null,
 		});
-		jobStore.updateProgress(job.id, 'ready', 'Saved to library', 100);
+		jobStore.updateProgress(job.id, 'ready', 'Saved to the music folder', 100);
 	} catch (error) {
 		// Nobody finishes a failed unattended job by hand, so drop its files.
 		await cleanupCancelledDownloadArtifacts({
@@ -1790,7 +1792,7 @@ const server = Bun.serve({
 						return jsonResponse(
 							{
 								error:
-									'Set SC_GATE_DL_LIBRARY_DIR on the server to save downloads into the library',
+									'Set SC_GATE_DL_LIBRARY_DIR on the server to save downloads into its music folder',
 							},
 							{ status: 400 },
 						);
@@ -2557,7 +2559,9 @@ const server = Bun.serve({
 						jobStore.update(job.id, { outputFilename, downloadFilename });
 					}
 					return jsonResponse(
-						{ error: `Could not save to the library: ${errorText(error)}` },
+						{
+							error: `Could not save to the server's music folder: ${errorText(error)}`,
+						},
 						{ status: 500 },
 					);
 				}

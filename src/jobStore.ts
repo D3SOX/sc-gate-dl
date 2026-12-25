@@ -1,3 +1,4 @@
+import { hasDisplay } from './browserLaunch';
 import type { RestoredJob } from './queueFile';
 import type {
 	Job,
@@ -31,7 +32,9 @@ function newJob(
 		gateUrl: null,
 		bandcampAlbumTracks: null,
 		browserMode:
-			process.env.BROWSER_HEADLESS === 'false' ? 'headed' : 'headless',
+			process.env.BROWSER_HEADLESS === 'true' || !hasDisplay()
+				? 'headless'
+				: 'headed',
 		outputFormat,
 		destination,
 		libraryFilename: null,

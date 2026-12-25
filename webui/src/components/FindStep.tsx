@@ -50,7 +50,7 @@ export function FindStep({
 		'';
 	const browserOptionsSummary = [
 		BROWSER_MODE_LABELS[browserMode],
-		saveTo === 'library' ? 'to the library' : null,
+		saveTo === 'library' ? 'to the server' : null,
 		skipAutomaticGateFetch ? 'gate link by hand' : null,
 	]
 		.filter(Boolean)

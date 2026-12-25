@@ -5,6 +5,7 @@ import type { CookieData } from 'puppeteer';
 import { version } from '../package.json';
 import { resolveDownloadedAudio } from './archiveAudio';
 import { AudioProcessor } from './audioProcessor';
+import { hasDisplay } from './browserLaunch';
 import {
 	BROWSER_MODES,
 	browserModeFromEnv,
@@ -1107,7 +1108,7 @@ async function chooseBrowser(
 	} else {
 		const headless = await confirm({
 			message: 'Run headless? (no browser window)',
-			default: true,
+			default: !hasDisplay(),
 		});
 		const xvfb =
 			headless &&

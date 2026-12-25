@@ -23,7 +23,7 @@ Create a job with `POST /api/job`:
 | `soundcloudUrl` | Track URL *(required)*. |
 | `outputFormat` | `mp3-320` *(default)*, `m4a-aac`, `flac`, or `original`. |
 | `destination` | `library` or `client` for headless API jobs (see below). |
-| `browserMode` | `headless`, `xvfb`, or `headed` (available modes in `GET /api/capabilities`). Defaults to `BROWSER_HEADLESS`. |
+| `browserMode` | `headless`, `xvfb`, or `headed` (available modes in `GET /api/capabilities`). Defaults to `headed`, or `headless` without a display or with [`BROWSER_HEADLESS=true`](/docs/configuration/#sign-in-browser-and-network). |
 | `reviewTags` | Set `true` to pause for a [tag review](#reviewing-tags) *(requires `destination`)*. |
 | `skipAutomaticGateFetch` | Set `true` to skip automatic gate lookup and wait for a manual gate URL. |
 
@@ -123,7 +123,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 | `POST /api/job/:id/metadata` | Submit tags to finish a [tag review](#reviewing-tags) |
 | `GET /api/job/:id/artwork`, `GET /api/job/:id/existing-artwork` | Cover images for tag review |
 | `GET /api/job/:id/file` | Download the finished file |
-| `POST /api/job/:id/library` | Move the finished file of a Web UI job into the music library |
+| `POST /api/job/:id/library` | Move the finished file of a Web UI job into the server's music folder |
 | `POST /api/job/:id/cancel` | Cancel the job and close its browser |
 | `POST /api/job/:id/soundcloud-cleanup` | Undo only this job's SoundCloud follows, like, repost, and comments |
 | `POST /api/soundcloud/cleanup` | Undo all gate actions on the SoundCloud account |

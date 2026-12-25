@@ -144,7 +144,7 @@ export function BrowserModeField({
 	);
 }
 
-/** Where finished files go; only shown when the server has a music library. */
+/** Where finished files go; only shown when the server has a music folder. */
 export function SaveToField({
 	name,
 	value,
@@ -163,7 +163,7 @@ export function SaveToField({
 				{(
 					[
 						['client', 'This device'],
-						['library', 'Music library'],
+						['library', 'Server music folder'],
 					] as const
 				).map(([destination, label]) => (
 					<label key={destination} className="choice">
