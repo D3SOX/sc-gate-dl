@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { API_BASE } from './apiBase';
 import { parseOutdatedServer } from './deepLink';
@@ -6,8 +6,13 @@ import { parseOutdatedServer } from './deepLink';
 const SERVER_OUTDATED_TOAST_ID = 'server-outdated';
 const VERSION_RECHECK_MS = 60 * 60 * 1000;
 
-/** Says once why the server crashed, and when a newer release is out. */
-export function useServerNotices() {
+/**
+ * Says once why the server crashed, and when a newer release is out.
+ * Returns the version the server runs, or null while it is unknown.
+ */
+export function useServerNotices(): string | null {
+	const [serverVersion, setServerVersion] = useState<string | null>(null);
+
 	// Told once, by the first page that asks after the service restarted it.
 	useEffect(() => {
 		void fetch(`${API_BASE}/api/last-crash`)
@@ -35,8 +40,10 @@ export function useServerNotices() {
 			try {
 				const response = await fetch(`${API_BASE}/api/version`);
 				if (!response.ok || cancelled) return;
-				const outdated = parseOutdatedServer(await response.json());
+				const answer = await response.json();
 				if (cancelled) return;
+				setServerVersion(answer.version ?? null);
+				const outdated = parseOutdatedServer(answer);
 				if (!outdated) {
 					toast.dismiss(SERVER_OUTDATED_TOAST_ID);
 					notifiedVersion = null;
@@ -75,4 +82,6 @@ export function useServerNotices() {
 			document.removeEventListener('visibilitychange', checkOnReturn);
 		};
 	}, []);
+
+	return serverVersion;
 }
