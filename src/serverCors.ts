@@ -61,6 +61,11 @@ const LOCAL_SUFFIXES = [
 	'.ts.net',
 ];
 
+const hostnameOf = (url: string) =>
+	URL.parse(url)
+		?.hostname.replace(/^\[|\]$/g, '')
+		.replace(/\.$/, '');
+
 /**
  * A website can point its own name at this server's address (DNS rebinding).
  * The browser then takes the API for a part of that website, so its `Origin`
@@ -71,9 +76,7 @@ export function isAllowedHost(
 	requestUrl: string,
 	env: Partial<Record<string, string>> = process.env,
 ): boolean {
-	const hostname = URL.parse(requestUrl)
-		?.hostname.replace(/^\[|\]$/g, '')
-		.replace(/\.$/, '');
+	const hostname = hostnameOf(requestUrl);
 	if (!hostname) return false;
 	return (
 		isIP(hostname) !== 0 ||
@@ -83,7 +86,7 @@ export function isAllowedHost(
 		[
 			...configuredOrigins(env.SC_GATE_DL_ALLOWED_ORIGINS),
 			env.PUBLIC_API_BASE_URL ?? '',
-		].some((url) => URL.parse(url)?.hostname === hostname)
+		].some((url) => hostnameOf(url) === hostname)
 	);
 }
 

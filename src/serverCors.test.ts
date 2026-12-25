@@ -39,7 +39,8 @@ describe('isAllowedCorsOrigin', () => {
 
 describe('isAllowedHost', () => {
 	const env = {
-		SC_GATE_DL_ALLOWED_ORIGINS: 'https://downloads.example.com',
+		SC_GATE_DL_ALLOWED_ORIGINS:
+			'https://downloads.example.com,https://dotted.example.com.',
 		PUBLIC_API_BASE_URL: 'https://api.example.com',
 	};
 
@@ -52,6 +53,7 @@ describe('isAllowedHost', () => {
 		'http://raspberrypi.tail1234.ts.net:3000',
 		'https://downloads.example.com',
 		'https://api.example.com',
+		'https://dotted.example.com.',
 	])('answers to %s', (url) => {
 		expect(isAllowedHost(`${url}/api/settings`, env)).toBe(true);
 	});

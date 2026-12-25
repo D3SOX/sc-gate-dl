@@ -78,7 +78,11 @@ export class QueueFile {
 
 	saveSoon(): void {
 		if (this.closed) return;
-		this.timer ??= setTimeout(() => this.save(false), SAVE_DELAY_MS);
+		this.timer ??= setTimeout(() => this.saveNow(), SAVE_DELAY_MS);
+	}
+
+	saveNow(): void {
+		if (!this.closed) this.save(false);
 	}
 
 	/**

@@ -1202,8 +1202,15 @@ async function restoreQueue(): Promise<void> {
 			`Continuing ${unfinished.length} download${unfinished.length === 1 ? '' : 's'} from before the restart`,
 		);
 	}
-	for (const jobId of unfinished) {
-		jobQueue.enqueue(jobId, () => runJob(jobId), jobStore.get(jobId)?.batch);
+	// Keeps the crash counts even if a job brings the server down at once.
+	if (jobs.length > 0) queueFile.saveNow();
+	// A batch job ahead of others was retried by hand, which gave it their
+	// priority; without it, they would move ahead of it.
+	const lastSingle = unfinished.findLastIndex(
+		(jobId) => !jobStore.get(jobId)?.batch,
+	);
+	for (const [index, jobId] of unfinished.entries()) {
+		jobQueue.enqueue(jobId, () => runJob(jobId), index > lastSingle);
 	}
 }
 
@@ -1211,10 +1218,9 @@ const queueFile = new QueueFile(
 	() => jobStore.list(),
 	(jobId) => gateFollowsOfJob.get(jobId),
 );
+jobStore.onChange = () => queueFile.saveSoon();
 // Before the first request, so clients find their jobs again.
 await restoreQueue();
-jobStore.onChange = () => queueFile.saveSoon();
-if (jobStore.list().length > 0) queueFile.saveSoon();
 
 const server = Bun.serve({
 	port: API_PORT,
