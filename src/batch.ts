@@ -57,7 +57,7 @@ export function parseBatchRequest(
 		return 'destination must be "library" or "client"';
 	}
 	if (destination === 'library' && !libraryAvailable) {
-		return 'Set SC_GATE_DL_LIBRARY_DIR on the server to save downloads into the library';
+		return 'Set SC_GATE_DL_LIBRARY_DIR on the server to save downloads into its music folder';
 	}
 	if (fallback !== 'ytdlp' && fallback !== 'skip') {
 		return 'fallback must be "ytdlp" or "skip"';

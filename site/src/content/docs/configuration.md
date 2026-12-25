@@ -39,7 +39,7 @@ Create `.env` from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/rel
 | `CLOAKBROWSER_GEOIP` | Set to `false` to stop matching browser timezone/locale to the proxy's location. |
 | `SC_GATE_DL_CLI_BROWSER` | CLI gate browser mode: `headless`, `xvfb` (Linux), `headed`, or `ask` *(default: uses `config.json`, or prompts in a terminal)*. |
 | `SC_GATE_DL_PYS_FAST` | Set to `false` to load PumpYourSound pages in full (by default, images, media, fonts, and analytics are blocked for speed). |
-| `BROWSER_HEADLESS` | *(Server)* Set to `false` to default jobs to headed mode. |
+| `BROWSER_HEADLESS` | *(Server)* Set to `true` to run jobs that don't pick a browser mode headless *(default: a visible window, or headless without a display)*. |
 | `SC_GATE_DL_DISABLE_GPU` | Set to `true` to disable Chromium GPU access (for virtual displays without a GPU). |
 | `SC_GATE_DL_DISABLE_DEV_SHM` | Set to `true` to avoid `/dev/shm` in Chromium (for containers with a small `/dev/shm`). |
 | `BROWSER_VIEW_URL` | *(Server)* noVNC URL for the [remote headed browser](/docs/server/#remote-headed-browser-with-novnc). |
@@ -52,7 +52,7 @@ Create `.env` from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/rel
 | `PUBLIC_API_BASE_URL` | API URL for the Web UI when it isn't on port `3000` of the same host. |
 | `SC_GATE_DL_ALLOWED_ORIGINS` | Comma-separated extra origins allowed to send `POST` requests (e.g. a reverse-proxied Web UI). The API also answers to their hostnames, which [your own domain](/docs/server/#network-access) needs. |
 | `SC_GATE_DL_DELETE_AFTER_DOWNLOAD` | Set to `true` to delete finished files after a completed transfer. |
-| `SC_GATE_DL_LIBRARY_DIR` | Music library folder the Web UI and [library jobs](/docs/api/#jobs) can save into (e.g. `/home/YOUR_USER/Music/SoundCloud`). |
+| `SC_GATE_DL_LIBRARY_DIR` | Music folder on the server that the Web UI and [library jobs](/docs/api/#jobs) can save into (e.g. `/home/YOUR_USER/Music/SoundCloud`). |
 | `SC_GATE_DL_KEEP_HISTORY` | Set to `false` to stop recording downloads in Web UI history. |
 | `SC_GATE_DL_HISTORY_FILE` | Path to the history file *(default `data/download-history.json`)*. |
 

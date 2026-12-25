@@ -64,7 +64,7 @@ export function queueStatus({
 		case 'ready':
 			if (!filename) return 'Downloaded';
 			return destination === 'library'
-				? 'Saved to the music library'
+				? "Saved to the server's music folder"
 				: 'Ready to download';
 		case 'downloading':
 			return `Downloading, ${progress.percent}%`;

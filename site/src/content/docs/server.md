@@ -33,7 +33,7 @@ Then open the Web UI at `http://SERVER:4321`, go to **Settings**, and sign in to
 
 - **Data:** Logins, settings, history, the queue, and downloads are in the `data` volume, mounted at `/data`. Its `.env` holds what you save in **Settings**.
 - **Other settings:** Add [variables](/docs/configuration/) that **Settings** doesn't show under `environment` in `compose.yaml`. Variables set there override **Settings**.
-- **Music library:** To save finished files into a folder of the server, uncomment the two `/music` lines in `compose.yaml`. The folder must be writable for UID `1000`.
+- **Server music folder:** To save finished files into a folder on the server, uncomment the two `/music` lines in `compose.yaml`. The folder must be writable for UID `1000`.
 - **Ports:** Keep the host ports `3000` and `4321`, because the Web UI calls the API on port `3000` of its own host. If you change `6080`, set `BROWSER_VIEW_URL` too.
 - **Published address:** For [Tailscale](#private-access-with-tailscale) or a reverse proxy running directly on the host, publish the ports as `127.0.0.1:3000:3000` and so on. A Tailscale container with bridge networking can't reach `127.0.0.1` of the host, so publish them on the address of Docker's bridge instead, usually `172.17.0.1:3000:3000`.
 

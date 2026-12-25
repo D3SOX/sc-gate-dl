@@ -43,7 +43,7 @@ When a browser is needed, sc-gate-dl handles each step type automatically:
 ## Bandcamp
 
 - **Direct Bandcamp links:** Downloaded with `yt-dlp` (no browser).
-- **Unlocked via gates** (Hypeddit, GateRush, PumpYourSound): Free releases download as MP3 320 in the browser (pausing in headed mode if an email is asked); paid releases and headless runs fall back to `yt-dlp`.
+- **Unlocked via gates** (Hypeddit, GateRush, PumpYourSound): Free releases download as MP3 320 in the browser (pausing in headed mode for up to 3 minutes if an email is asked). Paid releases, headless runs and forms nobody fills in fall back to `yt-dlp`.
 - **Album links:** Matches the track to the SoundCloud title automatically, or lets you pick from the track list if no match is found.
 
 ## Converting and tagging

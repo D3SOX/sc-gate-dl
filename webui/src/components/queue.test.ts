@@ -49,7 +49,7 @@ describe('sortQueue', () => {
 describe('queueStatus', () => {
 	test('says where a finished file is', () => {
 		expect(queueStatus(item('a', 'ready', { filename: 'a.mp3' }))).toBe(
-			'Saved to the music library',
+			"Saved to the server's music folder",
 		);
 		expect(
 			queueStatus(

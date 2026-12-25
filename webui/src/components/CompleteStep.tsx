@@ -34,7 +34,7 @@ export function CompleteStep({
 				{outputExtension || job.fileSize !== null ? (
 					<p className="file-facts">
 						{[
-							job.libraryFilename ? 'Saved to the music library' : null,
+							job.libraryFilename ? "Saved to the server's music folder" : null,
 							outputExtension,
 							job.fileSize !== null ? formatFileSize(job.fileSize) : null,
 						]
@@ -70,7 +70,7 @@ export function CompleteStep({
 								onClick={() => void download.saveToLibrary(job.jobId as string)}
 							>
 								<LibraryBig />
-								Save to the library
+								Save on the server
 							</button>
 						) : null}
 					</>

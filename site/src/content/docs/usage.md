@@ -115,7 +115,7 @@ For production on a server, use `bun run serve` instead (see [Running on a serve
 
 - **Search & playlists:** Paste a track URL, a playlist/album URL, or search terms. **Free download** and **Gate** badges mark known sources (unbadged tracks may still hide a gate behind a short link). If no gate is found, you can paste one or download via `yt-dlp`. Tracks in your history are marked **Downloaded**.
 - **Whole playlists:** Select tracks of a playlist and click **Download** to queue them (see [Playlist downloads](#playlist-downloads)).
-- **Music library:** With [`SC_GATE_DL_LIBRARY_DIR`](/docs/configuration/#server) set on the server, **Options** lets you save finished files into that folder instead of downloading them.
+- **Server music folder:** With [`SC_GATE_DL_LIBRARY_DIR`](/docs/configuration/#server) set, **Save to** lets you keep finished files in that folder on the server instead of downloading them to your device.
 - **SoundCloud cleanup:** Click **Undo this gate on SoundCloud** on the finished screen to revert just that track's follows, likes, reposts, and comments, or use **Clean up SoundCloud** in the menu to undo everything on the account.
 - **History:** Search, re-download, or clear past jobs from the menu (saved in `data/download-history.json`).
 - **Settings & logins:** Open **Settings** in the menu to check login status, sign in to SoundCloud/Spotify in the [browser view](/docs/server/#using-the-browser-view), or edit gate, audio, and proxy `.env` settings without restarting. Use **Initialize logins** in the menu to refresh an expired gate browser session.
@@ -125,7 +125,7 @@ For production on a server, use `bun run serve` instead (see [Running on a serve
 Paste a playlist or album link and select the tracks you want. All tracks start selected, except the ones you already downloaded. The server then downloads them one after another, so you can close the page and come back later.
 
 - **Tags:** The files get SoundCloud's tags without a review. Texts like `[FREE DL]` are removed.
-- **Where the files go:** Into the music library if the server has one, or into the queue, where you download each file.
+- **Where the files go:** Into the server's music folder if it has one, or into the queue, where you download each file.
 - **Tracks without a gate:** The queue sets them aside. You can then get the SoundCloud stream or continue by hand with your own gate link. To get the stream for all of them, turn that on before you start.
 - **Failed tracks:** They don't stop the others. Retry them in the queue, or continue by hand with another gate link or browser mode.
 - **Other downloads:** A track you start yourself goes ahead of the waiting playlist tracks.

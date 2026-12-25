@@ -7,7 +7,9 @@ export function parseBrowserMode(
 ): BrowserMode | string {
 	if (!isBrowserMode(value)) return 'Invalid browser mode';
 	if (!availableModes.includes(value)) {
-		return 'Xvfb browser mode is only available on Linux';
+		return value === 'headed'
+			? 'Headed browser mode needs a display on the server'
+			: 'Xvfb browser mode is only available on Linux';
 	}
 	return value;
 }

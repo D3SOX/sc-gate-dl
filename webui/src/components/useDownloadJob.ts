@@ -595,7 +595,7 @@ export function useDownloadJob({
 		try {
 			const { libraryFilename } = await readAnswer<{ libraryFilename: string }>(
 				await fetch(`${API_BASE}/api/job/${jobId}/library`, { method: 'POST' }),
-				'The server could not save the file to the library.',
+				'The server could not save the file to its music folder.',
 			);
 			setJob((prev) => ({ ...prev, libraryFilename, error: null }));
 			notifyParent('file-download');

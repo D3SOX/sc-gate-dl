@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import type { Page } from 'puppeteer';
+import { type Page, TimeoutError } from 'puppeteer';
 import { BandcampGateDownloader, pickBandcampGateTrack } from './bandcampGate';
 import { DirectDownloader } from './directDownload';
 import { PumpyoursoundDownloader } from './pumpyoursound';
@@ -85,6 +85,39 @@ test('a free Bandcamp track without a person uses the stream unless original-onl
 		await expect(
 			downloader.downloadAudio(url, { originalOnly: true }),
 		).rejects.toThrow('Run the job in a visible headed browser');
+		expect(await downloader.downloadAudio(url)).toEqual({
+			filename: 'latina.mp3',
+			method: 'bandcamp-stream',
+		});
+	} finally {
+		stream.mockRestore();
+	}
+});
+
+test('an email form nobody fills in falls back to the stream unless original-only', async () => {
+	let reads = 0;
+	const page = {
+		goto: async () => {},
+		evaluate: async () =>
+			reads++ % 3 === 0 ? { current: { minimum_price: 0 } } : true,
+		waitForSelector: async () => {},
+		click: async () => {},
+		bringToFront: async () => {},
+		waitForFunction: async (fn: () => unknown) => {
+			if (fn.toString().includes('location.pathname'))
+				throw new TimeoutError('Waiting failed: 180000ms exceeded');
+		},
+	};
+	const stream = spyOn(
+		YtDlpDownloader.prototype,
+		'downloadAudio',
+	).mockResolvedValue('latina.mp3');
+	const downloader = new BandcampGateDownloader(page as unknown as Page);
+	const url = 'https://linapary.bandcamp.com/track/latina-guaracha';
+	try {
+		await expect(
+			downloader.downloadAudio(url, { originalOnly: true }),
+		).rejects.toThrow('180000ms exceeded');
 		expect(await downloader.downloadAudio(url)).toEqual({
 			filename: 'latina.mp3',
 			method: 'bandcamp-stream',

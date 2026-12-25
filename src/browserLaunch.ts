@@ -67,6 +67,14 @@ export function isXvfbSupported(
 	return platform === 'linux' && which('Xvfb') !== null;
 }
 
+/** Whether a visible window can open: Chromium needs a display on Linux. */
+export function hasDisplay(
+	platform = process.platform,
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	return platform !== 'linux' || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
+}
+
 export function launchConfiguredBrowser(config: GateConfig): Promise<Browser> {
 	return launchAppBrowser({
 		...browserModeToLaunchOptions(config.browserMode),

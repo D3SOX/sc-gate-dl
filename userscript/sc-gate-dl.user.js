@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sc-gate-dl
 // @namespace    https://github.com/D3SOX/sc-gate-dl
-// @version      1.16.2
+// @version      1.16.3
 // @description  Add sc-gate-dl download controls and remember your position in the SoundCloud feed
 // @author       D3SOX
 // @match        https://soundcloud.com/*
@@ -299,7 +299,7 @@
 		} catch {
 			// ignore
 		}
-		return 'headless';
+		return 'headed';
 	}
 
 	function syncBrowserModeSelect(value) {

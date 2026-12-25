@@ -57,15 +57,16 @@ function readCachedBrowserModes(): BrowserMode[] {
 	}
 }
 
-/** The mode from the URL or the last choice, if the server offers it. */
-function readPreferredBrowserMode(modes: BrowserMode[]): BrowserMode | null {
+/** The mode from the URL or the last choice, else a visible window, if the server offers it. */
+function readPreferredBrowserMode(modes: BrowserMode[]): BrowserMode {
 	const requestedMode = readRequestedBrowserMode(window.location.search);
 	if (requestedMode && modes.includes(requestedMode)) return requestedMode;
 	const storedMode = readStoredBrowserMode(
 		{ getItem: readStorage },
 		BROWSER_MODE_STORAGE_KEY,
 	);
-	return storedMode && modes.includes(storedMode) ? storedMode : null;
+	if (storedMode && modes.includes(storedMode)) return storedMode;
+	return modes.includes('headed') ? 'headed' : 'headless';
 }
 
 export const OUTPUT_FORMAT_OPTIONS: {
@@ -99,8 +100,8 @@ export type ServerOptions = ReturnType<typeof useServerOptions>;
 
 /** What the server offers, and the choices for the next download. */
 export function useServerOptions() {
-	const [browserMode, setBrowserMode] = useState<BrowserMode>(
-		() => readPreferredBrowserMode(readCachedBrowserModes()) ?? 'headless',
+	const [browserMode, setBrowserMode] = useState<BrowserMode>(() =>
+		readPreferredBrowserMode(readCachedBrowserModes()),
 	);
 	const [availableBrowserModes, setAvailableBrowserModes] = useState(
 		readCachedBrowserModes,
@@ -129,7 +130,7 @@ export function useServerOptions() {
 		let cancelled = false;
 
 		const hydrateBrowserModes = async () => {
-			let modes: BrowserMode[] = ['headless', 'headed'];
+			let modes = readCachedBrowserModes();
 			let viewUrl: string | null = null;
 			let signInWarning: string | null = null;
 			let libraryAvailable = false;
@@ -146,7 +147,7 @@ export function useServerOptions() {
 					viewUrl = parseBrowserViewUrl(capabilities, window.location.hostname);
 				}
 			} catch {
-				// Keep the portable modes when the API is unavailable.
+				// Keep the last known modes when the API is unavailable.
 			}
 
 			if (cancelled) return;
@@ -156,13 +157,9 @@ export function useServerOptions() {
 			setLibraryAvailable(libraryAvailable);
 			setReviewTags(reviewTags);
 			const preferredMode = readPreferredBrowserMode(modes);
-			if (preferredMode) {
-				setBrowserMode(preferredMode);
-				if (
-					preferredMode === readRequestedBrowserMode(window.location.search)
-				) {
-					writeStorage(BROWSER_MODE_STORAGE_KEY, preferredMode);
-				}
+			setBrowserMode(preferredMode);
+			if (preferredMode === readRequestedBrowserMode(window.location.search)) {
+				writeStorage(BROWSER_MODE_STORAGE_KEY, preferredMode);
 			}
 			const requestedFormat = readRequestedOutputFormat(window.location.search);
 			if (requestedFormat) {
