@@ -607,7 +607,7 @@ async function recordGateFollows(
 		jobId,
 		addGateFollows(gateFollowsOfJob.get(jobId), before, after),
 	);
-	queueFile.saveSoon();
+	jobStore.update(jobId, { openGate: null });
 }
 
 /** Finds a batch job's gate. False when it has none or was cancelled meanwhile. */
@@ -717,6 +717,9 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		if (isUnlockGate(resolved.provider)) {
 			gateBaseline = await baseline;
 			throwIfCancelled();
+			jobStore.update(jobId, {
+				openGate: { accountId: gateBaseline?.accountId ?? null },
+			});
 		}
 
 		const emitProgress = (
@@ -1024,6 +1027,13 @@ type RouteHandler = (req: Request) => Response | Promise<Response>;
 function wrapRouteHandler(handler: RouteHandler): RouteHandler {
 	return (req) =>
 		requestAls.run(req, () => {
+			if (shuttingDown) {
+				// The queue is already saved, so a new job would be lost.
+				return jsonResponse(
+					{ error: 'The server is stopping. Try again in a moment.' },
+					{ status: 503 },
+				);
+			}
 			if (!isAllowedHost(req.url)) {
 				const { protocol, hostname } = new URL(req.url);
 				return jsonResponse(
@@ -1204,13 +1214,13 @@ async function restoreQueue(): Promise<void> {
 	}
 	// Keeps the crash counts even if a job brings the server down at once.
 	if (jobs.length > 0) queueFile.saveNow();
-	// A batch job ahead of others was retried by hand, which gave it their
-	// priority; without it, they would move ahead of it.
-	const lastSingle = unfinished.findLastIndex(
-		(jobId) => !jobStore.get(jobId)?.batch,
-	);
-	for (const [index, jobId] of unfinished.entries()) {
-		jobQueue.enqueue(jobId, () => runJob(jobId), index > lastSingle);
+	for (const jobId of unfinished) {
+		const job = jobStore.get(jobId);
+		jobQueue.enqueue(
+			jobId,
+			() => runJob(jobId),
+			job?.batch && !job.startedByHand,
+		);
 	}
 }
 
@@ -1219,6 +1229,8 @@ const queueFile = new QueueFile(
 	(jobId) => gateFollowsOfJob.get(jobId),
 );
 jobStore.onChange = () => queueFile.saveSoon();
+// A crash must not repeat a download that is already in the library.
+jobStore.onFinish(() => queueFile.saveNow());
 // Before the first request, so clients find their jobs again.
 await restoreQueue();
 
@@ -2049,6 +2061,7 @@ const server = Bun.serve({
 						// No/empty JSON body — keep job default / BROWSER_HEADLESS
 					}
 
+					jobStore.update(jobId, { startedByHand: true });
 					const queueResult = jobQueue.enqueue(jobId, () => runJob(jobId));
 
 					return jsonResponse({

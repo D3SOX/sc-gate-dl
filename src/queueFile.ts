@@ -1,10 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { GateFollows } from './gateFollows';
-import { isUnlockGate } from './gateProviders';
 import { isIdleJob } from './jobStore';
 import type { Job } from './types';
-import { resolveGateProviderUrl } from './utils';
 
 const SAVED_FIELDS = [
 	'id',
@@ -25,6 +23,8 @@ const SAVED_FIELDS = [
 	'outputFilename',
 	'error',
 	'crashes',
+	'startedByHand',
+	'openGate',
 ] as const satisfies (keyof Job)[];
 
 type SavedJob = Pick<Job, (typeof SAVED_FIELDS)[number]> & {
@@ -147,70 +147,67 @@ export class QueueFile {
 
 	/** What the server was doing when it last ran. */
 	load(): RestoredQueue {
-		const restored: RestoredQueue = {
-			jobs: [],
-			unfinished: [],
-			interrupted: false,
-			leftovers: [],
-			follows: new Map(),
-		};
-		let queue: SavedQueue;
 		try {
-			queue = JSON.parse(readFileSync(this.path, 'utf8'));
-			if (!Array.isArray(queue?.jobs)) throw new Error('No list of jobs.');
+			return restoreQueue(JSON.parse(readFileSync(this.path, 'utf8')));
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
 				console.error('Could not read the saved queue:', error);
 			}
-			return restored;
+			return restoreQueue({ stopped: true, jobs: [] });
 		}
-
-		const waiting: { id: string; position: number }[] = [];
-		for (const { createdAt, updatedAt, follows, ...saved } of queue.jobs) {
-			const job: RestoredJob = {
-				...saved,
-				createdAt: new Date(createdAt),
-				updatedAt: updatedAt ? new Date(updatedAt) : new Date(),
-			};
-			restored.jobs.push(job);
-			if (follows) {
-				restored.follows.set(job.id, {
-					accountId: follows.accountId,
-					followed: follows.followed && new Set(follows.followed),
-				});
-			}
-			if (saved.progress.stage !== 'queued') continue;
-
-			for (const file of [saved.downloadFilename, saved.outputFilename]) {
-				if (file) restored.leftovers.push(file);
-			}
-			job.downloadFilename = null;
-			job.outputFilename = null;
-			const position = saved.progress.queuePosition ?? 0;
-			if (position === 0) {
-				restored.interrupted = true;
-				const source = job.gateUrl && resolveGateProviderUrl(job.gateUrl);
-				if (source && isUnlockGate(source.provider)) {
-					// Whom its gate already followed was never recorded.
-					restored.follows.set(job.id, {
-						accountId: follows?.accountId ?? null,
-						followed: null,
-					});
-				}
-			}
-			if (position === 0 && !queue.stopped) {
-				job.crashes = (saved.crashes ?? 0) + 1;
-				if (job.crashes >= MAX_CRASHES) {
-					job.error = `The server crashed ${job.crashes} times during this download. Retry it to try again.`;
-					job.progress = { stage: 'error', message: job.error, percent: 0 };
-					continue;
-				}
-			}
-			waiting.push({ id: job.id, position });
-		}
-		restored.unfinished = waiting
-			.sort((a, b) => a.position - b.position)
-			.map(({ id }) => id);
-		return restored;
 	}
+}
+
+function restoreQueue(queue: SavedQueue): RestoredQueue {
+	const restored: RestoredQueue = {
+		jobs: [],
+		unfinished: [],
+		interrupted: false,
+		leftovers: [],
+		follows: new Map(),
+	};
+	const waiting: { id: string; position: number }[] = [];
+	for (const { createdAt, updatedAt, follows, ...saved } of queue.jobs) {
+		const job: RestoredJob = {
+			...saved,
+			createdAt: new Date(createdAt),
+			updatedAt: updatedAt ? new Date(updatedAt) : new Date(),
+		};
+		restored.jobs.push(job);
+		if (saved.openGate) {
+			// Whom the interrupted gate already followed was never recorded.
+			restored.follows.set(job.id, {
+				accountId: follows?.accountId ?? saved.openGate.accountId,
+				followed: null,
+			});
+			job.openGate = null;
+		} else if (follows) {
+			restored.follows.set(job.id, {
+				accountId: follows.accountId,
+				followed: follows.followed && new Set(follows.followed),
+			});
+		}
+		if (saved.progress.stage !== 'queued') continue;
+
+		for (const file of [saved.downloadFilename, saved.outputFilename]) {
+			if (file) restored.leftovers.push(file);
+		}
+		job.downloadFilename = null;
+		job.outputFilename = null;
+		const position = saved.progress.queuePosition ?? 0;
+		if (position === 0) restored.interrupted = true;
+		if (position === 0 && !queue.stopped) {
+			job.crashes = (saved.crashes ?? 0) + 1;
+			if (job.crashes >= MAX_CRASHES) {
+				job.error = `The server crashed ${job.crashes} times during this download. Retry it to try again.`;
+				job.progress = { stage: 'error', message: job.error, percent: 0 };
+				continue;
+			}
+		}
+		waiting.push({ id: job.id, position });
+	}
+	restored.unfinished = waiting
+		.sort((a, b) => a.position - b.position)
+		.map(({ id }) => id);
+	return restored;
 }

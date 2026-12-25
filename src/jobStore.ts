@@ -40,6 +40,8 @@ function newJob(
 		streamFallback: false,
 		cancelled: false,
 		crashes: 0,
+		startedByHand: false,
+		openGate: null,
 		track: null,
 		defaultMetadata: null,
 		existingMetadata: null,

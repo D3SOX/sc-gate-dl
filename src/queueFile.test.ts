@@ -67,7 +67,7 @@ describe('QueueFile', () => {
 	test('continues the running download, then the waiting ones in their order', () => {
 		const second = job('second', 'queued', queued(2));
 		const running = job('running', 'downloading', {
-			gateUrl: 'https://hypeddit.com/track/abc',
+			openGate: { accountId: '1' },
 			downloadFilename: 'half.wav',
 			artworkBuffer: new ArrayBuffer(8),
 		});
@@ -85,8 +85,12 @@ describe('QueueFile', () => {
 			batch: true,
 		});
 		expect(again).not.toHaveProperty('artworkBuffer');
-		// Undoing it must not claim to know whom the interrupted gate followed.
-		expect(restored.follows.get(running.id)?.followed).toBeNull();
+		// Undoing it needs the account, and must not claim to know whom the
+		// interrupted gate followed.
+		expect(restored.follows.get(running.id)).toEqual({
+			accountId: '1',
+			followed: null,
+		});
 	});
 
 	test('keeps ended jobs with their file and follows', () => {
@@ -125,6 +129,24 @@ describe('QueueFile', () => {
 		const twice = restart(false);
 		expect(twice.unfinished).toEqual([waiting.id]);
 		expect(twice.jobs[0]?.progress?.stage).toBe('error');
+	});
+
+	test('keeps the follows of a gate that finished before the interruption', () => {
+		const running = job('running', 'processing_audio');
+		const recorded = { accountId: '1', followed: new Set([7]) };
+		const restored = restart(false, new Map([[running.id, recorded]]));
+		expect(restored.unfinished).toEqual([running.id]);
+		expect(restored.follows.get(running.id)).toEqual(recorded);
+	});
+
+	test('starts empty when the file is broken', async () => {
+		await Bun.write(path, '{"stopped":true,"jobs":[null]}');
+		const file = new QueueFile(
+			() => [],
+			() => undefined,
+			path,
+		);
+		expect(file.load()).toMatchObject({ jobs: [], unfinished: [] });
 	});
 
 	test('leaves jobs to their page that need it', () => {
