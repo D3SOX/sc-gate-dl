@@ -12,6 +12,17 @@
 	padding-inline: var(--page-gutter);
 	/* The record may slide past the edge of a narrow embed. */
 	overflow-x: clip;
+	--player-height: 0px;
+}
+
+/* Keeps the end of the page, the pinned save bar and toasts above the player. */
+.app:has(> .player) {
+	--player-height: 5rem;
+	padding-bottom: var(--player-height);
+}
+
+.app:has(> .player) [data-sonner-toaster] {
+	margin-bottom: var(--player-height);
 }
 
 .app-object {
@@ -22,7 +33,7 @@
 	top: 0;
 	display: flex;
 	align-items: center;
-	height: 100svh;
+	height: calc(100svh - var(--player-height));
 	container-type: inline-size;
 }
 
@@ -942,14 +953,17 @@ a[aria-disabled="true"] {
 }
 
 .search-result-list li {
+	display: flex;
+	align-items: center;
 	border-bottom: 1px solid var(--hairline);
 }
 
 .search-result {
 	display: flex;
+	flex: 1;
 	align-items: center;
 	gap: var(--space-md);
-	width: 100%;
+	min-width: 0;
 	min-height: 4.5rem;
 	padding: var(--space-sm) var(--space-xs);
 	color: var(--type);
@@ -993,6 +1007,58 @@ span.search-result-artwork {
 span.search-result-artwork > .lucide {
 	width: 1.5rem;
 	height: 1.5rem;
+}
+
+/* The cover plays the track; the rest of the row downloads it. */
+.track-play {
+	position: relative;
+	flex: none;
+	margin-left: var(--space-xs);
+	padding: 0;
+	color: var(--type);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+
+.track-play + .search-result {
+	padding-left: var(--space-md);
+}
+
+.track-play > .search-result-artwork {
+	display: block;
+}
+
+/* The play icon takes the note's place. */
+.track-play > .search-result-artwork > .lucide {
+	display: none;
+}
+
+.track-play-icon {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	width: 2.25rem;
+	height: 2.25rem;
+	margin: auto;
+	background: rgb(10 10 15 / 70%);
+	border-radius: 50%;
+	transition:
+		color var(--transition-fast),
+		background-color var(--transition-fast);
+}
+
+.track-play-icon > .lucide {
+	width: 1.125rem;
+	height: 1.125rem;
+	fill: currentColor;
+}
+
+.track-play:is(:hover, .is-current) > .track-play-icon {
+	color: var(--on-accent);
+	background: var(--accent);
 }
 
 /* Placeholder rows while the first results load */
@@ -1049,6 +1115,12 @@ span.search-result-artwork > .lucide {
 	text-overflow: ellipsis;
 }
 
+.search-result-detail {
+	font-size: 0.875rem;
+	color: var(--type-soft);
+	overflow-wrap: anywhere;
+}
+
 .search-result-meta {
 	display: flex;
 	flex: none;
@@ -1081,13 +1153,10 @@ span.search-result-artwork > .lucide {
 }
 
 /* A playlist's tracks carry a checkbox next to the button that opens them. */
-.search-result-list li:has(> .search-result-check) {
-	display: flex;
-}
-
 .search-result-check {
 	display: grid;
 	flex: none;
+	align-self: stretch;
 	place-items: center;
 	width: 2.75rem;
 	cursor: pointer;
@@ -1223,6 +1292,56 @@ span.search-result-artwork > .lucide {
 	display: flex;
 	flex: none;
 	margin-left: auto;
+}
+
+/* The feed of the user's own account */
+.feed {
+	margin-top: var(--space-xl);
+}
+
+.feed > .options {
+	border-bottom: 0;
+}
+
+/* One line between the queue and the feed is enough. */
+.queue + .feed {
+	margin-top: 0;
+}
+
+.feed-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-md);
+}
+
+.feed-header > .btn-text {
+	flex-shrink: 0;
+}
+
+.feed-note {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-md);
+}
+
+.feed-error {
+	color: var(--error);
+	overflow-wrap: anywhere;
+}
+
+.feed .search-result-list.is-loading {
+	margin-top: 0;
+}
+
+/* The next rows load right below the last one. */
+.search-result-list + .feed-end {
+	margin-top: calc(-1 * var(--space-md));
+}
+
+.search-result-list + .feed-end > .is-loading {
+	border-top: 0;
 }
 
 /* Tags */
@@ -1398,7 +1517,7 @@ span.search-result-artwork > .lucide {
 /* A rounded bar that floats above the fields while they scroll under it. */
 .form-actions {
 	position: sticky;
-	bottom: var(--space-md);
+	bottom: calc(var(--player-height) + var(--space-md));
 	z-index: 1;
 	display: flex;
 	flex-wrap: wrap;

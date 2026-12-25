@@ -1,0 +1,129 @@
+/* What plays, pinned to the bottom of the window. App.css keeps the space free. */
+.player {
+	position: fixed;
+	inset: auto 0 0;
+	z-index: 2;
+	height: var(--player-height);
+	background: var(--surface-raised);
+	box-shadow: 0 -8px 32px rgb(0 0 0 / 40%);
+}
+
+.player-bar {
+	display: flex;
+	align-items: center;
+	gap: var(--space-md);
+	max-width: 78rem;
+	height: 100%;
+	margin-inline: auto;
+	padding-inline: clamp(1.25rem, 4vw, 3.5rem);
+}
+
+.player-artwork {
+	flex: none;
+	width: 3rem;
+	height: 3rem;
+}
+
+.player-info {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.player-title,
+.player-artist {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.player-title {
+	font-weight: 500;
+	line-height: 1.3;
+	color: inherit;
+	text-decoration: none;
+}
+
+.player-title:hover {
+	text-decoration: underline;
+}
+
+.player-artist,
+.player-time {
+	font-size: 0.875rem;
+	color: var(--type-soft);
+}
+
+.player-time {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+}
+
+.player-buttons {
+	display: flex;
+	flex: none;
+	align-items: center;
+}
+
+.player-toggle {
+	color: var(--on-accent);
+	background: var(--accent);
+}
+
+.player-toggle:hover:not(:disabled) {
+	background: var(--accent-hover);
+	border-color: transparent;
+}
+
+/* The position runs along the top edge, so it is as long as the window. */
+.player-position {
+	--track:
+		linear-gradient(
+			to right,
+			var(--accent) var(--played),
+			var(--rule) var(--played)
+		)
+		center / 100% 4px no-repeat;
+	position: absolute;
+	inset: 0 0 auto;
+	width: 100%;
+	height: 20px;
+	margin: 0;
+	appearance: none;
+	background: var(--track);
+	cursor: pointer;
+	translate: 0 -50%;
+}
+
+.player-position:focus-visible {
+	outline-offset: -2px;
+}
+
+.player-position::-webkit-slider-thumb {
+	width: 14px;
+	height: 14px;
+	appearance: none;
+	background: var(--accent);
+	border-radius: 50%;
+}
+
+.player-position::-moz-range-thumb {
+	width: 14px;
+	height: 14px;
+	background: var(--accent);
+	border: 0;
+	border-radius: 50%;
+}
+
+@media (max-width: 40rem) {
+	.player-bar {
+		gap: var(--space-sm);
+		padding-inline: var(--space-md) var(--space-sm);
+	}
+
+	.player-time,
+	.player-previous {
+		display: none;
+	}
+}

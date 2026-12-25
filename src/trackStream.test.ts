@@ -18,13 +18,25 @@ function box(type: string, ...parts: Uint8Array[]): Uint8Array {
 	return Buffer.concat([head, body]);
 }
 
-/** An `mdhd` that counts 1000 units per second. */
-const mdhd = Buffer.alloc(24);
-mdhd.writeUInt32BE(1000, 12);
-const INIT = Buffer.concat([
-	box('ftyp', Buffer.from('iso5')),
-	box('moov', box('trak', box('mdia', box('mdhd', mdhd)))),
-]);
+/** An `mvhd` or `mdhd` that counts 1000 units per second. */
+const timescale = Buffer.alloc(24);
+timescale.writeUInt32BE(1000, 12);
+/** The MP4 header, whose `mvex` SoundCloud sends without the length. */
+const header = (...length: Uint8Array[]) =>
+	Buffer.concat([
+		box('ftyp', Buffer.from('iso5')),
+		box(
+			'moov',
+			box('mvhd', timescale),
+			box('trak', box('mdia', box('mdhd', timescale))),
+			box('mvex', ...length, box('trex', Buffer.alloc(24))),
+		),
+	]);
+const INIT = header();
+/** What clients get instead: the length of both segments, 12.5 seconds. */
+const mehd = Buffer.alloc(8);
+mehd.writeUInt32BE(12_500, 4);
+const HEAD = header(box('mehd', mehd));
 const audio = (text: string) =>
 	Buffer.concat([box('moof', Buffer.alloc(4)), box('mdat', Buffer.from(text))]);
 const segment = (text: string) =>
@@ -113,15 +125,15 @@ function soundcloud(transcodings = [transcoding('aac_160k')]) {
 }
 
 describe('TrackStreams', () => {
-	test('joins the segments behind one index of their sizes and lengths', async () => {
+	test('joins the segments behind their length and an index of their sizes and lengths', async () => {
 		const { state, get } = soundcloud();
 		const response = await get();
 		const bytes = Buffer.from(await response.arrayBuffer());
 		expect(response.status).toBe(200);
 		expect(response.headers.get('Content-Length')).toBe(String(bytes.length));
 
-		const index = bytes.subarray(INIT.length, INIT.length + 64);
-		expect(bytes.subarray(0, INIT.length)).toEqual(INIT);
+		const index = bytes.subarray(HEAD.length, HEAD.length + 64);
+		expect(bytes.subarray(0, HEAD.length)).toEqual(HEAD);
 		expect(index.toString('latin1', 4, 8)).toBe('sidx');
 		expect(index.readUInt32BE(16)).toBe(1000);
 		expect(index.readUInt16BE(38)).toBe(2);
@@ -132,7 +144,7 @@ describe('TrackStreams', () => {
 			2_500,
 		]);
 		// The segments' own indexes are gone.
-		expect(bytes.subarray(INIT.length + 64)).toEqual(
+		expect(bytes.subarray(HEAD.length + 64)).toEqual(
 			Buffer.concat([audio('first'), audio('second!')]),
 		);
 		expect(state.tokens).toEqual(['OAuth own', 'OAuth own']);
@@ -162,9 +174,9 @@ describe('TrackStreams', () => {
 		const { state, get } = soundcloud();
 		const whole = Buffer.from(await (await get()).arrayBuffer());
 		state.version = 2;
-		const response = await get(`bytes=${INIT.length + 64}-`);
+		const response = await get(`bytes=${HEAD.length + 64}-`);
 		expect(Buffer.from(await response.arrayBuffer())).toEqual(
-			whole.subarray(INIT.length + 64),
+			whole.subarray(HEAD.length + 64),
 		);
 	});
 

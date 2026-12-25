@@ -107,13 +107,37 @@ function findBox(
 	return null;
 }
 
-/** The time units per second the audio track counts in. */
-export function mediaTimescale(init: Uint8Array): number {
-	const box = findBox(init, ['moov', 'trak', 'mdia', 'mdhd']);
+/** The time units per second the box at [path], an `mvhd` or `mdhd`, counts in. */
+function timescale(init: Uint8Array, path: string[]): number {
+	const box = findBox(init, path);
 	if (!box) throw new Error('SoundCloud sent a stream without a time scale');
 	const view = new DataView(init.buffer, init.byteOffset, init.byteLength);
 	// Version 1 has two 8-byte dates in front instead of two 4-byte ones.
 	return view.getUint32(box.start + (view.getUint8(box.start + 8) ? 28 : 20));
+}
+
+/**
+ * Names the whole length in the MP4 header (`mehd`), which SoundCloud leaves
+ * out. Firefox does not take it from the index: it would only know the length
+ * of what it downloaded so far, and could not seek past that.
+ */
+function withLength(init: Uint8Array, seconds: number): Uint8Array {
+	const moov = findBox(init, ['moov']);
+	const mvex = findBox(init, ['moov', 'mvex']);
+	if (!moov || !mvex || findBox(init, ['moov', 'mvex', 'mehd'])) return init;
+	const mehd = Buffer.alloc(16);
+	mehd.writeUInt32BE(mehd.length);
+	mehd.write('mehd', 4, 'latin1');
+	mehd.writeUInt32BE(
+		Math.round(seconds * timescale(init, ['moov', 'mvhd'])),
+		12,
+	);
+	const at = mvex.start + 8;
+	const bytes = Buffer.concat([init.subarray(0, at), mehd, init.subarray(at)]);
+	for (const { start, end } of [moov, mvex]) {
+		bytes.writeUInt32BE(end - start + mehd.length, start);
+	}
+	return bytes;
 }
 
 /**
@@ -381,11 +405,11 @@ export class TrackStreams {
 			starts.push((starts.at(-1) ?? 0) + seconds);
 		}
 		const index = segmentIndex(
-			mediaTimescale(init),
+			timescale(init, ['moov', 'trak', 'mdia', 'mdhd']),
 			sizes.map((size) => size - skip),
 			starts,
 		);
-		const head = Buffer.concat([init, index]);
+		const head = Buffer.concat([withLength(init, starts.at(-1) ?? 0), index]);
 		let total = head.length;
 		const segments = playlist.segments.map((segment, at) => {
 			const size = (sizes[at] ?? 0) - skip;

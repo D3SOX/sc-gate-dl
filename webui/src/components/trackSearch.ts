@@ -37,12 +37,38 @@ export function formatDuration(ms: number): string {
 }
 
 /** Append a page, skipping tracks SoundCloud repeats across offsets. */
-export function appendSearchResults(
-	current: SearchResult[],
-	page: SearchResult[],
-): SearchResult[] {
+export function appendSearchResults<Result extends SearchResult>(
+	current: Result[],
+	page: Result[],
+): Result[] {
 	const seen = new Set(current.map((result) => result.id));
 	return [...current, ...page.filter((result) => !seen.has(result.id))];
+}
+
+/** How long ago a feed track was posted, or after a week the date. */
+export function formatPostedAgo(iso: string, now = new Date()): string {
+	const date = new Date(iso);
+	const minutes = Math.floor((now.getTime() - date.getTime()) / 60_000);
+	if (Number.isNaN(minutes)) return '';
+	if (minutes < 1) return 'Just now';
+	if (minutes < 60) return `${minutes} min ago`;
+	if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
+	if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))} d ago`;
+	return date.toLocaleDateString(undefined, {
+		day: 'numeric',
+		month: 'short',
+		year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+	});
+}
+
+/** The track's audio, which the server fetches from SoundCloud. */
+export function streamUrl(apiBase: string, trackUrl: string): string {
+	return `${apiBase}/api/stream?${new URLSearchParams({ url: trackUrl })}`;
+}
+
+/** Load a cover through the API's artwork proxy, see [searchThumbnailUrl]. */
+export function artworkProxyUrl(apiBase: string, artworkUrl: string): string {
+	return `${apiBase}/api/artwork?${new URLSearchParams({ url: artworkUrl })}`;
 }
 
 /**
@@ -53,6 +79,5 @@ export function searchThumbnailUrl(
 	apiBase: string,
 	artworkUrl: string,
 ): string {
-	const url = artworkUrl.replace('-t500x500.', '-large.');
-	return `${apiBase}/api/artwork?${new URLSearchParams({ url })}`;
+	return artworkProxyUrl(apiBase, artworkUrl.replace('-t500x500.', '-large.'));
 }
