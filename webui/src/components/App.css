@@ -1,5 +1,6 @@
 /* Layout: the record object on the left, liner notes on the right. */
 .app {
+	--page-gutter: clamp(1.25rem, 4vw, 3.5rem);
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	grid-template-rows: 1fr;
@@ -8,7 +9,7 @@
 	max-width: 78rem;
 	min-height: 100svh;
 	margin-inline: auto;
-	padding-inline: clamp(1.25rem, 4vw, 3.5rem);
+	padding-inline: var(--page-gutter);
 	/* The record may slide past the edge of a narrow embed. */
 	overflow-x: clip;
 }
@@ -146,6 +147,7 @@
 .masthead-tagline {
 	font-size: 0.9375rem;
 	color: var(--type-soft);
+	text-wrap: balance;
 }
 
 .title {
@@ -1459,6 +1461,39 @@ span.search-result-artwork > .lucide {
 	border-top: 1px solid var(--hairline);
 }
 
+@media (max-width: 80rem) {
+	/* The tagline gets its own row, so the buttons don't make it wrap. */
+	.masthead {
+		flex-wrap: wrap;
+		row-gap: 0;
+	}
+
+	.masthead-text {
+		display: contents;
+	}
+
+	.masthead-name {
+		flex: 1;
+	}
+
+	.masthead-tagline {
+		order: 1;
+		flex-basis: 100%;
+	}
+
+	/* The remote browser's launcher floats in the top right corner, where the
+	   menu button would end up below it. Keep the button to its left. */
+	.app:has(> .remote-browser-launcher) .masthead-menu-button {
+		/* The launcher's 16px inset and 44px width, and an 8px gap */
+		margin-right: calc(68px - var(--page-gutter));
+	}
+
+	/* Below both buttons, so it still fits a narrow screen. */
+	.app:has(> .remote-browser-launcher) .menu {
+		right: 16px;
+	}
+}
+
 /* One column: the object sits on top, the record slides out to the right. */
 @media (max-width: 54.99rem) {
 	.app {
@@ -1488,6 +1523,8 @@ span.search-result-artwork > .lucide {
 
 	.app.is-start .app-notes {
 		grid-row: 1 / -1;
+		/* Puts the menu button level with the remote browser's launcher. */
+		padding-top: var(--space-lg);
 	}
 }
 
