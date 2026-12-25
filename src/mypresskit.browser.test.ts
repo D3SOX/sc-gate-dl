@@ -212,6 +212,8 @@ describe('MyPressKit gate steps', () => {
 			expect(downloadedWith).toBe('token-fixture');
 			return calls;
 		} finally {
+			// Chromium sometimes dies when a context closes with several popups open.
+			await Promise.all((await context.pages()).map((p) => p.close()));
 			await context.close();
 		}
 	}
