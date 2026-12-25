@@ -42,7 +42,7 @@ import {
 import { useTrackSearch } from './useTrackSearch';
 
 export default function App() {
-	useServerNotices();
+	const serverVersion = useServerNotices();
 	const options = useServerOptions();
 	const { browserMode, browserViewUrl, signInWarning } = options;
 	const [browserViewOpen, setBrowserViewOpen] = useState(false);
@@ -497,6 +497,7 @@ export default function App() {
 								Source on GitHub
 							</a>
 						</p>
+						{serverVersion && <p>Server version {serverVersion}</p>}
 					</footer>
 				)}
 			</div>
