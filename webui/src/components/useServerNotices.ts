@@ -18,7 +18,7 @@ export function useServerNotices() {
 					if (!crash) return;
 					const at = new Date(crash.at);
 					toast.warning('The server crashed and was restarted', {
-						description: `${Number.isNaN(at.getTime()) ? '' : `${at.toLocaleString()}: `}${crash.message}. Downloads that were running then stopped.`,
+						description: `${Number.isNaN(at.getTime()) ? '' : `${at.toLocaleString()}: `}${crash.message}. The queue continues, but a download on an open page has to be started again.`,
 						duration: Number.POSITIVE_INFINITY,
 					});
 				},

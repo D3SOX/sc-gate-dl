@@ -6,6 +6,7 @@ import Soundcloud, {
 	type SoundcloudUser,
 } from 'soundcloud.ts';
 import { chromeCurl } from './chromeCurl';
+import { PROVIDER_LABELS } from './gateProviders';
 import {
 	checkSoundcloudAccess,
 	envSoundcloudTokenRefresher,
@@ -15,27 +16,10 @@ import { SoundcloudReadQueue } from './soundcloudReadQueue';
 import {
 	extractAndResolveGateUrl,
 	extractCaptchaDeliveryUrl,
-	type GateProvider,
 	loadCookies,
 } from './utils';
 
 const MAX_ARTWORK_BYTES = 20 * 1024 * 1024;
-
-const GATE_PROVIDER_LABELS: Record<GateProvider, string> = {
-	droploud: 'Droploud',
-	fangate: 'Fangate',
-	backyardmix: 'Backyard Mix',
-	artistfy: 'Artistfy',
-	gaterush: 'GateRush',
-	downloadgater: 'DownloadGater',
-	stillhype: 'StillHype',
-	pumpyoursound: 'PumpYourSound',
-	mypresskit: 'MyPressKit',
-	direct: 'direct download',
-	bandcamp: 'Bandcamp',
-	soundcloud: 'SoundCloud',
-	hypeddit: 'Hypeddit',
-};
 
 interface SoundcloudCredentials {
 	clientId: string;
@@ -796,7 +780,7 @@ export class SoundcloudClient {
 		if (!gate) {
 			return null;
 		}
-		const providerLabel = GATE_PROVIDER_LABELS[gate.provider];
+		const providerLabel = PROVIDER_LABELS[gate.provider];
 		const sourceLabel = {
 			purchase_url: 'purchase URL',
 			description: 'description',

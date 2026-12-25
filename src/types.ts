@@ -184,6 +184,12 @@ export interface Job {
 	streamFallback: boolean;
 	/** Set when the user cancels; download loop should stop and close the browser. */
 	cancelled: boolean;
+	/** How often the server crashed while this job ran. */
+	crashes: number;
+	/** Started or retried by the user, so it does not wait like the rest of its batch. */
+	startedByHand: boolean;
+	/** Set while a gate runs, with the SoundCloud account it acts on, if known. */
+	openGate: { accountId: string | null } | null;
 	track: {
 		title: string;
 		artworkUrl: string | null;

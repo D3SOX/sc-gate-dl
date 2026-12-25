@@ -130,7 +130,7 @@ Paste a playlist or album link and select the tracks you want. All tracks start 
 - **Failed tracks:** They don't stop the others. Retry them in the queue, or continue by hand with another gate link or browser mode.
 - **Other downloads:** A track you start yourself goes ahead of the waiting playlist tracks.
 
-The queue is lost when the server restarts.
+The queue survives a restart of the server. A download that was running then starts over.
 
 ### Direct links
 

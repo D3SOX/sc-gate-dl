@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 const SOUNDCLOUD_ORIGINS = new Set([
 	'https://soundcloud.com',
 	'https://www.soundcloud.com',
@@ -46,7 +48,49 @@ export function isAllowedCorsOrigin(
 	}
 }
 
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** Names that only resolve inside a home network, a tailnet or Docker. */
+const LOCAL_SUFFIXES = [
+	'.localhost',
+	'.local',
+	'.lan',
+	'.home',
+	'.home.arpa',
+	'.localdomain',
+	'.internal',
+	'.fritz.box',
+	'.ts.net',
+];
+
+const hostnameOf = (url: string) =>
+	URL.parse(url)
+		?.hostname.replace(/^\[|\]$/g, '')
+		.replace(/\.$/, '');
+
+/**
+ * A website can point its own name at this server's address (DNS rebinding).
+ * The browser then takes the API for a part of that website, so its `Origin`
+ * proves nothing. The API therefore only answers to addresses, local names
+ * and the hosts in the server's own settings.
+ */
+export function isAllowedHost(
+	requestUrl: string,
+	env: Partial<Record<string, string>> = process.env,
+): boolean {
+	const hostname = hostnameOf(requestUrl);
+	if (!hostname) return false;
+	return (
+		isIP(hostname) !== 0 ||
+		// `localhost` and machine names, which no website can register.
+		!hostname.includes('.') ||
+		LOCAL_SUFFIXES.some((suffix) => hostname.endsWith(suffix)) ||
+		[
+			...configuredOrigins(env.SC_GATE_DL_ALLOWED_ORIGINS),
+			env.PUBLIC_API_BASE_URL ?? '',
+		].some((url) => hostnameOf(url) === hostname)
+	);
+}
+
+export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * CORS only hides responses; browsers still deliver simple cross-site POSTs.

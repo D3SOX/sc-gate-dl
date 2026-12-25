@@ -146,7 +146,8 @@ function xvfbMonitorArgs(): string[] {
 		: [];
 }
 
-async function startXvfb(): Promise<XvfbSession> {
+/** Starts an X display nobody sees. The caller kills its process. */
+export async function startXvfb(): Promise<XvfbSession> {
 	let process: XvfbProcess;
 	try {
 		process = Bun.spawn(

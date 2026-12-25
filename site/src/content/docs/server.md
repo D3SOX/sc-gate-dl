@@ -12,6 +12,7 @@ Without Docker, use `bun run serve` instead of `bun webui` on a server. It build
 
 - **Auto-detected API host:** The Web UI listens on all interfaces and calls port `3000` on whatever host you opened it from (e.g. `http://192.168.1.50:4321` → `http://192.168.1.50:3000`). Set `PUBLIC_API_BASE_URL` if the API lives elsewhere.
 - **Cross-origin protection:** The API blocks `POST` requests from other browser origins (`403`). If you serve the Web UI behind a reverse proxy on another origin, add that origin to `SC_GATE_DL_ALLOWED_ORIGINS`. Non-browser clients without an `Origin` header are unaffected.
+- **Your own domain:** The API answers to IP addresses, machine names like `raspberrypi`, and local names (`.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain`, `.fritz.box` and Tailscale's `.ts.net`). It refuses any other hostname (`403`), because a website could point its own domain at your server. If you reach the server under your own domain, add it to `SC_GATE_DL_ALLOWED_ORIGINS`, such as `https://downloads.example.com`.
 
 ## Docker
 
@@ -30,7 +31,7 @@ docker compose up -d
 
 Then open the Web UI at `http://SERVER:4321`, go to **Settings**, and sign in to SoundCloud. The sign-in window opens in the [browser view](#using-the-browser-view). Fill in the gate name, email, and comment there too.
 
-- **Data:** Logins, settings, history, and downloads are in the `data` volume, mounted at `/data`. Its `.env` holds what you save in **Settings**.
+- **Data:** Logins, settings, history, the queue, and downloads are in the `data` volume, mounted at `/data`. Its `.env` holds what you save in **Settings**.
 - **Other settings:** Add [variables](/docs/configuration/) that **Settings** doesn't show under `environment` in `compose.yaml`. Variables set there override **Settings**.
 - **Music library:** To save finished files into a folder of the server, uncomment the two `/music` lines in `compose.yaml`. The folder must be writable for UID `1000`.
 - **Ports:** Keep the host ports `3000` and `4321`, because the Web UI calls the API on port `3000` of its own host. If you change `6080`, set `BROWSER_VIEW_URL` too.

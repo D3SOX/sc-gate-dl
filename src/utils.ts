@@ -10,6 +10,12 @@ import {
 	normalizeDirectDownloadParsedUrl,
 	urlLooksLikeDirectDownload,
 } from './directLinkRules';
+import {
+	GATE_NAMES,
+	type GateProvider,
+	isUnlockGate,
+	type UnlockGate,
+} from './gateProviders';
 import { safeFetch } from './safeOutboundUrl';
 import type { LocalCookieData, Metadata } from './types';
 
@@ -313,23 +319,6 @@ export function validateSoundcloudUrl(value: string): true | string {
 	return true;
 }
 
-export type GateProvider =
-	| 'hypeddit'
-	| 'droploud'
-	| 'fangate'
-	| 'backyardmix'
-	| 'artistfy'
-	| 'gaterush'
-	| 'downloadgater'
-	| 'stillhype'
-	| 'pumpyoursound'
-	| 'mypresskit'
-	/** Direct HTTP(S) file URL (Dropbox, Drive, raw audio link, …). */
-	| 'direct'
-	| 'bandcamp'
-	/** Direct track download via yt-dlp (manual fallback, not auto-extracted). */
-	| 'soundcloud';
-
 export type GateUrlMatch = {
 	url: string;
 	provider: GateProvider;
@@ -443,30 +432,7 @@ export function validateGateUrl(value: string): true | string {
 	if (/^https?:\/\/\S+/i.test(value.trim())) {
 		return true;
 	}
-	return 'A valid Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Artistfy, Bandcamp, direct download, SoundCloud, or resolvable http(s) URL is required';
-}
-
-function normalizeGateUrl(
-	url: string,
-	provider: GateProvider,
-): { url: string; provider: GateProvider } {
-	if (
-		provider === 'fangate' ||
-		provider === 'backyardmix' ||
-		provider === 'artistfy' ||
-		provider === 'gaterush' ||
-		provider === 'downloadgater' ||
-		provider === 'stillhype' ||
-		provider === 'pumpyoursound' ||
-		provider === 'mypresskit' ||
-		provider === 'bandcamp'
-	) {
-		return {
-			url: url.replace(/^http:\/\//i, 'https://'),
-			provider,
-		};
-	}
-	return { url, provider };
+	return `A valid ${GATE_NAMES}, Bandcamp, direct download, SoundCloud, or resolvable http(s) URL is required`;
 }
 
 /** Known download gates / Bandcamp / direct files (excludes SoundCloud). */
@@ -480,55 +446,34 @@ function matchKnownDownloadGateUrl(
 	return matchDirectDownloadUrl(value);
 }
 
+/** Every unlock gate's links; when a text has several, the first gate here wins. */
+const GATE_URL_PATTERNS: Record<UnlockGate, RegExp> = {
+	hypeddit: HYPEDDIT_URL_RE,
+	droploud: DROPLOUD_URL_RE,
+	fangate: FANGATE_URL_RE,
+	backyardmix: BACKYARDMIX_URL_RE,
+	artistfy: ARTISTFY_URL_RE,
+	gaterush: GATERUSH_URL_RE,
+	downloadgater: DOWNLOADGATER_URL_RE,
+	stillhype: STILLHYPE_URL_RE,
+	pumpyoursound: PUMPYOURSOUND_URL_RE,
+	mypresskit: MYPRESSKIT_URL_RE,
+};
+
+const toHttps = (url: string) => url.replace(/^http:\/\//i, 'https://');
+
 /** Traditional unlock gates (browser / HTTP). Prefer these over Bandcamp. */
 function matchTraditionalGateUrl(
 	value: string,
 ): { url: string; provider: GateProvider } | null {
-	const hypedditMatch = value.match(HYPEDDIT_URL_RE)?.[0];
-	if (hypedditMatch) {
-		return { url: trimExtractedUrl(hypedditMatch), provider: 'hypeddit' };
-	}
-	const droploudMatch = value.match(DROPLOUD_URL_RE)?.[0];
-	if (droploudMatch) {
-		return { url: trimExtractedUrl(droploudMatch), provider: 'droploud' };
-	}
-	const fangateMatch = value.match(FANGATE_URL_RE)?.[0];
-	if (fangateMatch) {
-		return normalizeGateUrl(trimExtractedUrl(fangateMatch), 'fangate');
-	}
-	const backyardmixMatch = value.match(BACKYARDMIX_URL_RE)?.[0];
-	if (backyardmixMatch) {
-		return normalizeGateUrl(trimExtractedUrl(backyardmixMatch), 'backyardmix');
-	}
-	const artistfyMatch = value.match(ARTISTFY_URL_RE)?.[0];
-	if (artistfyMatch) {
-		return normalizeGateUrl(trimExtractedUrl(artistfyMatch), 'artistfy');
-	}
-	const gaterushMatch = value.match(GATERUSH_URL_RE)?.[0];
-	if (gaterushMatch) {
-		return normalizeGateUrl(trimExtractedUrl(gaterushMatch), 'gaterush');
-	}
-	const downloadgaterMatch = value.match(DOWNLOADGATER_URL_RE)?.[0];
-	if (downloadgaterMatch) {
-		return normalizeGateUrl(
-			trimExtractedUrl(downloadgaterMatch),
-			'downloadgater',
-		);
-	}
-	const stillhypeMatch = value.match(STILLHYPE_URL_RE)?.[0];
-	if (stillhypeMatch) {
-		return normalizeGateUrl(trimExtractedUrl(stillhypeMatch), 'stillhype');
-	}
-	const pumpyoursoundMatch = value.match(PUMPYOURSOUND_URL_RE)?.[0];
-	if (pumpyoursoundMatch) {
-		return normalizeGateUrl(
-			trimExtractedUrl(pumpyoursoundMatch),
-			'pumpyoursound',
-		);
-	}
-	const mypresskitMatch = value.match(MYPRESSKIT_URL_RE)?.[0];
-	if (mypresskitMatch) {
-		return normalizeGateUrl(trimExtractedUrl(mypresskitMatch), 'mypresskit');
+	for (const [provider, pattern] of Object.entries(GATE_URL_PATTERNS)) {
+		const match = value.match(pattern)?.[0];
+		if (match) {
+			return {
+				url: toHttps(trimExtractedUrl(match)),
+				provider: provider as UnlockGate,
+			};
+		}
 	}
 	return null;
 }
@@ -538,7 +483,10 @@ function matchBandcampUrl(
 ): { url: string; provider: GateProvider } | null {
 	const bandcampMatch = value.match(BANDCAMP_URL_RE)?.[0];
 	if (bandcampMatch) {
-		return normalizeGateUrl(trimExtractedUrl(bandcampMatch), 'bandcamp');
+		return {
+			url: toHttps(trimExtractedUrl(bandcampMatch)),
+			provider: 'bandcamp',
+		};
 	}
 	return null;
 }
@@ -654,18 +602,7 @@ export function findKnownGateInHtml(
 		if (direct?.provider === 'bandcamp') relativeMatches.push(direct);
 
 		const traditional = relativeMatches.find((match) =>
-			[
-				'hypeddit',
-				'droploud',
-				'fangate',
-				'backyardmix',
-				'artistfy',
-				'gaterush',
-				'downloadgater',
-				'stillhype',
-				'pumpyoursound',
-				'mypresskit',
-			].includes(match.provider),
+			isUnlockGate(match.provider),
 		);
 		if (traditional) return traditional;
 
@@ -786,8 +723,7 @@ function collectUnresolvedHttpCandidates(
 }
 
 /**
- * Prefer traditional unlock gates (Hypeddit, Droploud, GateRush, DownloadGater,
- * StillHype, PumpYourSound, MyPressKit, Fangate) from purchase_url or description over
+ * Prefer traditional unlock gates from purchase_url or description over
  * Bandcamp / SoundCloud store links, then direct file links (Dropbox, Drive, …).
  */
 export function extractGateUrl(track: SoundcloudTrack): GateUrlMatch | null {

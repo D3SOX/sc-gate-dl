@@ -25,44 +25,18 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveDownloadedAudio } from '../src/archiveAudio';
-import { ArtistfyDownloader } from '../src/artistfy';
-import { BackyardmixDownloader } from '../src/backyardmix';
 import { isXvfbSupported } from '../src/browserLaunch';
 import { loadConfig } from '../src/config';
-import {
-	DirectDownloader,
-	normalizeDirectDownloadUrl,
-} from '../src/directDownload';
-import { DownloadgaterDownloader } from '../src/downloadgater';
-import { DroploudDownloader } from '../src/droploud';
-import { FangateDownloader } from '../src/fangate';
+import { normalizeDirectDownloadUrl } from '../src/directDownload';
 import { firefoxRepostAvailable } from '../src/firefoxRepost';
-import { GaterushDownloader } from '../src/gaterush';
-import { HypedditDownloader } from '../src/hypeddit';
-import { HypedditHttpDownloader } from '../src/hypedditHttp';
-import { MypresskitDownloader } from '../src/mypresskit';
-import { PumpyoursoundDownloader } from '../src/pumpyoursound';
 import { SoundcloudClient } from '../src/soundcloud';
-import { StillhypeDownloader } from '../src/stillhype';
+import { downloadSource } from '../src/sourceDownload';
 import { type BrowserMode, type GateConfig, isBrowserMode } from '../src/types';
 import { getFfprobeBin, resolveGateUrlOrFollow } from '../src/utils';
-import { YtDlpDownloader, type YtDlpDownloadOptions } from '../src/ytdlp';
 import { LIVE_CASES, type LiveCase } from './cases';
 
 const DOWNLOADS_DIR = './downloads';
 const TIMEOUT_MS = 10 * 60_000;
-
-const BROWSER_GATES = {
-	droploud: DroploudDownloader,
-	gaterush: GaterushDownloader,
-	downloadgater: DownloadgaterDownloader,
-	stillhype: StillhypeDownloader,
-	pumpyoursound: PumpyoursoundDownloader,
-	mypresskit: MypresskitDownloader,
-	fangate: FangateDownloader,
-	backyardmix: BackyardmixDownloader,
-	artistfy: ArtistfyDownloader,
-};
 
 const config = await loadConfig();
 let browserGatesRan = false;
@@ -91,50 +65,33 @@ function gateConfig(): GateConfig {
 	};
 }
 
-/** A failed auto-match is a regression here, not a reason to ask. */
-const failOnAlbumMatch: NonNullable<
-	YtDlpDownloadOptions['onAlbumMatchFailed']
-> = async (error) => {
-	throw new Error(
-		`No album track matched; candidates: ${error.tracks.map((t) => t.title).join(', ')}`,
-	);
-};
-
-/** Same dispatch as the Web UI server, without its job bookkeeping. */
+/** The Web UI server's and the CLI's download, without anyone to ask. */
 async function download(
 	liveCase: LiveCase,
 	provider: LiveCase['provider'],
 	url: string,
 ): Promise<string | null> {
-	const options = {
-		matchTitle: liveCase.matchTitle,
-		onAlbumMatchFailed: failOnAlbumMatch,
-	};
-	if (provider === 'bandcamp' || provider === 'soundcloud') {
-		const label = provider === 'bandcamp' ? 'Bandcamp' : 'SoundCloud';
-		return new YtDlpDownloader(label).downloadAudio(url, options);
-	}
-	if (provider === 'direct') {
-		return new DirectDownloader().downloadAudio(url);
-	}
-	if (provider === 'hypeddit') {
-		const http = new HypedditHttpDownloader(gateConfig());
-		const filename = await http.tryDownload(url);
-		if (filename || liveCase.browserless) {
-			expect(filename, 'browserless Hypeddit download').toBeTruthy();
-			return filename;
-		}
-	}
-	browserGatesRan = true;
-	const Downloader =
-		provider === 'hypeddit' ? HypedditDownloader : BROWSER_GATES[provider];
-	const downloader = new Downloader(gateConfig());
-	try {
-		await downloader.initialize();
-		return await downloader.downloadAudio(url, options);
-	} finally {
-		await downloader.close();
-	}
+	const config = gateConfig();
+	return downloadSource(
+		{ provider, url },
+		{
+			details: config,
+			browserConfig: async () => {
+				if (liveCase.browserless) {
+					throw new Error('The browserless Hypeddit download needs a browser.');
+				}
+				browserGatesRan = true;
+				return config;
+			},
+			matchTitle: liveCase.matchTitle,
+			// A failed auto-match is a regression here, not a reason to ask.
+			onAlbumMatchFailed: async (error) => {
+				throw new Error(
+					`No album track matched; candidates: ${error.tracks.map((t) => t.title).join(', ')}`,
+				);
+			},
+		},
+	);
 }
 
 async function audioDuration(path: string): Promise<number> {
@@ -290,7 +247,7 @@ describe.skipIf(!process.env.LIVE_TESTS)('live', () => {
 					liveCase.requiresEnv?.filter((name) => !process.env[name]) ?? [];
 				if (liveCase.requiresFirefoxRepost && !firefoxRepostAvailable())
 					missing.push(
-						'the Firefox repost (Firefox on Windows, or with AT-SPI and X11)',
+						'the Firefox repost (Firefox on Windows, or with AT-SPI and X11 or Xvfb)',
 					);
 				const register = liveCase.todo
 					? test.todo

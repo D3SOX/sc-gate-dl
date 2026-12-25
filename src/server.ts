@@ -4,17 +4,12 @@ import { basename, extname, join } from 'node:path';
 import type { SoundcloudTrack } from 'soundcloud.ts';
 import { apiPortFromEnv } from './apiPort';
 import { hasZipSignature, resolveDownloadedAudio } from './archiveAudio';
-import { ArtistfyDownloader } from './artistfy';
 import { AudioProcessor, outputBitrateFromEnv } from './audioProcessor';
-import { BackyardmixDownloader } from './backyardmix';
-import type { BandcampGateOptions } from './bandcampGate';
 import { isListedInQueue, parseBatchRequest, toQueueItem } from './batch';
 import { isXvfbSupported } from './browserLaunch';
 import { attachmentContentDisposition } from './contentDisposition';
 import { takeCrashReport, writeCrashReport } from './crashReport';
-import { DirectDownloader } from './directDownload';
 import { cleanupCancelledDownloadArtifacts } from './downloadCleanup';
-import { DownloadgaterDownloader } from './downloadgater';
 import {
 	DownloadHistory,
 	type HistoryEntry,
@@ -25,13 +20,11 @@ import {
 	deleteAfterDownloadEnabled,
 	streamWithSuccessfulDownloadCleanup,
 } from './downloadRetention';
-import { DroploudDownloader } from './droploud';
 import { resolveGateIdentityEnv, setEnvValues } from './envFile';
-import { FangateDownloader } from './fangate';
 import { FeedSignInError, parseFeedQuery, readFeed } from './feed';
 import { findFirefox, firefoxDisabled } from './firefoxLogin';
 import { addGateFollows, type GateFollows } from './gateFollows';
-import { GaterushDownloader } from './gaterush';
+import { isUnlockGate } from './gateProviders';
 import {
 	checkSoundcloudLogin,
 	checkSpotifyCookies,
@@ -39,7 +32,6 @@ import {
 	runGuidedLogin,
 } from './guidedLogin';
 import { HypedditDownloader } from './hypeddit';
-import { HypedditHttpDownloader } from './hypedditHttp';
 import {
 	parseBrowserMode,
 	parseUnattendedJobOptions,
@@ -54,8 +46,7 @@ import {
 	MANAGED_NOT_SIGNED_IN,
 	managedLogin,
 } from './managedAccount';
-import { MypresskitDownloader } from './mypresskit';
-import { PumpyoursoundDownloader } from './pumpyoursound';
+import { QueueFile } from './queueFile';
 import {
 	isSoundcloudPlaylistUrl,
 	parseArtworkUrl,
@@ -66,8 +57,10 @@ import {
 } from './search';
 import {
 	isAllowedCorsOrigin,
+	isAllowedHost,
 	isForbiddenCrossOriginRequest,
 	isSoundcloudPageRequest,
+	SAFE_METHODS,
 } from './serverCors';
 import {
 	parseSettingsUpdate,
@@ -84,7 +77,7 @@ import {
 	FIREFOX_MISSING_WARNING,
 	soundcloudSessionFromFirefox,
 } from './soundcloudLogin';
-import { StillhypeDownloader } from './stillhype';
+import { downloadSource } from './sourceDownload';
 import { cleanMetadataFields } from './tagCleanup';
 import {
 	type StreamCredentials,
@@ -93,7 +86,6 @@ import {
 } from './trackStream';
 import {
 	type BrowserMode,
-	type GateConfig,
 	isBrowserMode,
 	isJobDestination,
 	isOutputFormat,
@@ -101,7 +93,6 @@ import {
 	type Metadata,
 	OUTPUT_FORMATS,
 	type OutputFormat,
-	type ProgressCallback,
 } from './types';
 import { createVersionChecker } from './updateCheck';
 import {
@@ -116,7 +107,7 @@ import {
 	validateGateUrl,
 	validateSoundcloudUrl,
 } from './utils';
-import { YtDlpDownloader, type YtDlpDownloadOptions } from './ytdlp';
+import type { BandcampAlbumMatchError } from './ytdlp';
 
 const ffmpegBin = await getFfmpegBin();
 const ffprobeBin = await getFfprobeBin();
@@ -411,37 +402,6 @@ type AnyDownloader = {
 	close(): Promise<void>;
 };
 
-type BrowserGateDownloader = AnyDownloader & {
-	setProgressCallback(callback: ProgressCallback): void;
-	initialize(): Promise<void>;
-	downloadAudio(
-		url: string,
-		options?: BandcampGateOptions,
-	): Promise<string | null>;
-};
-
-/** Gates that run in a browser: display label and downloader class. */
-const BROWSER_GATES = {
-	droploud: ['Droploud', DroploudDownloader],
-	gaterush: ['GateRush', GaterushDownloader],
-	downloadgater: ['DownloadGater', DownloadgaterDownloader],
-	stillhype: ['StillHype', StillhypeDownloader],
-	pumpyoursound: ['PumpYourSound', PumpyoursoundDownloader],
-	mypresskit: ['MyPressKit', MypresskitDownloader],
-	fangate: ['Fangate', FangateDownloader],
-	backyardmix: ['Backyard Mix', BackyardmixDownloader],
-	artistfy: ['Artistfy', ArtistfyDownloader],
-} satisfies Record<
-	string,
-	[string, new (config: GateConfig) => BrowserGateDownloader]
->;
-
-function isBrowserGateProvider(
-	provider: string,
-): provider is keyof typeof BROWSER_GATES {
-	return Object.hasOwn(BROWSER_GATES, provider);
-}
-
 /** Per-job browser handles so concurrent jobs cannot close each other. */
 const activeDownloaders = new Map<string, AnyDownloader>();
 /** Job-scoped Chromium profiles under ./browser-data/jobs/<jobId>. */
@@ -462,6 +422,9 @@ async function downloadedFileSize(
 		return null;
 	}
 }
+
+/** Set once the server is told to stop. */
+let shuttingDown = false;
 
 const jobQueue = new JobQueue({
 	onQueued: (jobId, position) => {
@@ -603,9 +566,6 @@ function serializeTrack(track: SoundcloudTrack): Job['track'] {
 	};
 }
 
-/** Sources fetched without touching the SoundCloud account. */
-const BROWSERLESS_PROVIDERS = new Set(['bandcamp', 'soundcloud', 'direct']);
-
 /**
  * The account each job's gates ran on and the users they made it follow,
  * across every attempt. `followed` is null when an attempt could not tell.
@@ -616,17 +576,16 @@ const gateFollowsOfJob = new Map<string, GateFollows>();
 
 /** The account's followings, or null when SoundCloud does not answer within 15 s. */
 async function readFollowings(): Promise<AccountFollowings | null> {
+	if (!soundcloudClient) return null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const followings = await Promise.race([
-		getSoundcloudClient()
-			.followings()
-			.catch((error) => {
-				console.warn(
-					'Could not read the SoundCloud followings:',
-					errorText(error),
-				);
-				return null;
-			}),
+		soundcloudClient.followings().catch((error) => {
+			console.warn(
+				'Could not read the SoundCloud followings:',
+				errorText(error),
+			);
+			return null;
+		}),
 		new Promise<null>((resolve) => {
 			timer = setTimeout(() => resolve(null), 15_000);
 		}),
@@ -649,6 +608,7 @@ async function recordGateFollows(
 		jobId,
 		addGateFollows(gateFollowsOfJob.get(jobId), before, after),
 	);
+	jobStore.update(jobId, { openGate: null });
 }
 
 /** Finds a batch job's gate. False when it has none or was cancelled meanwhile. */
@@ -675,9 +635,45 @@ async function findBatchJobGate(job: Job): Promise<boolean> {
 }
 
 async function runJob(jobId: string): Promise<void> {
+	// The next start continues with it.
+	if (shuttingDown) return;
 	const job = jobStore.get(jobId);
 	if (job?.batch && !job.gateUrl && !(await findBatchJobGate(job))) return;
 	await runDownloadProcess(jobId);
+}
+
+/** Waits until the user picks one of a Bandcamp album's tracks. */
+async function pickBandcampTrack(
+	jobId: string,
+	error: BandcampAlbumMatchError,
+	browserless: boolean,
+): Promise<string> {
+	const throwIfCancelled = () => {
+		if (jobStore.isCancelled(jobId)) throw new Error('Download cancelled');
+	};
+	throwIfCancelled();
+	jobStore.update(jobId, { bandcampAlbumTracks: error.tracks, error: null });
+	jobStore.updateProgress(
+		jobId,
+		'waiting_bandcamp_track',
+		error.matchTitle
+			? `Could not match “${error.matchTitle}” — pick a Bandcamp track`
+			: 'Pick a track from the Bandcamp album',
+		45,
+		{ browserless, bandcampAlbumTracks: error.tracks },
+	);
+	const selectedUrl = await jobStore.waitForBandcampTrackSelection(jobId);
+	throwIfCancelled();
+	if (!selectedUrl) throw new Error('Download cancelled');
+	jobStore.update(jobId, { bandcampAlbumTracks: null });
+	jobStore.updateProgress(
+		jobId,
+		'handling_gates',
+		'Resolving selected Bandcamp track...',
+		0,
+		{ browserless },
+	);
+	return selectedUrl;
 }
 
 async function runDownloadProcess(jobId: string): Promise<void> {
@@ -718,11 +714,14 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		if (resolved.url !== job.gateUrl) {
 			jobStore.update(jobId, { gateUrl: resolved.url });
 		}
-		const { url: downloadSourceUrl, provider } = resolved;
 		// Read before a gate follows anyone; it ran while the link resolved.
-		if (!BROWSERLESS_PROVIDERS.has(provider)) {
+		if (isUnlockGate(resolved.provider)) {
 			gateBaseline = await baseline;
 			throwIfCancelled();
+			jobStore.update(jobId, {
+				openGate: { accountId: gateBaseline?.accountId ?? null },
+			});
+			queueFile.saveNow();
 		}
 
 		const emitProgress = (
@@ -748,174 +747,28 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			jobStore.updateProgress(jobId, stage, message, stagePercent, extra);
 		};
 
-		const gateConfigBase = {
-			...gateDetails(),
-			browserMode: job.browserMode,
-		};
-
-		const prepareBrowserConfig = async () => {
-			throwIfCancelled();
-			const userDataDir = await prepareJobUserDataDir(jobId);
-			jobProfileDirs.set(jobId, userDataDir);
-			if (jobStore.isCancelled(jobId)) {
-				jobProfileDirs.delete(jobId);
-				await rm(userDataDir, { recursive: true, force: true });
-				throw new Error('Download cancelled');
-			}
-			return { ...gateConfigBase, userDataDir };
-		};
-
-		const selectBandcampTrack =
-			(
-				browserless: boolean,
-			): NonNullable<YtDlpDownloadOptions['onAlbumMatchFailed']> =>
-			async (error) => {
+		const details = gateDetails();
+		let downloadFilename = await downloadSource(resolved, {
+			details,
+			browserConfig: async () => {
 				throwIfCancelled();
-				jobStore.update(jobId, {
-					bandcampAlbumTracks: error.tracks,
-					error: null,
-				});
-				const message = error.matchTitle
-					? `Could not match “${error.matchTitle}” — pick a Bandcamp track`
-					: 'Pick a track from the Bandcamp album';
-				jobStore.updateProgress(jobId, 'waiting_bandcamp_track', message, 45, {
-					browserless,
-					bandcampAlbumTracks: error.tracks,
-				});
-				const selectedUrl = await jobStore.waitForBandcampTrackSelection(jobId);
-				throwIfCancelled();
-				if (!selectedUrl) {
+				const userDataDir = await prepareJobUserDataDir(jobId);
+				jobProfileDirs.set(jobId, userDataDir);
+				if (jobStore.isCancelled(jobId)) {
+					jobProfileDirs.delete(jobId);
+					await rm(userDataDir, { recursive: true, force: true });
 					throw new Error('Download cancelled');
 				}
-				jobStore.update(jobId, { bandcampAlbumTracks: null });
-				jobStore.updateProgress(
-					jobId,
-					'handling_gates',
-					'Resolving selected Bandcamp track...',
-					0,
-					{ browserless },
-				);
-				return selectedUrl;
-			};
-
-		let downloadFilename: string | null = null;
-
-		if (provider === 'bandcamp' || provider === 'soundcloud') {
-			const sourceLabel = provider === 'bandcamp' ? 'Bandcamp' : 'SoundCloud';
-			jobStore.updateProgress(
-				jobId,
-				provider === 'bandcamp' ? 'handling_gates' : 'downloading',
-				provider === 'bandcamp'
-					? 'Resolving Bandcamp track...'
-					: 'Downloading from SoundCloud via yt-dlp...',
-				0,
-				{ browserless: true },
-			);
-			const ytDlpDownloader = new YtDlpDownloader(sourceLabel);
-			activeDownloaders.set(jobId, ytDlpDownloader);
-			ytDlpDownloader.setProgressCallback(emitProgress);
-			downloadFilename = await ytDlpDownloader.downloadAudio(
-				downloadSourceUrl,
-				{
-					matchTitle: job.track?.title,
-					onAlbumMatchFailed: job.batch ? undefined : selectBandcampTrack(true),
-				},
-			);
-			throwIfCancelled();
-		} else if (isBrowserGateProvider(provider)) {
-			const [label, Downloader] = BROWSER_GATES[provider];
-			jobStore.updateProgress(
-				jobId,
-				'initializing_browser',
-				`Launching browser for ${label}...`,
-				10,
-			);
-			const downloader = new Downloader(await prepareBrowserConfig());
-			activeDownloaders.set(jobId, downloader);
-			downloader.setProgressCallback(emitProgress);
-			await downloader.initialize();
-			throwIfCancelled();
-			jobStore.updateProgress(
-				jobId,
-				'handling_gates',
-				`Processing ${label} gates...`,
-				25,
-				{ browserActive: job.browserMode === 'headed' },
-			);
-			downloadFilename = await downloader.downloadAudio(downloadSourceUrl, {
-				matchTitle: job.track?.title,
-				onAlbumMatchFailed: job.batch ? undefined : selectBandcampTrack(false),
-			});
-			throwIfCancelled();
-		} else if (provider === 'direct') {
-			jobStore.updateProgress(
-				jobId,
-				'downloading',
-				'Downloading direct file...',
-				0,
-				{ browserless: true },
-			);
-			const directDownloader = new DirectDownloader();
-			activeDownloaders.set(jobId, directDownloader);
-			directDownloader.setProgressCallback(emitProgress);
-			downloadFilename =
-				await directDownloader.downloadAudio(downloadSourceUrl);
-			throwIfCancelled();
-		} else {
-			// Hypeddit: always try plain HTTP first (email + social skip gates).
-			jobStore.updateProgress(
-				jobId,
-				'handling_gates',
-				'Trying browserless Hypeddit download...',
-				15,
-			);
-			const httpDownloader = new HypedditHttpDownloader(
-				gateConfigBase,
-				emitProgress,
-			);
-			activeDownloaders.set(jobId, httpDownloader);
-			downloadFilename = await httpDownloader.tryDownload(downloadSourceUrl);
-			throwIfCancelled();
-
-			// Always try HTTP first. Fall back to the browser (headless or
-			// headful per job setting) when the gate needs real verification
-			// (e.g. Spotify).
-			if (!downloadFilename) {
-				jobStore.updateProgress(
-					jobId,
-					'initializing_browser',
-					'Launching browser for Hypeddit...',
-					10,
-				);
-
-				const hypedditDownloader = new HypedditDownloader(
-					await prepareBrowserConfig(),
-				);
-				activeDownloaders.set(jobId, hypedditDownloader);
-				hypedditDownloader.setProgressCallback(emitProgress);
-				await hypedditDownloader.initialize();
-				throwIfCancelled();
-
-				jobStore.updateProgress(
-					jobId,
-					'handling_gates',
-					'Processing Hypeddit gates...',
-					25,
-					{ browserActive: job.browserMode === 'headed' },
-				);
-
-				downloadFilename = await hypedditDownloader.downloadAudio(
-					downloadSourceUrl,
-					{
-						matchTitle: job.track?.title,
-						onAlbumMatchFailed: job.batch
-							? undefined
-							: selectBandcampTrack(false),
-					},
-				);
-				throwIfCancelled();
-			}
-		}
+				return { ...details, browserMode: job.browserMode, userDataDir };
+			},
+			matchTitle: job.track?.title,
+			onAlbumMatchFailed: job.batch
+				? undefined
+				: (error, browserless) => pickBandcampTrack(jobId, error, browserless),
+			onProgress: emitProgress,
+			onDownloader: (downloader) => activeDownloaders.set(jobId, downloader),
+			throwIfCancelled,
+		});
 
 		// Before the job reports how the gate ended: once it does, the user may
 		// follow someone, and that must not count as the gate's.
@@ -1026,11 +879,19 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 	} catch (error) {
 		// A failed or cancelled gate may have followed someone too.
 		await finishGateAttempt();
+		const kept = job.destination !== null;
+		if (kept && !shuttingDown && !jobStore.isCancelled(jobId)) {
+			// A service manager stops the browser and yt-dlp along with the
+			// server, so their failure can arrive before the server's own signal.
+			await Bun.sleep(500);
+		}
 		if (jobStore.isCancelled(jobId)) {
 			// The cancel endpoint publishes the terminal state after this task has
 			// released the serial queue slot.
 			return;
 		}
+		// The next start runs it again.
+		if (kept && shuttingDown) return;
 		const message =
 			error instanceof Error ? error.message : 'Unknown error occurred';
 		jobStore.setError(jobId, message);
@@ -1166,12 +1027,34 @@ async function readJsonObject(
 type RouteHandler = (req: Request) => Response | Promise<Response>;
 
 function wrapRouteHandler(handler: RouteHandler): RouteHandler {
-	return (req) =>
-		requestAls.run(req, () =>
-			isForbiddenCrossOriginRequest(req)
-				? jsonResponse({ error: 'Origin not allowed' }, { status: 403 })
-				: handler(req),
+	const stopping = () =>
+		jsonResponse(
+			{ error: 'The server is stopping. Try again in a moment.' },
+			{ status: 503 },
 		);
+	return (req) =>
+		requestAls.run(req, async () => {
+			if (shuttingDown) return stopping();
+			if (!isAllowedHost(req.url)) {
+				const { protocol, hostname } = new URL(req.url);
+				return jsonResponse(
+					{
+						error: `The server does not answer to ${hostname}. If this is your own name for it, add ${protocol}//${hostname} to SC_GATE_DL_ALLOWED_ORIGINS on the server and restart it.`,
+					},
+					{ status: 403 },
+				);
+			}
+			if (isForbiddenCrossOriginRequest(req)) {
+				return jsonResponse({ error: 'Origin not allowed' }, { status: 403 });
+			}
+			const response = await handler(req);
+			if (SAFE_METHODS.has(req.method)) return response;
+			// The last save may have been before what this request changed.
+			if (shuttingDown) return stopping();
+			// Whoever hears that it worked can rely on it, even after a crash.
+			queueFile.saveNow();
+			return response;
+		});
 }
 
 function wrapRoutes<Path extends string>(
@@ -1313,6 +1196,51 @@ async function setJobGateUrl(
 		);
 	}
 }
+
+/** Puts the jobs of the last run back and starts the unfinished ones again. */
+async function restoreQueue(): Promise<void> {
+	const { jobs, unfinished, interrupted, leftovers, follows } =
+		queueFile.load();
+	for (const saved of jobs) {
+		const job = jobStore.restore(saved);
+		for (const field of ['downloadFilename', 'outputFilename'] as const) {
+			// Someone may have tidied up the folder.
+			if ((await downloadedFileSize(job[field])) === null) job[field] = null;
+		}
+	}
+	for (const [jobId, gateFollows] of follows) {
+		gateFollowsOfJob.set(jobId, gateFollows);
+	}
+	await cleanupCancelledDownloadArtifacts({
+		filenames: leftovers,
+		sweepIncomplete: interrupted,
+	});
+	if (unfinished.length > 0) {
+		console.log(
+			`Continuing ${unfinished.length} download${unfinished.length === 1 ? '' : 's'} from before the restart`,
+		);
+	}
+	// Keeps the crash counts even if a job brings the server down at once.
+	if (jobs.length > 0) queueFile.saveNow();
+	for (const jobId of unfinished) {
+		const job = jobStore.get(jobId);
+		jobQueue.enqueue(
+			jobId,
+			() => runJob(jobId),
+			job?.batch && !job.startedByHand,
+		);
+	}
+}
+
+const queueFile = new QueueFile(
+	() => jobStore.list(),
+	(jobId) => gateFollowsOfJob.get(jobId),
+);
+jobStore.onChange = () => queueFile.saveSoon();
+// A crash must not repeat a download that is already in the library.
+jobStore.onFinish(() => queueFile.saveNow());
+// Before the first request, so clients find their jobs again.
+await restoreQueue();
 
 const server = Bun.serve({
 	port: API_PORT,
@@ -2141,6 +2069,7 @@ const server = Bun.serve({
 						// No/empty JSON body — keep job default / BROWSER_HEADLESS
 					}
 
+					jobStore.update(jobId, { startedByHand: true, crashes: 0 });
 					const queueResult = jobQueue.enqueue(jobId, () => runJob(jobId));
 
 					return jsonResponse({
@@ -2697,10 +2626,10 @@ const server = Bun.serve({
 	}) as (err: Error) => Response | Promise<Response>,
 });
 
-let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
 	if (shuttingDown) return;
 	shuttingDown = true;
+	queueFile.close({ stopped: true });
 	console.log(`Received ${signal}, closing active browsers...`);
 	await closeAllDownloaders();
 	process.exit(0);
@@ -2716,6 +2645,7 @@ process.on('unhandledRejection', (reason) => {
 process.on('uncaughtException', (error) => {
 	console.error('The server crashed:', error);
 	writeCrashReport(error);
+	queueFile.close({ stopped: false });
 	process.exit(1);
 });
 

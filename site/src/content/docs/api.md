@@ -4,7 +4,7 @@ description: "HTTP and SSE endpoints for download jobs, tag review, SoundCloud s
 order: 6
 ---
 
-The API runs on port `3000` (started by `bun webui` or `bun run serve`) and supports external clients like [Nevumi](https://github.com/D3SOX/Nevumi). Cross-origin browser `POST` requests are blocked by default (see [Network access](/docs/server/#network-access)), and pages on `soundcloud.com` cannot access settings or login endpoints.
+The API runs on port `3000` (started by `bun webui` or `bun run serve`) and supports external clients like [Nevumi](https://github.com/D3SOX/Nevumi). Cross-origin browser `POST` requests and requests to an unknown hostname are blocked by default (see [Network access](/docs/server/#network-access)), and pages on `soundcloud.com` cannot access settings or login endpoints.
 
 ## Jobs
 
@@ -58,6 +58,8 @@ If `needsGateUrl` is `true`, send `POST /api/job/:id/gate` with `{ "gateUrl": "â
 | `fallback` | For tracks without a gate: `skip` *(default, the job stops at `waiting_gate`)* or `ytdlp` (download the SoundCloud stream). |
 
 The response lists the `jobIds`. Batch jobs are normal jobs, so every `/api/job/:id` endpoint works with them. They never stop at `waiting_metadata` or `waiting_bandcamp_track`.
+
+Jobs with a `destination`, which includes all batch jobs, keep their ID when the server restarts. One that was running or waiting for a [tag review](#reviewing-tags) then starts over.
 
 `GET /api/jobs` returns the queue as `jobs`: every batch job until you clear it, and other jobs while they wait or run. Each has its `title`, `artist`, `artworkUrl`, `destination`, `progress` and `filename`. `downloadable` says whether `GET /api/job/:id/file` has the file.
 
