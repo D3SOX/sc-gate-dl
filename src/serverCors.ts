@@ -90,7 +90,7 @@ export function isAllowedHost(
 	);
 }
 
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * CORS only hides responses; browsers still deliver simple cross-site POSTs.

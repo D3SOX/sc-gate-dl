@@ -139,8 +139,11 @@ describe('QueueFile', () => {
 		expect(restored.follows.get(running.id)).toEqual(recorded);
 	});
 
-	test('starts empty when the file is broken', async () => {
-		await Bun.write(path, '{"stopped":true,"jobs":[null]}');
+	test.each([
+		'{"stopped":true,"jobs":[null]}',
+		'{"stopped":true,"jobs":[{"createdAt":"soon","progress":{"stage":"ready"}}]}',
+	])('starts empty when the file is broken: %s', async (text) => {
+		await Bun.write(path, text);
 		const file = new QueueFile(
 			() => [],
 			() => undefined,

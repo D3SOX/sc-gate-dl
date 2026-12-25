@@ -158,6 +158,12 @@ export class QueueFile {
 	}
 }
 
+function savedDate(text: string): Date {
+	const date = new Date(text);
+	if (Number.isNaN(date.getTime())) throw new Error(`Not a date: ${text}`);
+	return date;
+}
+
 function restoreQueue(queue: SavedQueue): RestoredQueue {
 	const restored: RestoredQueue = {
 		jobs: [],
@@ -170,8 +176,8 @@ function restoreQueue(queue: SavedQueue): RestoredQueue {
 	for (const { createdAt, updatedAt, follows, ...saved } of queue.jobs) {
 		const job: RestoredJob = {
 			...saved,
-			createdAt: new Date(createdAt),
-			updatedAt: updatedAt ? new Date(updatedAt) : new Date(),
+			createdAt: savedDate(createdAt),
+			updatedAt: updatedAt ? savedDate(updatedAt) : new Date(),
 		};
 		restored.jobs.push(job);
 		if (saved.openGate) {

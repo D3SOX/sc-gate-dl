@@ -60,6 +60,7 @@ import {
 	isAllowedHost,
 	isForbiddenCrossOriginRequest,
 	isSoundcloudPageRequest,
+	SAFE_METHODS,
 } from './serverCors';
 import {
 	parseSettingsUpdate,
@@ -720,6 +721,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			jobStore.update(jobId, {
 				openGate: { accountId: gateBaseline?.accountId ?? null },
 			});
+			queueFile.saveNow();
 		}
 
 		const emitProgress = (
@@ -1025,15 +1027,14 @@ async function readJsonObject(
 type RouteHandler = (req: Request) => Response | Promise<Response>;
 
 function wrapRouteHandler(handler: RouteHandler): RouteHandler {
+	const stopping = () =>
+		jsonResponse(
+			{ error: 'The server is stopping. Try again in a moment.' },
+			{ status: 503 },
+		);
 	return (req) =>
-		requestAls.run(req, () => {
-			if (shuttingDown) {
-				// The queue is already saved, so a new job would be lost.
-				return jsonResponse(
-					{ error: 'The server is stopping. Try again in a moment.' },
-					{ status: 503 },
-				);
-			}
+		requestAls.run(req, async () => {
+			if (shuttingDown) return stopping();
 			if (!isAllowedHost(req.url)) {
 				const { protocol, hostname } = new URL(req.url);
 				return jsonResponse(
@@ -1043,9 +1044,16 @@ function wrapRouteHandler(handler: RouteHandler): RouteHandler {
 					{ status: 403 },
 				);
 			}
-			return isForbiddenCrossOriginRequest(req)
-				? jsonResponse({ error: 'Origin not allowed' }, { status: 403 })
-				: handler(req);
+			if (isForbiddenCrossOriginRequest(req)) {
+				return jsonResponse({ error: 'Origin not allowed' }, { status: 403 });
+			}
+			const response = await handler(req);
+			if (SAFE_METHODS.has(req.method)) return response;
+			// The last save may have been before what this request changed.
+			if (shuttingDown) return stopping();
+			// Whoever hears that it worked can rely on it, even after a crash.
+			queueFile.saveNow();
+			return response;
 		});
 }
 
@@ -2061,7 +2069,7 @@ const server = Bun.serve({
 						// No/empty JSON body — keep job default / BROWSER_HEADLESS
 					}
 
-					jobStore.update(jobId, { startedByHand: true });
+					jobStore.update(jobId, { startedByHand: true, crashes: 0 });
 					const queueResult = jobQueue.enqueue(jobId, () => runJob(jobId));
 
 					return jsonResponse({
