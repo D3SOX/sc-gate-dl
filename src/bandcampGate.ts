@@ -1,4 +1,4 @@
-import type { Page } from 'puppeteer';
+import { type Page, TimeoutError } from 'puppeteer';
 import { DirectDownloader } from './directDownload';
 import type { BandcampAlbumTrackChoice, ProgressCallback } from './types';
 import { isBandcampAlbumUrl, isBandcampUrl } from './utils';
@@ -71,7 +71,8 @@ export class BandcampGateDownloader {
 
 	/**
 	 * `interactive` means someone can fill in Bandcamp's email form in the
-	 * browser. Without that, such tracks fall back to the stream.
+	 * browser. Without that, or if nobody does, such tracks fall back to the
+	 * stream.
 	 */
 	constructor(
 		private readonly page: Page,
@@ -198,10 +199,23 @@ export class BandcampGateDownloader {
 					requiresAttention: true,
 				},
 			);
-			await this.page.waitForFunction(
-				() => location.pathname.startsWith('/download'),
-				{ timeout: 180_000 },
-			);
+			try {
+				await this.page.waitForFunction(
+					() => location.pathname.startsWith('/download'),
+					{ timeout: 180_000 },
+				);
+			} catch (error) {
+				if (!(error instanceof TimeoutError) || options.originalOnly)
+					throw error;
+				if (this.closed) throw new Error('Download cancelled');
+				console.log(
+					"Nobody filled in Bandcamp's email form; downloading the stream instead.",
+				);
+				return {
+					filename: await this.stream.downloadAudio(url),
+					method: 'bandcamp-stream',
+				};
+			}
 		}
 		if (this.closed) throw new Error('Download cancelled');
 		this.progress?.('handling_gates', 'Selecting Bandcamp MP3 320...', 82, {

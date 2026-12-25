@@ -681,6 +681,10 @@ async function pickBandcampTrack(
 async function runDownloadProcess(jobId: string): Promise<void> {
 	const job = jobStore.get(jobId);
 	if (!job?.gateUrl) return;
+	// The server may have had a display when it saved this job.
+	if (!availableBrowserModes.includes(job.browserMode)) {
+		jobStore.update(jobId, { browserMode: 'headless' });
+	}
 
 	const throwIfCancelled = () => {
 		if (jobStore.isCancelled(jobId)) {

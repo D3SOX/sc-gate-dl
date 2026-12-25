@@ -130,7 +130,7 @@ export function useServerOptions() {
 		let cancelled = false;
 
 		const hydrateBrowserModes = async () => {
-			let modes: BrowserMode[] = ['headless', 'headed'];
+			let modes = readCachedBrowserModes();
 			let viewUrl: string | null = null;
 			let signInWarning: string | null = null;
 			let libraryAvailable = false;
@@ -147,7 +147,7 @@ export function useServerOptions() {
 					viewUrl = parseBrowserViewUrl(capabilities, window.location.hostname);
 				}
 			} catch {
-				// Keep the portable modes when the API is unavailable.
+				// Keep the last known modes when the API is unavailable.
 			}
 
 			if (cancelled) return;
