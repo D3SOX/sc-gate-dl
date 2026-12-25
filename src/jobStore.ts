@@ -1,3 +1,4 @@
+import type { RestoredJob } from './queueFile';
 import type {
 	Job,
 	JobDestination,
@@ -18,6 +19,49 @@ export function isIdleJob(job: Job): boolean {
 	return IDLE_STAGES.has(job.progress.stage);
 }
 
+function newJob(
+	soundcloudUrl: string,
+	outputFormat: OutputFormat,
+	destination: JobDestination | null,
+): Job {
+	const now = new Date();
+	return {
+		id: crypto.randomUUID(),
+		soundcloudUrl,
+		gateUrl: null,
+		bandcampAlbumTracks: null,
+		browserMode:
+			process.env.BROWSER_HEADLESS === 'false' ? 'headed' : 'headless',
+		outputFormat,
+		destination,
+		libraryFilename: null,
+		reviewTags: false,
+		batch: false,
+		streamFallback: false,
+		cancelled: false,
+		crashes: 0,
+		track: null,
+		defaultMetadata: null,
+		existingMetadata: null,
+		progress: {
+			stage: 'pending',
+			message: 'Job created',
+			percent: 0,
+		},
+		downloadFilename: null,
+		outputFilename: null,
+		sourceIsLossless: null,
+		artworkBuffer: null,
+		artworkFileName: null,
+		existingArtworkBuffer: null,
+		existingArtworkFileName: null,
+		tagsSubmitted: false,
+		error: null,
+		createdAt: now,
+		updatedAt: now,
+	};
+}
+
 type ProgressListener = (progress: JobProgress) => void;
 type FinishListener = (job: Job) => void;
 type BandcampTrackResolver = (url: string | null) => void;
@@ -32,6 +76,8 @@ class JobStore {
 	private bandcampTrackResolvers: Map<string, BandcampTrackResolver> =
 		new Map();
 	private finishListeners = new Set<FinishListener>();
+	/** Called when more than a job's percentage or message changed. */
+	onChange: () => void = () => {};
 
 	/**
 	 * Creates a new job and returns its ID
@@ -41,43 +87,18 @@ class JobStore {
 		outputFormat: OutputFormat,
 		destination: JobDestination | null = null,
 	): Job {
-		const id = crypto.randomUUID();
-		const now = new Date();
-		const job: Job = {
-			id,
-			soundcloudUrl,
-			gateUrl: null,
-			bandcampAlbumTracks: null,
-			browserMode:
-				process.env.BROWSER_HEADLESS === 'false' ? 'headed' : 'headless',
-			outputFormat,
-			destination,
-			libraryFilename: null,
-			reviewTags: false,
-			batch: false,
-			streamFallback: false,
-			cancelled: false,
-			track: null,
-			defaultMetadata: null,
-			existingMetadata: null,
-			progress: {
-				stage: 'pending',
-				message: 'Job created',
-				percent: 0,
-			},
-			downloadFilename: null,
-			outputFilename: null,
-			sourceIsLossless: null,
-			artworkBuffer: null,
-			artworkFileName: null,
-			existingArtworkBuffer: null,
-			existingArtworkFileName: null,
-			tagsSubmitted: false,
-			error: null,
-			createdAt: now,
-			updatedAt: now,
-		};
-		this.jobs.set(id, job);
+		const job = newJob(soundcloudUrl, outputFormat, destination);
+		this.jobs.set(job.id, job);
+		return job;
+	}
+
+	/** Puts back a job of an earlier run, without telling anyone. */
+	restore(saved: RestoredJob): Job {
+		const job = Object.assign(
+			newJob(saved.soundcloudUrl, saved.outputFormat, saved.destination),
+			saved,
+		);
+		this.jobs.set(job.id, job);
 		return job;
 	}
 
@@ -118,6 +139,7 @@ class JobStore {
 		if (!job) return undefined;
 
 		Object.assign(job, updates, { updatedAt: new Date() });
+		this.onChange();
 
 		// Notify progress listeners if progress was updated
 		if (updates.progress) {
@@ -140,6 +162,7 @@ class JobStore {
 		const job = this.jobs.get(id);
 		if (!job) return;
 
+		const previous = job.progress;
 		job.progress = {
 			stage,
 			message,
@@ -147,10 +170,16 @@ class JobStore {
 			percent: Math.round(percent),
 			...extra,
 			attentionId: extra?.requiresAttention
-				? job.progress.attentionId || crypto.randomUUID()
+				? previous.attentionId || crypto.randomUUID()
 				: undefined,
 		};
 		job.updatedAt = new Date();
+		if (
+			stage !== previous.stage ||
+			extra?.queuePosition !== previous.queuePosition
+		) {
+			this.onChange();
+		}
 
 		this.notifyListeners(id, job.progress);
 	}
@@ -169,6 +198,7 @@ class JobStore {
 			percent: 0,
 		};
 		job.updatedAt = new Date();
+		this.onChange();
 
 		this.notifyListeners(id, job.progress);
 	}
@@ -191,6 +221,7 @@ class JobStore {
 			percent: job.progress.percent,
 		};
 		job.updatedAt = new Date();
+		this.onChange();
 		this.resolveBandcampTrackSelection(id, null);
 		this.notifyListeners(id, job.progress);
 		return job;
@@ -212,6 +243,7 @@ class JobStore {
 			percent: job.progress.percent,
 		};
 		job.updatedAt = new Date();
+		this.onChange();
 		this.resolveBandcampTrackSelection(id, null);
 		this.notifyListeners(id, job.progress);
 		return job;
@@ -318,7 +350,9 @@ class JobStore {
 			}
 		}
 		this.listeners.delete(id);
-		return this.jobs.delete(id);
+		const deleted = this.jobs.delete(id);
+		this.onChange();
+		return deleted;
 	}
 
 	/**

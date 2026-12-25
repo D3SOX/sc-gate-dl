@@ -557,7 +557,7 @@ export class ArtistfyDownloader {
 		const firefox = firefoxRepostAvailable();
 		if (!firefox) {
 			throw new Error(
-				`Artistfy needs a SoundCloud ${names.join(', ')}: ${apiError} Plain Firefox on Windows or an X11 display usually gets through, but none is available here.`,
+				`Artistfy needs a SoundCloud ${names.join(', ')}: ${apiError} Plain Firefox usually gets through, but it is not available here: it needs Windows, or Linux with AT-SPI and an X11 session or Xvfb.`,
 			);
 		}
 		this.throwIfCancelled();

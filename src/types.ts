@@ -184,6 +184,8 @@ export interface Job {
 	streamFallback: boolean;
 	/** Set when the user cancels; download loop should stop and close the browser. */
 	cancelled: boolean;
+	/** How often the server crashed while this job ran. */
+	crashes: number;
 	track: {
 		title: string;
 		artworkUrl: string | null;

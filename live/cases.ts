@@ -1,4 +1,4 @@
-import type { GateProvider } from '../src/utils';
+import type { GateProvider } from '../src/gateProviders';
 
 export interface LiveCase {
 	/** Test title. Keep it unique; `-t` filters on it. */
@@ -21,7 +21,7 @@ export interface LiveCase {
 	browserless?: boolean;
 	/** Skipped unless these `.env` variables are set. */
 	requiresEnv?: string[];
-	/** Skipped unless SoundCloud reposts can go through Firefox (Windows, or X11 with AT-SPI). */
+	/** Skipped unless SoundCloud reposts can go through Firefox (Windows, or AT-SPI with X11 or Xvfb). */
 	requiresFirefoxRepost?: boolean;
 	/** Known unsupported. Runs only with `--todo`; the reason says what's missing. */
 	todo?: string;
@@ -498,7 +498,6 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			covers: 'Bandcamp track URL in smart-link HTML',
 			resolvesTo: 'https://blackoutrec.bandcamp.com/track/1up-free-download',
 			resolveOnly: true,
-			todo: 'findKnownGateInHtml drops Bandcamp track links when given a base URL',
 		},
 	],
 };

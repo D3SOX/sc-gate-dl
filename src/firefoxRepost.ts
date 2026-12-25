@@ -3,7 +3,8 @@ import type { AccessibleNode } from './atspi';
 import {
 	accessibilityAvailable,
 	accessibleNodes,
-	openDesktopInput,
+	desktopAvailable,
+	openDesktop,
 	processTree,
 } from './desktop';
 import type { Point } from './desktopInput';
@@ -23,7 +24,8 @@ import { timeout } from './utils';
  * no developer tools, which SoundCloud's bot protection (DataDome) detects.
  * The page is read through the accessibility interface and clicked with system
  * input, like a person with a screen reader and a mouse; that includes
- * DataDome's slider when it asks for one. Needs Windows, or Linux with X11.
+ * DataDome's slider when it asks for one. Needs Windows, or Linux with an X11
+ * session or Xvfb.
  */
 
 const center = (node: AccessibleNode): Point => ({
@@ -305,17 +307,17 @@ export function firefoxProxyPrefs(
 
 /**
  * The Firefox to repost (and engage) with, or null when this machine cannot:
- * it needs a Windows desktop, or AT-SPI and an X11 session, and a proxy setting
- * Firefox can take over.
+ * it needs a Windows desktop, or AT-SPI and an X11 session or Xvfb, and a proxy
+ * setting Firefox can take over.
  */
 export function firefoxRepostAvailable(): string | null {
 	const firefox = findFirefox();
-	if (!firefox || !accessibilityAvailable() || !firefoxProxyPrefs())
-		return null;
-	const input = openDesktopInput();
-	if (!input) return null;
-	input.close();
-	return firefox;
+	return firefox &&
+		accessibilityAvailable() &&
+		firefoxProxyPrefs() &&
+		desktopAvailable()
+		? firefox
+		: null;
 }
 
 export interface FirefoxEngageOptions {
@@ -404,24 +406,26 @@ export async function engageInFirefox(
 			);
 		}
 	};
-	const input = openDesktopInput();
-	if (!input) throw new Error('No desktop to click in Firefox.');
+	const proxyPrefs = firefoxProxyPrefs();
+	if (!proxyPrefs) throw new Error('Firefox cannot use the configured proxy.');
+	const desktop = await openDesktop();
+	if (!desktop) throw new Error('No desktop to click in Firefox.');
+	const { input } = desktop;
 	if (
 		actions.includes('comment') &&
 		(!comment.trim() || !input.canType(comment.trim()))
 	) {
-		input.close();
+		desktop.close();
 		throw new Error(
 			process.platform === 'win32'
 				? 'Set SC_COMMENT to a text to comment with.'
 				: 'Firefox can only type a comment of plain ASCII characters; change SC_COMMENT.',
 		);
 	}
-	const proxyPrefs = firefoxProxyPrefs();
-	if (!proxyPrefs) throw new Error('Firefox cannot use the configured proxy.');
-	const profile = await createFirefoxProfile(undefined, proxyPrefs);
+	let profile: string | null = null;
 	let firefoxProcess: ReturnType<typeof Bun.spawn> | null = null;
 	try {
+		profile = await createFirefoxProfile(undefined, proxyPrefs);
 		await writeFirefoxCookies(firefox, profile, cookies);
 		firefoxProcess = Bun.spawn(
 			firefoxCommand(firefox, profile, [
@@ -433,7 +437,7 @@ export async function engageInFirefox(
 			]),
 			{
 				// Firefox only joins the accessibility bus when asked to.
-				env: { ...process.env, GNOME_ACCESSIBILITY: '1' },
+				env: { ...desktop.env, GNOME_ACCESSIBILITY: '1' },
 				stdin: 'ignore',
 				stdout: 'ignore',
 				stderr: 'ignore',
@@ -727,8 +731,8 @@ export async function engageInFirefox(
 					: 'The SoundCloud track never showed its buttons in Firefox.',
 		);
 	} finally {
-		input.close();
 		if (firefoxProcess) await stopFirefox(firefoxProcess);
-		await removeTemporaryProfile(profile);
+		desktop.close();
+		if (profile) await removeTemporaryProfile(profile);
 	}
 }

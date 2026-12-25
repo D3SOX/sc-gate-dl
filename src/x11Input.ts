@@ -93,6 +93,34 @@ function loadX11() {
 
 let x11: X11 | null | undefined;
 
+/** Kept, because Xlib calls it whenever a display is lost. */
+let ignoreLostDisplay: JSCallback | undefined;
+
+/**
+ * Xlib ends the whole process when an X server goes away, unless both of its
+ * handlers for that return; then calls on that display do nothing.
+ */
+function surviveLostDisplay(display: Pointer): void {
+	try {
+		const { symbols } = dlopen('libX11.so.6', {
+			XSetIOErrorHandler: { args: [FFIType.ptr], returns: FFIType.ptr },
+			// Since libX11 1.7.
+			XSetIOErrorExitHandler: {
+				args: [FFIType.ptr, FFIType.ptr, FFIType.ptr],
+				returns: FFIType.void,
+			},
+		});
+		ignoreLostDisplay ??= new JSCallback(() => 0, {
+			args: [FFIType.ptr, FFIType.ptr],
+			returns: FFIType.i32,
+		});
+		symbols.XSetIOErrorHandler(ignoreLostDisplay.ptr);
+		symbols.XSetIOErrorExitHandler(display, ignoreLostDisplay.ptr, null);
+	} catch {
+		// An older libX11 still ends the process.
+	}
+}
+
 /**
  * Copies a variable into the C environment, where native libraries read it.
  * Values Bun loads from `.env` only reach `process.env`.
@@ -126,6 +154,11 @@ function x11Library(): X11 | null {
 		}
 	}
 	return x11;
+}
+
+/** Whether the X libraries are installed; there may still be no display. */
+export function x11InputAvailable(): boolean {
+	return process.platform === 'linux' && x11Library() !== null;
 }
 
 const XK_SHIFT_L = 0xffe1;
@@ -182,7 +215,9 @@ export class X11Input extends DesktopInput {
 		const lib = x11Library();
 		exportToNativeEnv('XAUTHORITY');
 		const handle = lib?.XOpenDisplay(ptr(Buffer.from(`${display}\0`, 'utf8')));
-		return lib && handle ? new X11Input(lib, handle as Pointer) : null;
+		if (!lib || !handle) return null;
+		surviveLostDisplay(handle as Pointer);
+		return new X11Input(lib, handle as Pointer);
 	}
 
 	close(): void {

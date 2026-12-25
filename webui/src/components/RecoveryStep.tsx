@@ -1,4 +1,5 @@
 import { ArrowLeft, AudioLines, LockOpen, RefreshCw } from 'lucide-react';
+import { GATE_NAMES } from '../../../src/gateProviders';
 import type { BrowserMode } from '../../../src/types';
 import { BrowserModeField, OptionsDisclosure } from './parts';
 import {
@@ -46,7 +47,7 @@ export function RecoveryStep({
 						? 'These are ordered from the most likely to work.'
 						: skipAutomaticGateFetch
 							? 'Automatic lookup is off. Paste the gate link, or get the SoundCloud stream instead.'
-							: 'Could not find a gate link on this track. Paste one from Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Artistfy or Bandcamp, or a direct file link.'}
+							: `Could not find a gate link on this track. Paste one from ${GATE_NAMES} or Bandcamp, or a direct file link.`}
 				</p>
 			</div>
 			<ol className="recovery">

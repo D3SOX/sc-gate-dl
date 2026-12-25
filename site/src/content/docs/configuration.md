@@ -50,7 +50,7 @@ Create `.env` from [`.env.example`](https://github.com/D3SOX/sc-gate-dl/blob/rel
 | --- | --- |
 | `SC_GATE_DL_PORT` | API port *(default `3000`)*. Also update `PUBLIC_API_BASE_URL` and the userscript if changed. |
 | `PUBLIC_API_BASE_URL` | API URL for the Web UI when it isn't on port `3000` of the same host. |
-| `SC_GATE_DL_ALLOWED_ORIGINS` | Comma-separated extra origins allowed to send `POST` requests (e.g. a reverse-proxied Web UI). |
+| `SC_GATE_DL_ALLOWED_ORIGINS` | Comma-separated extra origins allowed to send `POST` requests (e.g. a reverse-proxied Web UI). The API also answers to their hostnames, which [your own domain](/docs/server/#network-access) needs. |
 | `SC_GATE_DL_DELETE_AFTER_DOWNLOAD` | Set to `true` to delete finished files after a completed transfer. |
 | `SC_GATE_DL_LIBRARY_DIR` | Music library folder the Web UI and [library jobs](/docs/api/#jobs) can save into (e.g. `/home/YOUR_USER/Music/SoundCloud`). |
 | `SC_GATE_DL_KEEP_HISTORY` | Set to `false` to stop recording downloads in Web UI history. |

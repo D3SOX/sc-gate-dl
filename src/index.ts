@@ -4,10 +4,7 @@ import { confirm, input, Separator, select } from '@inquirer/prompts';
 import type { CookieData } from 'puppeteer';
 import { version } from '../package.json';
 import { resolveDownloadedAudio } from './archiveAudio';
-import { ArtistfyDownloader } from './artistfy';
 import { AudioProcessor } from './audioProcessor';
-import { BackyardmixDownloader } from './backyardmix';
-import type { BandcampGateOptions } from './bandcampGate';
 import {
 	BROWSER_MODES,
 	browserModeFromEnv,
@@ -46,19 +43,15 @@ import {
 	symbols,
 } from './cliUi';
 import { type AppConfig, loadConfig, saveConfig } from './config';
-import { DirectDownloader } from './directDownload';
-import { DownloadgaterDownloader } from './downloadgater';
 import { silenceProgressBars } from './downloadStream';
-import { DroploudDownloader } from './droploud';
 import { resolveGateIdentityEnv, setEnvValues } from './envFile';
-import { FangateDownloader } from './fangate';
-import { GaterushDownloader } from './gaterush';
+import {
+	GATE_NAMES,
+	type GateProvider,
+	PROVIDER_LABELS,
+} from './gateProviders';
 import { prepareCliLogins } from './guidedLogin';
-import { HypedditDownloader } from './hypeddit';
-import { HypedditHttpDownloader } from './hypedditHttp';
 import { moveIntoLibrary } from './libraryDestination';
-import { MypresskitDownloader } from './mypresskit';
-import { PumpyoursoundDownloader } from './pumpyoursound';
 import { RUN_ID_ENV, type RunLog, startRunLog } from './runLog';
 import {
 	isSoundcloudPlaylistUrl,
@@ -69,10 +62,8 @@ import { type CleanupResult, SoundcloudClient } from './soundcloud';
 import { tokenAccount } from './soundcloudAuth';
 import { checkCreatorDownload } from './soundcloudDownload';
 import { soundcloudSessionFromFirefox } from './soundcloudLogin';
-import { StillhypeDownloader } from './stillhype';
-import type { GateConfig } from './types';
+import { downloadSource, type GateDownloader } from './sourceDownload';
 import {
-	type GateProvider,
 	type GateUrlMatch,
 	getDefaultMetadata,
 	getFfmpegBin,
@@ -81,52 +72,8 @@ import {
 	resolveSoundcloudUrl,
 	validateSoundcloudUrl,
 } from './utils';
-import { YtDlpDownloader, type YtDlpDownloadOptions } from './ytdlp';
 
-const SUPPORTED_SOURCES =
-	'Hypeddit, Droploud, GateRush, DownloadGater, StillHype, PumpYourSound, MyPressKit, Fangate, Backyard Mix, Artistfy, Bandcamp, direct download, or smart-link URL';
-
-/** What every browser gate downloader offers the CLI. */
-interface GateDownloader {
-	initialize(): Promise<unknown>;
-	prepareLogins(signInCookies?: CookieData[]): Promise<unknown>;
-	downloadAudio(
-		url: string,
-		options?: BandcampGateOptions,
-	): Promise<string | null>;
-	close(): Promise<unknown>;
-	/** Backyard Mix and Artistfy only use the SoundCloud account for some gates. */
-	usedSoundcloudAccount?: boolean;
-}
-
-const PROVIDER_LABELS: Record<GateProvider, string> = {
-	hypeddit: 'Hypeddit',
-	droploud: 'Droploud',
-	fangate: 'Fangate',
-	backyardmix: 'Backyard Mix',
-	artistfy: 'Artistfy',
-	gaterush: 'GateRush',
-	downloadgater: 'DownloadGater',
-	stillhype: 'StillHype',
-	pumpyoursound: 'PumpYourSound',
-	mypresskit: 'MyPressKit',
-	direct: 'direct download',
-	bandcamp: 'Bandcamp',
-	soundcloud: 'SoundCloud',
-};
-
-/** Gates that always run in the gate browser. Hypeddit and Backyard Mix have their own paths. */
-const BROWSER_GATES: Partial<
-	Record<GateProvider, (config: GateConfig) => GateDownloader>
-> = {
-	droploud: (config) => new DroploudDownloader(config),
-	gaterush: (config) => new GaterushDownloader(config),
-	downloadgater: (config) => new DownloadgaterDownloader(config),
-	stillhype: (config) => new StillhypeDownloader(config),
-	pumpyoursound: (config) => new PumpyoursoundDownloader(config),
-	mypresskit: (config) => new MypresskitDownloader(config),
-	fangate: (config) => new FangateDownloader(config),
-};
+const SUPPORTED_SOURCES = `${GATE_NAMES}, Bandcamp, direct download, or smart-link URL`;
 
 /** Settings shared by every track of one run. */
 interface RunContext {
@@ -1204,40 +1151,73 @@ async function chooseBrowser(
 	return context.browser;
 }
 
-/** Runs one browser gate, signing in first when this run asked for it. */
-async function runBrowserGate(
-	downloader: GateDownloader,
-	gateUrl: string,
-	options: BandcampGateOptions,
+/** Downloads a track's source, signing in first when this run asked for it. */
+async function downloadGate(
+	gate: GateUrlMatch,
+	trackTitle: string,
+	trackUrl: string,
 	context: RunContext,
 ): Promise<string | null> {
-	const { initializeLogins } = await chooseBrowser(context);
-	const signIn = initializeLogins && !context.loginsInitialized;
-	if (signIn && !context.signInCookies) {
-		// Sign in in Firefox before the gate browser opens, so only that window
-		// waits for the user.
-		context.signInCookies = (await soundcloudSessionFromFirefox()) ?? [];
-	}
+	const { gateIdentity } = context;
+	let signIn = false;
+	/** The gate whose browser started; one that never did touched nothing. */
+	let opened = null as GateDownloader | null;
 	try {
-		await downloader.initialize();
-		// From here on the gate may follow, like or comment, so the account gets
-		// cleaned up even when the gate fails later. A browser that never started
-		// touched nothing.
-		context.usedBrowser = true;
-		if (signIn) {
-			await downloader.prepareLogins(context.signInCookies);
-			context.loginsInitialized = true;
-			if (context.config) {
-				context.config = { ...context.config, initializeLogins: false };
-				await saveConfig(context.config);
-				console.log(
-					`${c.green(symbols.ok)} Updated config.json: initializeLogins set to false`,
-				);
-			}
-		}
-		return await downloader.downloadAudio(gateUrl, options);
+		return await downloadSource(gate, {
+			details: gateIdentity,
+			browserConfig: async () => {
+				const browser = await chooseBrowser(context);
+				signIn = browser.initializeLogins && !context.loginsInitialized;
+				if (signIn && !context.signInCookies) {
+					// Sign in in Firefox before the gate browser opens, so only that
+					// window waits for the user.
+					context.signInCookies = (await soundcloudSessionFromFirefox()) ?? [];
+				}
+				return { ...gateIdentity, browserMode: browser.mode };
+			},
+			onBrowserReady: async (downloader) => {
+				opened = downloader;
+				if (!signIn) return;
+				await downloader.prepareLogins(context.signInCookies);
+				context.loginsInitialized = true;
+				if (context.config) {
+					context.config = { ...context.config, initializeLogins: false };
+					await saveConfig(context.config);
+					console.log(
+						`${c.green(symbols.ok)} Updated config.json: initializeLogins set to false`,
+					);
+				}
+			},
+			matchTitle: trackTitle,
+			onAlbumMatchFailed: async (error) => {
+				if (!mode.interactive) {
+					throw new CliError(
+						`The Bandcamp album has no track that matches “${error.matchTitle ?? trackTitle}”.`,
+						{
+							code: 'BANDCAMP_TRACK_AMBIGUOUS',
+							exitCode: EXIT.notFound,
+							fix: `Run it in a terminal to pick the album track: bun start ${trackUrl}`,
+						},
+					);
+				}
+				return select({
+					message: error.matchTitle
+						? `Could not match “${error.matchTitle}”. Pick a Bandcamp album track:`
+						: 'Pick a track from the Bandcamp album:',
+					choices: error.tracks.map((t) => ({
+						name:
+							t.score > 0
+								? `${t.title} (${Math.round(t.score * 100)}% match)`
+								: t.title,
+						value: t.url,
+					})),
+				});
+			},
+		});
 	} finally {
-		await downloader.close();
+		// The gate may have followed, liked or commented, so the account gets
+		// cleaned up even when it failed later.
+		if (opened) context.usedBrowser ||= opened.usedSoundcloudAccount ?? true;
 	}
 }
 
@@ -1268,92 +1248,7 @@ async function downloadTrack(
 		return { url, path: null, track: trackName, gate: gateInfo, planned: true };
 	}
 
-	const selectBandcampTrack: NonNullable<
-		YtDlpDownloadOptions['onAlbumMatchFailed']
-	> = async (error) => {
-		if (!mode.interactive) {
-			throw new CliError(
-				`The Bandcamp album has no track that matches “${error.matchTitle ?? track.title}”.`,
-				{
-					code: 'BANDCAMP_TRACK_AMBIGUOUS',
-					exitCode: EXIT.notFound,
-					fix: `Run it in a terminal to pick the album track: bun start ${url}`,
-				},
-			);
-		}
-		return select({
-			message: error.matchTitle
-				? `Could not match “${error.matchTitle}”. Pick a Bandcamp album track:`
-				: 'Pick a track from the Bandcamp album:',
-			choices: error.tracks.map((t) => ({
-				name:
-					t.score > 0
-						? `${t.title} (${Math.round(t.score * 100)}% match)`
-						: t.title,
-				value: t.url,
-			})),
-		});
-	};
-	const bandcampOptions: BandcampGateOptions = {
-		matchTitle: track.title,
-		onAlbumMatchFailed: selectBandcampTrack,
-	};
-	const gateConfig = async (): Promise<GateConfig> => ({
-		...context.gateIdentity,
-		browserMode: (await chooseBrowser(context)).mode,
-	});
-
-	let downloadFilename: string | null = null;
-	if (gate.provider === 'bandcamp' || gate.provider === 'soundcloud') {
-		const sourceLabel =
-			gate.provider === 'bandcamp' ? 'Bandcamp' : 'SoundCloud';
-		downloadFilename = await new YtDlpDownloader(sourceLabel).downloadAudio(
-			gateUrl,
-			bandcampOptions,
-		);
-	} else if (gate.provider === 'direct') {
-		downloadFilename = await new DirectDownloader().downloadAudio(gateUrl);
-	} else if (gate.provider === 'backyardmix' || gate.provider === 'artistfy') {
-		const config = await gateConfig();
-		const downloader =
-			gate.provider === 'backyardmix'
-				? new BackyardmixDownloader(config)
-				: new ArtistfyDownloader(config);
-		// These only sign in to SoundCloud for some gates.
-		const usedBrowser = context.usedBrowser;
-		try {
-			downloadFilename = await runBrowserGate(downloader, gateUrl, {}, context);
-		} finally {
-			context.usedBrowser =
-				usedBrowser || downloader.usedSoundcloudAccount === true;
-		}
-	} else if (gate.provider === 'hypeddit') {
-		// Plain HTTP first (email and social skip gates), the browser when needed.
-		downloadFilename = await new HypedditHttpDownloader({
-			...context.gateIdentity,
-			browserMode: 'headless',
-		}).tryDownload(gateUrl);
-		if (!downloadFilename) {
-			downloadFilename = await runBrowserGate(
-				new HypedditDownloader(await gateConfig()),
-				gateUrl,
-				bandcampOptions,
-				context,
-			);
-		}
-	} else {
-		const create = BROWSER_GATES[gate.provider];
-		if (!create) {
-			throw new Error(`${gate.provider} links are not supported in the CLI.`);
-		}
-		downloadFilename = await runBrowserGate(
-			create(await gateConfig()),
-			gateUrl,
-			bandcampOptions,
-			context,
-		);
-	}
-
+	let downloadFilename = await downloadGate(gate, track.title, url, context);
 	if (!downloadFilename) {
 		throw new CliError('The gate did not deliver a file.', {
 			code: 'GATE_NO_FILE',
