@@ -1571,8 +1571,9 @@ span.search-result-artwork > .lucide {
 /* Credits */
 .credits {
 	display: flex;
-	flex-direction: column;
-	gap: var(--space-sm);
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: var(--space-sm) var(--space-lg);
 	margin-top: auto;
 	padding-top: var(--space-lg);
 	font-size: 0.875rem;
