@@ -42,6 +42,7 @@ import { UnlockStep } from './UnlockStep';
 import { notifyParent, useDownloadJob } from './useDownloadJob';
 import { useDownloadQueue } from './useDownloadQueue';
 import { useFeed } from './useFeed';
+import { useFeedPositions } from './useFeedPositions';
 import { usePlayer } from './usePlayer';
 import { useServerNotices } from './useServerNotices';
 import {
@@ -80,6 +81,7 @@ export default function App() {
 	const queue = useDownloadQueue(!embedded || batchStarted, job.jobId);
 	const feed = useFeed();
 	const player = usePlayer();
+	const feedPositions = useFeedPositions(player.track);
 	const [soundcloudUrl, setSoundcloudUrl] = useState('');
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [historyOpen, setHistoryOpen] = useState(false);
@@ -458,6 +460,7 @@ export default function App() {
 							) : embedded ? null : (
 								<FeedSection
 									feed={feed}
+									{...feedPositions}
 									player={player}
 									isLoading={isLoading}
 									signingIn={account.signingIn !== null}

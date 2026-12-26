@@ -31,7 +31,7 @@ export function useFeed() {
 	/** What the last load asked for, to try the same again. */
 	const cursorRef = useRef<string | null>(null);
 
-	const load = useCallback(async (cursor: string | null) => {
+	const load = useCallback(async (cursor: string | null, limit?: number) => {
 		const request = ++latestRef.current;
 		cursorRef.current = cursor;
 		setFeed((prev) => ({
@@ -41,8 +41,11 @@ export function useFeed() {
 		}));
 		let status = 0;
 		try {
-			const params = cursor ? `?${new URLSearchParams({ cursor })}` : '';
-			const response = await fetch(`${API_BASE}/api/feed${params}`);
+			const params = new URLSearchParams({
+				...(cursor && { cursor }),
+				...(limit && { limit: String(limit) }),
+			});
+			const response = await fetch(`${API_BASE}/api/feed?${params}`);
 			status = response.status;
 			const page = await readAnswer<FeedResponse>(
 				response,
@@ -81,6 +84,9 @@ export function useFeed() {
 			latestRef.current++;
 			setFeed(EMPTY_FEED);
 		}, []),
-		loadMore: useCallback(() => load(feed.nextCursor), [load, feed.nextCursor]),
+		loadMore: useCallback(
+			(limit?: number) => load(feed.nextCursor, limit),
+			[load, feed.nextCursor],
+		),
 	};
 }
