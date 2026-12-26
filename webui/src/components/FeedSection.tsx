@@ -24,7 +24,7 @@ export function FeedSection({
 	onSignIn: () => void;
 	onPick: (track: SearchResult) => void;
 }) {
-	const { items, loading, error, signIn, nextCursor, loadMore, refresh } = feed;
+	const { items, loading, error, signIn, nextCursor, loadMore } = feed;
 	const endRef = useRef<HTMLDivElement>(null);
 	const hasMore = !error && !signIn && (items === null || nextCursor !== null);
 
@@ -82,7 +82,7 @@ export function FeedSection({
 							type="button"
 							className="btn-text"
 							disabled={loading !== null}
-							onClick={() => void refresh()}
+							onClick={() => void feed.refresh()}
 						>
 							{refreshing ? (
 								<span className="spinner" aria-hidden="true" />
@@ -130,7 +130,7 @@ export function FeedSection({
 							<button
 								type="button"
 								className="btn-secondary btn-small"
-								onClick={() => void loadMore()}
+								onClick={() => void feed.retry()}
 							>
 								<RefreshCw />
 								Try again

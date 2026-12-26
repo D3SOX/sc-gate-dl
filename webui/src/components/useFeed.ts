@@ -28,9 +28,12 @@ export function useFeed() {
 	const [feed, setFeed] = useState(EMPTY_FEED);
 	/** Counts loads; a refresh starts over, so an older page no longer fits. */
 	const latestRef = useRef(0);
+	/** What the last load asked for, to try the same again. */
+	const cursorRef = useRef<string | null>(null);
 
 	const load = useCallback(async (cursor: string | null) => {
 		const request = ++latestRef.current;
+		cursorRef.current = cursor;
 		setFeed((prev) => ({
 			...prev,
 			loading: cursor ? 'more' : 'new',
@@ -72,6 +75,12 @@ export function useFeed() {
 	return {
 		...feed,
 		refresh: useCallback(() => load(null), [load]),
+		retry: useCallback(() => load(cursorRef.current), [load]),
+		/** Forgets another account's feed. The section loads the new one once it shows. */
+		reset: useCallback(() => {
+			latestRef.current++;
+			setFeed(EMPTY_FEED);
+		}, []),
 		loadMore: useCallback(() => load(feed.nextCursor), [load, feed.nextCursor]),
 	};
 }

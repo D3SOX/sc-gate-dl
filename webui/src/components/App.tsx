@@ -90,7 +90,7 @@ export default function App() {
 
 	const signIn = async (provider: LoginProvider) => {
 		await account.signIn(provider);
-		if (provider === 'feed') void feed.refresh();
+		if (provider === 'feed') feed.reset();
 	};
 
 	const updateBrowserMode = (mode: BrowserMode) => {
@@ -301,7 +301,7 @@ export default function App() {
 					setSettingsOpen(false);
 					void signIn(provider);
 				}}
-				onSignedOut={() => void feed.refresh()}
+				onSignedOut={feed.reset}
 				signingIn={account.signingIn}
 			/>
 			<HistoryDialog
