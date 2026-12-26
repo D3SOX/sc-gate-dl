@@ -14,10 +14,12 @@ export interface FeedPositions {
 	oldest: FeedPosition | null;
 }
 
+export const NO_POSITIONS: FeedPositions = { newest: null, oldest: null };
+
 /** What to look for in the feed: a played track, or one by its [trackPath]. */
 export type FeedTarget = FeedPosition | { path: string };
 
-/** This many older tracks in a row mean the feed is past a position. */
+/** This many older tracks mean the feed is past a position. */
 const OLDER_TRACKS_TO_PASS = 5;
 
 /** Tracks from search results and playlists have no place in the feed. */
@@ -49,7 +51,7 @@ export function parsePositions(stored: string | null): FeedPositions {
 			oldest: parsed.oldest ? feedPositionOf(parsed.oldest) : null,
 		};
 	} catch {
-		return { newest: null, oldest: null };
+		return NO_POSITIONS;
 	}
 }
 
@@ -68,6 +70,16 @@ export function trackPath(link: string): string | null {
 	}
 }
 
+/** A share link of the SoundCloud app, which only the server can resolve. */
+export function isShareLink(link: string): boolean {
+	return /^https?:\/\/on\.soundcloud\.com\/./i.test(link.trim());
+}
+
+/** Whether [item] is the played track, at the place where it was played. */
+export function isAtPosition(item: FeedItem, position: FeedPosition): boolean {
+	return item.id === position.id && item.postedAt === position.postedAt;
+}
+
 /**
  * The index of [target] in the loaded part of the feed, or null while it may
  * still follow. A played track that is gone or was posted again leads to what
@@ -82,15 +94,16 @@ export function findInFeed(
 		const index = items.findIndex(({ url }) => trackPath(url) === target.path);
 		return index < 0 && hasMore ? null : index;
 	}
-	const exact = items.findIndex(
-		({ id, postedAt }) => id === target.id && postedAt === target.postedAt,
-	);
+	const exact = items.findIndex((item) => isAtPosition(item, target));
 	if (exact >= 0) return exact;
 	const time = Date.parse(target.postedAt);
 	const next =
 		items.findLastIndex(
 			({ postedAt }) => postedAt !== null && Date.parse(postedAt) > time,
 		) + 1;
-	if (hasMore && items.length - next < OLDER_TRACKS_TO_PASS) return null;
+	const older = items
+		.slice(next)
+		.filter(({ postedAt }) => postedAt !== null && Date.parse(postedAt) < time);
+	if (hasMore && older.length < OLDER_TRACKS_TO_PASS) return null;
 	return Math.min(next, items.length - 1);
 }

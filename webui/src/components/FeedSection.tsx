@@ -7,6 +7,7 @@ import {
 	type FeedPositions,
 	type FeedTarget,
 	findInFeed,
+	isAtPosition,
 } from './feedPosition';
 import { OptionsDisclosure } from './parts';
 import { SearchPlaceholder } from './SearchResults';
@@ -71,29 +72,30 @@ export function FeedSection({
 	}, [hasMore, loading, loadMore, target]);
 
 	useEffect(() => {
-		if (!target || !items || loading) return;
-		if (error) {
-			setTarget(null);
+		if (!target || loading) return;
+		// After an error there may be more, which only trying again could load.
+		const index = items && findInFeed(items, target, hasMore || error !== null);
+		if (items && index === null && !error) {
+			void loadMore(FIND_PAGE_SIZE);
+			return;
+		}
+		setTarget(null);
+		// The account signed out meanwhile.
+		if (!items) return;
+		if (index === null) {
 			toast.error('Could not look further through your feed', {
 				description: error,
 			});
 			return;
 		}
-		const index = findInFeed(items, target, hasMore);
-		if (index === null) {
-			// A closed section does not load, so closing it ends the search too.
-			if (endRef.current?.checkVisibility()) void loadMore(FIND_PAGE_SIZE);
-			else setTarget(null);
-			return;
-		}
-		setTarget(null);
 		const row = listRef.current?.children[index];
 		if (!row) {
 			toast.error('The track is not in your feed');
 			return;
 		}
 		showRow(row);
-		if ('id' in target && items[index]?.id !== target.id) {
+		const found = items[index];
+		if (found && 'id' in target && !isAtPosition(found, target)) {
 			toast.info(`${target.title} is no longer at this place in your feed`, {
 				description: 'This is the track closest to it.',
 			});
@@ -119,6 +121,7 @@ export function FeedSection({
 				title="Your feed"
 				storageKey="sc-gate-dl-feed-open"
 				defaultOpen
+				onClose={() => setTarget(null)}
 				current={signIn === 'missing' ? 'Not signed in' : ''}
 			>
 				{signIn === 'missing' ? (

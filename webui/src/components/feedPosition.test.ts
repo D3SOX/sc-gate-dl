@@ -7,6 +7,7 @@ import {
 	type FeedPosition,
 	feedPositionOf,
 	findInFeed,
+	NO_POSITIONS,
 	trackPath,
 } from './feedPosition';
 
@@ -33,7 +34,7 @@ const position = (id: number, minute: number) =>
 describe('extendPositions', () => {
 	test('only moves the ends the played track lies beyond', () => {
 		const start = position(1, 30);
-		const first = extendPositions({ newest: null, oldest: null }, start);
+		const first = extendPositions(NO_POSITIONS, start);
 		expect(first).toEqual({ newest: start, oldest: start });
 		const older = extendPositions(first, position(2, 10));
 		expect(older).toEqual({ newest: start, oldest: position(2, 10) });
@@ -60,6 +61,11 @@ describe('findInFeed', () => {
 	test('does not take one track with an old date for the end', () => {
 		const odd = [item(50, 50), item(1, 1), item(40, 40)];
 		expect(findInFeed(odd, position(30, 30), true)).toBeNull();
+	});
+
+	test('keeps looking while the feed may still be at the position', () => {
+		const same = [60, 61, 62, 63, 64, 65].map((id) => item(id, 30));
+		expect(findInFeed(same, position(99, 30), true)).toBeNull();
 	});
 
 	test('looks for a link in the whole feed', () => {

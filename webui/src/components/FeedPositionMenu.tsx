@@ -5,14 +5,35 @@ import {
 	Search,
 	X,
 } from 'lucide-react';
-import { useRef } from 'react';
-import { type FeedPositions, type FeedTarget, trackPath } from './feedPosition';
+import { type FormEvent, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import type { SearchResponse } from '../../../src/types';
+import { API_BASE, errorMessage, readAnswer } from './apiBase';
+import {
+	type FeedPositions,
+	type FeedTarget,
+	isShareLink,
+	trackPath,
+} from './feedPosition';
 import { formatPostedAgo } from './trackSearch';
 
 const ENDS = [
 	{ end: 'newest', label: 'Newest played', Icon: ArrowUpToLine },
 	{ end: 'oldest', label: 'Oldest played', Icon: ArrowDownToLine },
 ] as const;
+
+/** The [trackPath] of a share link's track, which the server's search looks up. */
+async function sharedTrackPath(link: string): Promise<string | null> {
+	const response = await fetch(
+		`${API_BASE}/api/search?${new URLSearchParams({ q: link })}`,
+	);
+	const { results } = await readAnswer<SearchResponse>(
+		response,
+		'The server could not open the link.',
+	);
+	// A playlist link has several.
+	return results.length === 1 && results[0] ? trackPath(results[0].url) : null;
+}
 
 /** Jumps to where the user stopped listening, or to any track of the feed. */
 export function FeedPositionMenu({
@@ -30,6 +51,40 @@ export function FeedPositionMenu({
 	const find = (target: FeedTarget) => {
 		menuRef.current?.hidePopover();
 		onFind(target);
+	};
+	/** The server looks up a share link. */
+	const [resolving, setResolving] = useState(false);
+
+	const findLink = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		const form = event.currentTarget;
+		const input = form.elements.namedItem('feed-track-url') as HTMLInputElement;
+		const link = input.value.trim();
+		let path = trackPath(link);
+		if (!path && isShareLink(link)) {
+			setResolving(true);
+			try {
+				path = await sharedTrackPath(link);
+			} catch (error) {
+				toast.error('Could not open the share link', {
+					description: errorMessage(error),
+				});
+				return;
+			} finally {
+				setResolving(false);
+			}
+			// Another search began meanwhile.
+			if (!form.isConnected) return;
+		}
+		if (path) {
+			input.value = '';
+			find({ path });
+		} else {
+			input.setCustomValidity(
+				'Paste a track link, like https://soundcloud.com/artist/track',
+			);
+			input.reportValidity();
+		}
 	};
 
 	return (
@@ -83,22 +138,7 @@ export function FeedPositionMenu({
 				})}
 				<form
 					className="field feed-position-find"
-					onSubmit={(event) => {
-						event.preventDefault();
-						const input = event.currentTarget.elements.namedItem(
-							'feed-track-url',
-						) as HTMLInputElement;
-						const path = trackPath(input.value);
-						if (path) {
-							input.value = '';
-							find({ path });
-						} else {
-							input.setCustomValidity(
-								'Paste a track link, like https://soundcloud.com/artist/track',
-							);
-							input.reportValidity();
-						}
-					}}
+					onSubmit={(event) => void findLink(event)}
 				>
 					<label htmlFor="feed-track-url">Find a track in the feed</label>
 					<div className="feed-position-find-row">
@@ -117,8 +157,13 @@ export function FeedPositionMenu({
 							className="btn-icon"
 							aria-label="Find the track"
 							title="Find the track"
+							disabled={resolving}
 						>
-							<Search size={20} />
+							{resolving ? (
+								<span className="spinner" aria-hidden="true" />
+							) : (
+								<Search size={20} />
+							)}
 						</button>
 					</div>
 				</form>

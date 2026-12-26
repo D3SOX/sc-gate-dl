@@ -73,6 +73,7 @@ export function OptionsDisclosure({
 	current,
 	storageKey,
 	defaultOpen = false,
+	onClose,
 	children,
 }: {
 	title: string;
@@ -81,6 +82,7 @@ export function OptionsDisclosure({
 	storageKey: string;
 	/** Until it was opened or closed once. */
 	defaultOpen?: boolean;
+	onClose?: () => void;
 	children: ReactNode;
 }) {
 	// Only the initial state comes from React, so toggling stays with the browser.
@@ -91,9 +93,11 @@ export function OptionsDisclosure({
 		<details
 			className="options"
 			open={initiallyOpen}
-			onToggle={(event) =>
-				writeStorage(storageKey, String(event.currentTarget.open))
-			}
+			onToggle={(event) => {
+				const { open } = event.currentTarget;
+				writeStorage(storageKey, String(open));
+				if (!open) onClose?.();
+			}}
 		>
 			<summary>
 				<span className="options-title">{title}</span>
