@@ -45,10 +45,13 @@ async function streamError(url: string): Promise<string> {
 export function Player({
 	player,
 	track,
+	onPlaying,
 	onDownload,
 }: {
 	player: TrackPlayer;
 	track: SearchResult;
+	/** The track can be heard, also again after it paused or buffered. */
+	onPlaying: (track: SearchResult) => void;
 	/** Null while a download runs, so another one cannot start. */
 	onDownload: ((url: string) => void) | null;
 }) {
@@ -161,7 +164,10 @@ export function Player({
 				}}
 				onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
 				onWaiting={() => setBuffering(true)}
-				onPlaying={() => setBuffering(false)}
+				onPlaying={() => {
+					setBuffering(false);
+					onPlaying(track);
+				}}
 				onPlay={() => setPaused(false)}
 				onPause={(event) => {
 					// The end pauses too, but the next track goes on.

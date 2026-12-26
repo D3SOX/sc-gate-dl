@@ -42,6 +42,7 @@ import { UnlockStep } from './UnlockStep';
 import { notifyParent, useDownloadJob } from './useDownloadJob';
 import { useDownloadQueue } from './useDownloadQueue';
 import { useFeed } from './useFeed';
+import { useFeedPositions } from './useFeedPositions';
 import { usePlayer } from './usePlayer';
 import { useServerNotices } from './useServerNotices';
 import {
@@ -80,6 +81,8 @@ export default function App() {
 	const queue = useDownloadQueue(!embedded || batchStarted, job.jobId);
 	const feed = useFeed();
 	const player = usePlayer();
+	const { positions, recordPlayed, forgetPosition, forgetAllPositions } =
+		useFeedPositions();
 	const [soundcloudUrl, setSoundcloudUrl] = useState('');
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [historyOpen, setHistoryOpen] = useState(false);
@@ -301,7 +304,10 @@ export default function App() {
 					setSettingsOpen(false);
 					void signIn(provider);
 				}}
-				onSignedOut={feed.reset}
+				onSignedOut={() => {
+					feed.reset();
+					forgetAllPositions();
+				}}
 				signingIn={account.signingIn}
 			/>
 			<HistoryDialog
@@ -458,6 +464,8 @@ export default function App() {
 							) : embedded ? null : (
 								<FeedSection
 									feed={feed}
+									positions={positions}
+									forgetPosition={forgetPosition}
 									player={player}
 									isLoading={isLoading}
 									signingIn={account.signingIn !== null}
@@ -540,6 +548,7 @@ export default function App() {
 				<Player
 					player={player}
 					track={player.track}
+					onPlaying={recordPlayed}
 					onDownload={jobIsActive ? null : downloadNext}
 				/>
 			)}
