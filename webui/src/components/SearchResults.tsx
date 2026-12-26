@@ -1,14 +1,10 @@
-import { ChevronDown, Music2, X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import { useState } from 'react';
 import type { SearchResult } from '../../../src/types';
-import { API_BASE } from './apiBase';
 import { PlaylistBatch } from './PlaylistBatch';
 import type { ServerOptions } from './serverOptions';
-import {
-	formatDuration,
-	SEARCH_SOURCE_LABELS,
-	searchThumbnailUrl,
-} from './trackSearch';
+import { TrackRow } from './TrackRow';
+import type { TrackPlayer } from './usePlayer';
 import type { SearchState } from './useTrackSearch';
 
 /** Placeholder rows while the first results load. */
@@ -36,6 +32,7 @@ export function SearchResults({
 	searchLoading,
 	isLoading,
 	options,
+	player,
 	onPick,
 	onLoadMore,
 	onClear,
@@ -45,6 +42,7 @@ export function SearchResults({
 	searchLoading: 'new' | 'more' | null;
 	isLoading: boolean;
 	options: ServerOptions;
+	player: TrackPlayer | null;
 	onPick: (result: SearchResult) => void;
 	onLoadMore: () => void;
 	onClear: () => void;
@@ -152,43 +150,13 @@ export function SearchResults({
 									/>
 								</label>
 							) : null}
-							<button
-								type="button"
-								className="search-result"
+							<TrackRow
+								track={result}
+								list={search.results}
+								player={player}
 								disabled={isLoading}
-								onClick={() => onPick(result)}
-							>
-								{result.artworkUrl ? (
-									<img
-										src={searchThumbnailUrl(API_BASE, result.artworkUrl)}
-										alt=""
-										className="search-result-artwork"
-										loading="lazy"
-									/>
-								) : (
-									<span className="search-result-artwork">
-										<Music2 aria-hidden="true" />
-									</span>
-								)}
-								<span className="search-result-info">
-									<span className="search-result-title">{result.title}</span>
-									<span className="search-result-artist">{result.artist}</span>
-								</span>
-								<span className="search-result-meta">
-									{result.downloaded ? (
-										<span className="search-result-source">Downloaded</span>
-									) : SEARCH_SOURCE_LABELS[result.source] ? (
-										<span
-											className={`search-result-source search-result-source-${result.source}`}
-										>
-											{SEARCH_SOURCE_LABELS[result.source]}
-										</span>
-									) : null}
-									<span className="search-result-duration">
-										{formatDuration(result.durationMs)}
-									</span>
-								</span>
-							</button>
+								onPick={onPick}
+							/>
 						</li>
 					))}
 				</ul>

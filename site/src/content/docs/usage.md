@@ -114,6 +114,8 @@ bun webui
 For production on a server, use `bun run serve` instead (see [Running on a server](/docs/server/)). To access the Web UI from other devices or behind a reverse proxy, see [Network access](/docs/server/#network-access).
 
 - **Search & playlists:** Paste a track URL, a playlist/album URL, or search terms. **Free download** and **Gate** badges mark known sources (unbadged tracks may still hide a gate behind a short link). If no gate is found, you can paste one or download via `yt-dlp`. Tracks in your history are marked **Downloaded**.
+- **Feed:** **Your feed** on the start page lists the newest tracks and reposts of [your own account](#your-own-account), once you signed in to it. Close the section to stop loading it.
+- **Listening:** Click a cover in the feed, in search results, or in a playlist to play the track, followed by the ones below it. The rest of the row downloads it. The player at the bottom keeps playing while you download, and reacts to media keys. The audio comes through the server, so your browser never contacts SoundCloud for it. Some tracks only have a 30-second preview, and copy-protected ones cannot play.
 - **Whole playlists:** Select tracks of a playlist and click **Download** to queue them (see [Playlist downloads](#playlist-downloads)).
 - **Server music folder:** With [`SC_GATE_DL_LIBRARY_DIR`](/docs/configuration/#server) set, **Save to** lets you keep finished files in that folder on the server instead of downloading them to your device.
 - **SoundCloud cleanup:** Click **Undo this gate on SoundCloud** on the finished screen to revert just that track's follows, likes, reposts, and comments, or use **Clean up SoundCloud** in the menu to undo everything on the account.
@@ -175,9 +177,9 @@ The script checks each address in order via Violentmonkey and uses the first rea
 
 Gates like, repost, and follow with the throwaway account. You can also sign in to your own account, which sc-gate-dl only reads and never uses for gates:
 
-- **Feed:** Clients such as [Nevumi](https://github.com/D3SOX/Nevumi) show its [feed](/docs/api/#feed-and-streaming).
+- **Feed:** The [Web UI](#web-ui) shows and plays its feed, and so do [clients](/docs/api/#feed-and-streaming) such as [Nevumi](https://github.com/D3SOX/Nevumi).
 - **Export:** `bun manage-acc` writes its follows, likes, reposts, and playlists to a timestamped folder in `./exports`.
 
-Sign in to **SoundCloud feed** under **Settings** in the Web UI, or run `bun manage-acc --login` and restart the server if it is running. The login renews itself. **Sign out** in the Web UI removes it from the server.
+Sign in under **Your feed** or in the **Settings** of the Web UI, or run `bun manage-acc --login` and restart the server if it is running. The login renews itself. **Sign out** in the Web UI removes it from the server.
 
 Like the rest of the API, the feed has no login of its own. Everyone who can reach the server can read it, so keep the server on a [network you trust](/docs/server/#network-access).

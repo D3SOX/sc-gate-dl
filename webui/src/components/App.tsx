@@ -17,11 +17,13 @@ import {
 	shouldAutoStartDeepLink,
 	shouldUseEmbeddedLayout,
 } from './deepLink';
+import { FeedSection } from './FeedSection';
 import { FindStep } from './FindStep';
 import { GateAttentionMessage } from './GateAttentionMessage';
 import { HistoryDialog } from './HistoryDialog';
 import { PHASES, phaseIndexFor, recordOutFor } from './jobState';
 import { Masthead } from './Masthead';
+import { Player } from './Player';
 import { Banner, KeepHeight } from './parts';
 import { RecordSleeve } from './RecordSleeve';
 import { RecoveryStep } from './RecoveryStep';
@@ -29,11 +31,18 @@ import { RemoteBrowserPanel } from './RemoteBrowserPanel';
 import { SearchPlaceholder, SearchResults } from './SearchResults';
 import { SettingsDialog } from './SettingsDialog';
 import { useServerOptions } from './serverOptions';
+import type { LoginProvider } from './serverTools';
 import { TagsStep } from './TagsStep';
-import { isPlaylistUrlInput, isTrackUrlInput } from './trackSearch';
+import {
+	artworkProxyUrl,
+	isPlaylistUrlInput,
+	isTrackUrlInput,
+} from './trackSearch';
 import { UnlockStep } from './UnlockStep';
 import { notifyParent, useDownloadJob } from './useDownloadJob';
 import { useDownloadQueue } from './useDownloadQueue';
+import { useFeed } from './useFeed';
+import { usePlayer } from './usePlayer';
 import { useServerNotices } from './useServerNotices';
 import {
 	CLEANUP_SOUNDCLOUD_DESCRIPTION,
@@ -69,6 +78,8 @@ export default function App() {
 	/** The userscript's small panel only shows the queue once it added to it. */
 	const [batchStarted, setBatchStarted] = useState(false);
 	const queue = useDownloadQueue(!embedded || batchStarted, job.jobId);
+	const feed = useFeed();
+	const player = usePlayer();
 	const [soundcloudUrl, setSoundcloudUrl] = useState('');
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [historyOpen, setHistoryOpen] = useState(false);
@@ -76,6 +87,11 @@ export default function App() {
 	const cleanupSoundcloudDialogRef = useRef<HTMLDialogElement>(null);
 	const soundcloudInputRef = useRef<HTMLInputElement>(null);
 	const autoStartedFromQueryRef = useRef(false);
+
+	const signIn = async (provider: LoginProvider) => {
+		await account.signIn(provider);
+		if (provider === 'feed') feed.reset();
+	};
 
 	const updateBrowserMode = (mode: BrowserMode) => {
 		options.updateBrowserMode(mode);
@@ -208,6 +224,8 @@ export default function App() {
 		!browserViewOpen;
 	const showBrowser = () => setBrowserViewOpen(true);
 	const showTrack = Boolean(job.track) && step !== 'url';
+	/** The record shows what plays until a download needs it. */
+	const played = step === 'url' ? player.track : null;
 	const trackArtist = job.track
 		? job.track.user.fullName || job.track.user.username
 		: '';
@@ -281,8 +299,9 @@ export default function App() {
 				onClose={() => setSettingsOpen(false)}
 				onSignIn={(provider) => {
 					setSettingsOpen(false);
-					void account.signIn(provider);
+					void signIn(provider);
 				}}
+				onSignedOut={feed.reset}
 				signingIn={account.signingIn}
 			/>
 			<HistoryDialog
@@ -309,15 +328,21 @@ export default function App() {
 
 			<div className="app-object">
 				<RecordSleeve
-					out={recordOutFor(step, job.progress)}
+					out={played ? 1 : recordOutFor(step, job.progress)}
 					spinning={
-						step === 'download' && job.progress?.stage === 'downloading'
+						played
+							? !player.paused
+							: step === 'download' && job.progress?.stage === 'downloading'
 					}
 					artworkUrl={
-						showTrack ? (download.customArtworkUrl ?? trackArtworkUrl) : null
+						played?.artworkUrl
+							? artworkProxyUrl(API_BASE, played.artworkUrl)
+							: showTrack
+								? (download.customArtworkUrl ?? trackArtworkUrl)
+								: null
 					}
-					title={labelTitle}
-					artist={labelArtist}
+					title={played?.title ?? labelTitle}
+					artist={played?.artist ?? labelArtist}
 					catalogNumber={
 						job.jobId ? `SCG-${job.jobId.slice(0, 4).toUpperCase()}` : null
 					}
@@ -417,6 +442,7 @@ export default function App() {
 									searchLoading={searchLoading}
 									isLoading={isLoading}
 									options={options}
+									player={embedded ? null : player}
 									onPick={pickResult}
 									onLoadMore={loadMoreSearchResults}
 									onClear={clearResults}
@@ -429,7 +455,16 @@ export default function App() {
 								/>
 							) : searchLoading === 'new' ? (
 								<SearchPlaceholder />
-							) : null}
+							) : embedded ? null : (
+								<FeedSection
+									feed={feed}
+									player={player}
+									isLoading={isLoading}
+									signingIn={account.signingIn !== null}
+									onSignIn={() => void signIn('feed')}
+									onPick={pickResult}
+								/>
+							)}
 						</>
 					)}
 					{showRecovery && (
@@ -501,6 +536,13 @@ export default function App() {
 					</footer>
 				)}
 			</div>
+			{player.track && (
+				<Player
+					player={player}
+					track={player.track}
+					onDownload={jobIsActive ? null : downloadNext}
+				/>
+			)}
 		</div>
 	);
 }

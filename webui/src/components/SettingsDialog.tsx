@@ -32,7 +32,7 @@ const PROVIDERS: { id: LoginProvider; hint: string }[] = [
 	},
 	{
 		id: 'feed',
-		hint: 'Your own account, whose feed clients such as Nevumi show. Only read, never used for gates.',
+		hint: 'Your own account, for its feed here and in clients such as Nevumi. Only read, never used for gates.',
 	},
 	{
 		id: 'spotify',
@@ -46,6 +46,8 @@ type SettingsDialogProps = {
 	onClose: () => void;
 	/** Starts a sign-in on the server; the dialog closes for the browser view. */
 	onSignIn: (provider: LoginProvider) => void;
+	/** The user's own account left the server, and its feed with it. */
+	onSignedOut: () => void;
 	/** The sign-in that is open, so its button can say so. */
 	signingIn: LoginProvider | null;
 };
@@ -60,6 +62,7 @@ export function SettingsDialog({
 	apiBase,
 	onClose,
 	onSignIn,
+	onSignedOut,
 	signingIn,
 }: SettingsDialogProps) {
 	const [fields, setFields] = useState<SettingField[] | null>(null);
@@ -134,6 +137,7 @@ export function SettingsDialog({
 					current && { ...current, feed: 'missing', feedAccount: null },
 			);
 			void loadLogins();
+			onSignedOut();
 			toast.success(`Signed out of ${LOGIN_NAMES[provider]}`);
 		} catch (error) {
 			toast.error(`Could not sign out of ${LOGIN_NAMES[provider]}`, {
