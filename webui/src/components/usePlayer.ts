@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import type { SearchResult } from '../../../src/types';
+import { readStorage, writeStorage } from './storage';
+
+const VOLUME_STORAGE_KEY = 'sc-gate-dl-volume';
 
 export type TrackPlayer = ReturnType<typeof usePlayer>;
 
@@ -11,6 +14,10 @@ export function usePlayer() {
 		index: number;
 	} | null>(null);
 	const [paused, setPaused] = useState(false);
+	/** In percent. */
+	const [volume, setVolume] = useState(() =>
+		Number(readStorage(VOLUME_STORAGE_KEY) ?? 50),
+	);
 
 	const hasNext = queue !== null && queue.index < queue.tracks.length - 1;
 	const hasPrevious = queue !== null && queue.index > 0;
@@ -27,6 +34,11 @@ export function usePlayer() {
 		hasPrevious,
 		paused,
 		setPaused,
+		volume,
+		setVolume: (percent: number) => {
+			setVolume(percent);
+			writeStorage(VOLUME_STORAGE_KEY, String(percent));
+		},
 		/** Plays [track], one of [list], and then what follows it there. */
 		play: (track: SearchResult, list: SearchResult[]) => {
 			const tracks = list.filter(({ playback }) => playback !== 'none');

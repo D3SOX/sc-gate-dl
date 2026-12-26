@@ -76,23 +76,97 @@
 	border-color: transparent;
 }
 
-/* The position runs along the top edge, so it is as long as the window. */
-.player-position {
-	--track:
-		linear-gradient(
-			to right,
-			var(--accent) var(--played),
-			var(--rule) var(--played)
-		)
-		center / 100% 4px no-repeat;
-	position: absolute;
-	inset: 0 0 auto;
-	width: 100%;
+.player-slider {
 	height: 20px;
 	margin: 0;
 	appearance: none;
-	background: var(--track);
+	background:
+		linear-gradient(
+			to right,
+			var(--accent) var(--filled),
+			var(--rule) var(--filled)
+		)
+		center / 100% 4px no-repeat;
 	cursor: pointer;
+}
+
+/* Next to the buttons when there is room, otherwise behind one of them. */
+.player-volume {
+	align-items: center;
+	gap: var(--space-sm);
+	color: var(--type);
+}
+
+.player-volume > .lucide {
+	flex: none;
+}
+
+.player-volume > .player-slider {
+	width: 6rem;
+}
+
+@media (min-width: 56.01rem) {
+	.player-volume-toggle {
+		display: none;
+	}
+
+	.player-volume {
+		position: static;
+		display: flex;
+		margin: 0 var(--space-sm) 0 0;
+		padding: 0;
+		overflow: visible;
+		background: none;
+		border: 0;
+	}
+}
+
+@media (max-width: 56rem) {
+	.player-volume-toggle {
+		anchor-name: --player-volume;
+	}
+
+	.player-volume {
+		inset: auto var(--space-sm) calc(var(--player-height) + var(--space-sm))
+			auto;
+		margin: 0;
+		padding: var(--space-sm) var(--space-md);
+		background: var(--surface-raised);
+		border: 1px solid var(--rule);
+		border-radius: 999px;
+	}
+
+	.player-volume:popover-open {
+		display: flex;
+	}
+
+	.player-volume > .player-slider {
+		width: 9rem;
+	}
+
+	@supports (position-area: top) {
+		.player-volume {
+			inset: auto;
+			margin-bottom: var(--space-md);
+			position-anchor: --player-volume;
+			position-area: top;
+		}
+	}
+}
+
+/* iOS and iPadOS only change the volume with the device's buttons. */
+@supports (-webkit-touch-callout: none) {
+	.player-volume-toggle,
+	.player-volume {
+		display: none;
+	}
+}
+
+/* The position runs along the top edge, so it is as long as the window. */
+.player-position {
+	position: absolute;
+	inset: 0 0 auto;
+	width: 100%;
 	translate: 0 -50%;
 }
 
@@ -100,7 +174,7 @@
 	outline-offset: -2px;
 }
 
-.player-position::-webkit-slider-thumb {
+.player-slider::-webkit-slider-thumb {
 	width: 14px;
 	height: 14px;
 	appearance: none;
@@ -108,7 +182,7 @@
 	border-radius: 50%;
 }
 
-.player-position::-moz-range-thumb {
+.player-slider::-moz-range-thumb {
 	width: 14px;
 	height: 14px;
 	background: var(--accent);
@@ -124,6 +198,13 @@
 
 	.player-time,
 	.player-previous {
+		display: none;
+	}
+}
+
+/* The title needs the space more than the cover does. */
+@media (max-width: 26rem) {
+	.player .player-artwork {
 		display: none;
 	}
 }

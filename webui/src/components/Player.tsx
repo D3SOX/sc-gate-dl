@@ -5,6 +5,9 @@ import {
 	Play,
 	SkipBack,
 	SkipForward,
+	Volume1,
+	Volume2,
+	VolumeX,
 	X,
 } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
@@ -49,12 +52,17 @@ export function Player({
 	/** Null while a download runs, so another one cannot start. */
 	onDownload: ((url: string) => void) | null;
 }) {
-	const { paused, setPaused, hasNext, hasPrevious, next } = player;
+	const { paused, setPaused, volume, hasNext, hasPrevious, next } = player;
 	const audioRef = useRef<HTMLAudioElement>(null);
 	const [time, setTime] = useState(0);
 	const [duration, setDuration] = useState(0);
 	const [buffering, setBuffering] = useState(true);
 	const src = streamUrl(API_BASE, track.url);
+
+	// Before the effect that plays, so the first track never starts at full volume.
+	useEffect(() => {
+		if (audioRef.current) audioRef.current.volume = volume / 100;
+	}, [volume]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: another track starts by itself.
 	useEffect(() => {
@@ -134,6 +142,7 @@ export function Player({
 
 	const position = `${formatDuration(time * 1000)} / ${formatDuration(duration * 1000)}`;
 	const toggleLabel = paused ? 'Play' : 'Pause';
+	const VolumeIcon = volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
 
 	return (
 		<section className="player" aria-label="Player">
@@ -163,7 +172,7 @@ export function Player({
 			/>
 			<input
 				type="range"
-				className="player-position"
+				className="player-slider player-position"
 				aria-label="Position"
 				aria-valuetext={position}
 				min={0}
@@ -173,7 +182,7 @@ export function Player({
 				disabled={duration === 0}
 				style={
 					{
-						'--played': `${duration ? (100 * time) / duration : 0}%`,
+						'--filled': `${duration ? (100 * time) / duration : 0}%`,
 					} as CSSProperties
 				}
 				onChange={(event) => {
@@ -211,6 +220,30 @@ export function Player({
 				</span>
 				<span className="player-time">{position}</span>
 				<span className="player-buttons">
+					<button
+						type="button"
+						className="btn-icon player-volume-toggle"
+						aria-label="Volume"
+						title="Volume"
+						popoverTarget="player-volume"
+					>
+						<VolumeIcon size={20} />
+					</button>
+					<span id="player-volume" className="player-volume" popover="auto">
+						<VolumeIcon size={20} aria-hidden="true" />
+						<input
+							type="range"
+							className="player-slider"
+							aria-label="Volume"
+							aria-valuetext={`${volume}%`}
+							title={`Volume: ${volume}%`}
+							min={0}
+							max={100}
+							value={volume}
+							style={{ '--filled': `${volume}%` } as CSSProperties}
+							onChange={(event) => player.setVolume(Number(event.target.value))}
+						/>
+					</span>
 					<button
 						type="button"
 						className="btn-icon player-previous"
