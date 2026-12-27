@@ -19,7 +19,6 @@ import {
 } from './deepLink';
 import { FeedSection } from './FeedSection';
 import { FindStep } from './FindStep';
-import { feedPositionOf } from './feedPosition';
 import { GateAttentionMessage } from './GateAttentionMessage';
 import { HistoryDialog } from './HistoryDialog';
 import { PHASES, phaseIndexFor, recordOutFor } from './jobState';
@@ -308,7 +307,7 @@ export default function App() {
 				onSignedOut={() => {
 					feed.reset();
 					// Playing on would save a position in the feed that is gone.
-					if (player.track && feedPositionOf(player.track)) player.close();
+					if (player.track && 'postedAt' in player.track) player.close();
 					forgetAllPositions();
 				}}
 				signingIn={account.signingIn}
