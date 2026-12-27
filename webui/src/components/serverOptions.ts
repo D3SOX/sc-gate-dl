@@ -17,7 +17,8 @@ import {
 } from './deepLink';
 import { readStorage, writeStorage } from './storage';
 
-const BROWSER_MODE_STORAGE_KEY = 'sc-gate-dl-browser-mode';
+// v2, because the first key also holds modes that only came from a link.
+const BROWSER_MODE_STORAGE_KEY = 'sc-gate-dl-browser-mode-v2';
 const OUTPUT_FORMAT_STORAGE_KEY = 'sc-gate-dl-output-format';
 export const BROWSER_MODE_LABELS: Record<BrowserMode, string> = {
 	headless: 'Headless',
@@ -156,15 +157,9 @@ export function useServerOptions() {
 			setSignInWarning(signInWarning);
 			setLibraryAvailable(libraryAvailable);
 			setReviewTags(reviewTags);
-			const preferredMode = readPreferredBrowserMode(modes);
-			setBrowserMode(preferredMode);
-			if (preferredMode === readRequestedBrowserMode(window.location.search)) {
-				writeStorage(BROWSER_MODE_STORAGE_KEY, preferredMode);
-			}
-			const requestedFormat = readRequestedOutputFormat(window.location.search);
-			if (requestedFormat) {
-				writeStorage(OUTPUT_FORMAT_STORAGE_KEY, requestedFormat);
-			}
+			// A mode or format from the URL is not saved: the userscript always sends
+			// its own, and that would replace what the user picked here.
+			setBrowserMode(readPreferredBrowserMode(modes));
 			setBrowserModeHydrated(true);
 		};
 
