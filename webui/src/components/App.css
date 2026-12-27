@@ -100,6 +100,12 @@
 		margin-top: var(--space-xs);
 		position-try-fallbacks: flip-block;
 	}
+
+	.feed-position-menu {
+		position-anchor: --feed-position;
+		right: auto;
+		left: anchor(left);
+	}
 }
 
 .menu-item {
@@ -121,7 +127,12 @@
 	transition: background-color var(--transition-fast);
 }
 
-.menu-item:hover,
+.menu-item:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
+.menu-item:hover:not(:disabled),
 .menu-item:focus-visible {
 	background: var(--surface);
 }
@@ -1308,15 +1319,77 @@ span.search-result-artwork > .lucide {
 	margin-top: 0;
 }
 
-.feed-header {
+.feed .field-hint {
+	margin-bottom: calc(-1 * var(--space-sm));
+}
+
+/* Stays in reach however far down the feed goes. */
+.feed-bar {
+	position: sticky;
+	top: 0;
+	z-index: 1;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-md);
+	margin-bottom: calc(-1 * var(--space-md));
+	background: rgb(10 10 15 / 60%);
+	backdrop-filter: blur(16px);
+	border-bottom: 1px solid var(--hairline);
 }
 
-.feed-header > .btn-text {
-	flex-shrink: 0;
+.feed-bar + .search-result-list {
+	border-top: 0;
+}
+
+.feed-finding {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: var(--space-sm);
+	min-width: 0;
+}
+
+.feed-checked {
+	color: var(--type-soft);
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
+.feed-position-button {
+	anchor-name: --feed-position;
+}
+
+.feed-position {
+	display: flex;
+	align-items: center;
+}
+
+.feed-position > .menu-item {
+	flex: 1;
+	min-width: 0;
+}
+
+.feed-position .menu-hint {
+	display: -webkit-box;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+}
+
+.feed-position-find {
+	margin-top: var(--space-xs);
+	/* The button lines up with the ones above it. */
+	padding: var(--space-md) 0 var(--space-md) var(--space-md);
+	border-top: 1px solid var(--hairline);
+}
+
+.feed-position-find-row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-xs);
 }
 
 .feed-note {
@@ -1609,7 +1682,7 @@ span.search-result-artwork > .lucide {
 	}
 
 	/* Below both buttons, so it still fits a narrow screen. */
-	.app:has(> .remote-browser-launcher) .menu {
+	.app:has(> .remote-browser-launcher) .masthead > .menu {
 		right: 16px;
 	}
 }
