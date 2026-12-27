@@ -73,8 +73,8 @@ export function FeedPositionMenu({
 			} finally {
 				setResolving(false);
 			}
-			// Another search began meanwhile.
-			if (!form.isConnected) return;
+			// The menu or the whole feed closed meanwhile, or another search began.
+			if (!form.checkVisibility()) return;
 		}
 		if (path) {
 			input.value = '';

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { SearchResult } from '../../../src/types';
 import {
 	extendPositions,
@@ -17,15 +17,20 @@ export function useFeedPositions() {
 		parsePositions(readStorage(STORAGE_KEY)),
 	);
 
-	useEffect(() => {
-		writeStorage(STORAGE_KEY, JSON.stringify(positions));
-	}, [positions]);
+	/** For when storage is blocked. */
+	const latestRef = useRef(positions);
 
-	/** Starts from what is stored, which another tab may have changed. */
+	/**
+	 * Starts from what is stored, which another tab may have changed, and stores
+	 * the result at once, so the other tab does not start from an old state.
+	 */
 	const update = useCallback(
 		(change: (positions: FeedPositions) => FeedPositions) => {
 			const stored = readStorage(STORAGE_KEY);
-			setPositions((prev) => change(stored ? parsePositions(stored) : prev));
+			const next = change(stored ? parsePositions(stored) : latestRef.current);
+			latestRef.current = next;
+			writeStorage(STORAGE_KEY, JSON.stringify(next));
+			setPositions(next);
 		},
 		[],
 	);

@@ -70,9 +70,9 @@ export function trackPath(link: string): string | null {
 	}
 }
 
-/** A share link of the SoundCloud app, which only the server can resolve. */
+/** A share link of the SoundCloud app, which only the server can resolve, over HTTPS. */
 export function isShareLink(link: string): boolean {
-	return /^https?:\/\/on\.soundcloud\.com\/./i.test(link.trim());
+	return /^https:\/\/on\.soundcloud\.com\/./i.test(link.trim());
 }
 
 /** Whether [item] is the played track, at the place where it was played. */
