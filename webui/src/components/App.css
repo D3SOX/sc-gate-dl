@@ -1081,33 +1081,6 @@ span.search-result-artwork > .lucide {
 	color: var(--type);
 }
 
-/* Leaves the title more space, best next to the duration, below a wide badge. */
-@media (max-width: 30rem) {
-	.track-copy {
-		width: 2rem;
-		height: 2rem;
-	}
-
-	@supports (anchor-scope: all) {
-		.search-result-list li:has(> .track-copy) {
-			position: relative;
-			anchor-scope: --duration;
-		}
-
-		li:has(> .track-copy) .search-result-duration {
-			padding-left: 2rem;
-			anchor-name: --duration;
-		}
-
-		.track-copy {
-			position: absolute;
-			left: anchor(left);
-			align-self: anchor-center;
-			position-anchor: --duration;
-		}
-	}
-}
-
 @media (hover: hover) {
 	.search-result-list li:not(:hover, :has(:focus-visible)) > .track-copy {
 		opacity: 0;
@@ -1207,6 +1180,48 @@ span.search-result-artwork > .lucide {
 
 .search-result-source-gate {
 	color: var(--focus);
+}
+
+/* On phones the text gets the whole width, and the rest a line below it. */
+@media (max-width: 30rem) {
+	.search-result {
+		display: grid;
+		gap: var(--space-xs) var(--space-md);
+	}
+
+	.search-result:has(> .search-result-artwork) {
+		grid-template-columns: auto 1fr;
+	}
+
+	.search-result > .search-result-artwork {
+		grid-row: span 2;
+	}
+
+	.search-result .search-result-title {
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+	}
+
+	.search-result-meta {
+		flex-direction: row-reverse;
+		gap: var(--space-sm);
+		align-items: center;
+		justify-content: flex-end;
+		min-height: 1.5rem;
+	}
+
+	.search-result-list li:has(> .track-copy) {
+		position: relative;
+	}
+
+	/* Centered on that line. */
+	.track-copy {
+		position: absolute;
+		right: 0;
+		bottom: var(--space-xs);
+		width: 2rem;
+		height: 2rem;
+	}
 }
 
 .search-results > .btn-secondary {
