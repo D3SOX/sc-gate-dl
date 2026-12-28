@@ -33,17 +33,20 @@ export function CopyLinkButton({
 	track: SearchResult;
 	className: string;
 }) {
-	/** Shown on the button too, as a popover can cover the toast. */
-	const [copied, setCopied] = useState(false);
+	/**
+	 * Shown on the button too, as a popover can cover the toast. In the player,
+	 * another track may take the button over meanwhile.
+	 */
+	const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 	useEffect(() => {
-		if (!copied) return;
-		const timeout = setTimeout(() => setCopied(false), 2000);
+		if (!copiedUrl) return;
+		const timeout = setTimeout(() => setCopiedUrl(null), 2000);
 		return () => clearTimeout(timeout);
-	}, [copied]);
+	}, [copiedUrl]);
 
 	const copy = async () => {
 		if (await copyText(track.url)) {
-			setCopied(true);
+			setCopiedUrl(track.url);
 			toast.success('SoundCloud link copied', { id: 'copy-link' });
 		} else {
 			toast.error('Could not copy the link', {
@@ -61,7 +64,7 @@ export function CopyLinkButton({
 			title="Copy SoundCloud link"
 			onClick={() => void copy()}
 		>
-			{copied ? <Check size={20} /> : <Link size={20} />}
+			{copiedUrl === track.url ? <Check size={20} /> : <Link size={20} />}
 		</button>
 	);
 }

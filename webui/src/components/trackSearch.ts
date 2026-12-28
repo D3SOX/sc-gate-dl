@@ -75,8 +75,11 @@ export function trackTags({
 
 /** Splits text at its links; those are the odd parts. */
 export function splitLinks(text: string): string[] {
-	// Punctuation at the end belongs to the sentence, not to the link.
-	return text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,;:!?)\]])/i);
+	// Punctuation at the end belongs to the sentence, not to the link, unless it
+	// closes a bracket of the link.
+	return text.split(
+		/(https?:\/\/(?:[^\s<>"()]|\([^\s<>"()]*\))*(?:[^\s<>"()'.,;:!?\]]|\([^\s<>"()]*\)))/i,
+	);
 }
 
 /** The track's audio, which the server fetches from SoundCloud. */

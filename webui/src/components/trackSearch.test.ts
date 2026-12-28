@@ -64,6 +64,14 @@ describe('splitLinks', () => {
 			'',
 		]);
 	});
+
+	test('keeps brackets that belong to a link', () => {
+		expect(splitLinks('(See https://a.com/House_(music)).')).toEqual([
+			'(See ',
+			'https://a.com/House_(music)',
+			').',
+		]);
+	});
 });
 
 describe('searchThumbnailUrl', () => {
