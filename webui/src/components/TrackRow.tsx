@@ -1,6 +1,7 @@
 import { Music2, Pause, Play } from 'lucide-react';
 import type { SearchResult } from '../../../src/types';
 import { API_BASE } from './apiBase';
+import { CopyLinkButton } from './CopyLinkButton';
 import {
 	formatDuration,
 	SEARCH_SOURCE_LABELS,
@@ -101,6 +102,7 @@ export function TrackRow({
 					</span>
 				</span>
 			</button>
+			<CopyLinkButton track={track} className="track-copy" />
 		</>
 	);
 }

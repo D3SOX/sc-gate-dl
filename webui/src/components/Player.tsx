@@ -14,6 +14,7 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { SearchResult } from '../../../src/types';
 import { API_BASE, errorMessage, readAnswer } from './apiBase';
+import { CopyLinkButton } from './CopyLinkButton';
 import {
 	artworkProxyUrl,
 	formatDuration,
@@ -284,6 +285,7 @@ export function Player({
 					>
 						<SkipForward size={20} />
 					</button>
+					<CopyLinkButton track={track} className="player-copy" />
 					<button
 						type="button"
 						className="btn-icon"

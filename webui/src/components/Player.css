@@ -202,6 +202,13 @@
 	}
 }
 
+/* The rows have the button too, and the title needs the space more. */
+@media (max-width: 30rem) {
+	.player-copy {
+		display: none;
+	}
+}
+
 /* The title needs the space more than the cover does. */
 @media (max-width: 26rem) {
 	.player .player-artwork {
