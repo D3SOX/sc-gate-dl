@@ -61,6 +61,24 @@ export function formatPostedAgo(iso: string, now = new Date()): string {
 	});
 }
 
+/** The genre and tags without repeats, in SoundCloud's order. */
+export function trackTags({
+	genre,
+	tags,
+}: Pick<SearchResult, 'genre' | 'tags'>): string[] {
+	const seen = new Set<string>();
+	return (genre ? [genre, ...tags] : tags).filter((tag) => {
+		const key = tag.toLowerCase();
+		return !seen.has(key) && seen.add(key);
+	});
+}
+
+/** Splits text at its links; those are the odd parts. */
+export function splitLinks(text: string): string[] {
+	// Punctuation at the end belongs to the sentence, not to the link.
+	return text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,;:!?)\]])/i);
+}
+
 /** The track's audio, which the server fetches from SoundCloud. */
 export function streamUrl(apiBase: string, trackUrl: string): string {
 	return `${apiBase}/api/stream?${new URLSearchParams({ url: trackUrl })}`;

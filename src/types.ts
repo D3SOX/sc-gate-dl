@@ -74,6 +74,8 @@ export interface SearchResult {
 	artworkUrl: string | null;
 	durationMs: number;
 	genre: string | null;
+	tags: string[];
+	description: string | null;
 	source: SearchSource;
 	playback: TrackPlayback;
 	/** The server's history has it as downloaded. */

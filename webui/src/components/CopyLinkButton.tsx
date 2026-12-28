@@ -1,4 +1,5 @@
-import { Link } from 'lucide-react';
+import { Check, Link } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { SearchResult } from '../../../src/types';
 
@@ -32,8 +33,17 @@ export function CopyLinkButton({
 	track: SearchResult;
 	className: string;
 }) {
+	/** Shown on the button too, as a popover can cover the toast. */
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timeout = setTimeout(() => setCopied(false), 2000);
+		return () => clearTimeout(timeout);
+	}, [copied]);
+
 	const copy = async () => {
 		if (await copyText(track.url)) {
+			setCopied(true);
 			toast.success('SoundCloud link copied', { id: 'copy-link' });
 		} else {
 			toast.error('Could not copy the link', {
@@ -51,7 +61,7 @@ export function CopyLinkButton({
 			title="Copy SoundCloud link"
 			onClick={() => void copy()}
 		>
-			<Link size={20} />
+			{copied ? <Check size={20} /> : <Link size={20} />}
 		</button>
 	);
 }

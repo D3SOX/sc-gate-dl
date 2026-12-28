@@ -39,13 +39,14 @@ export function TrackRow({
 	/** Null in the userscript's panel, where SoundCloud plays. */
 	player: TrackPlayer | null;
 	disabled: boolean;
-	/** Another line, such as who reposted it. */
+	/** Goes before the genre, such as who reposted it. */
 	detail?: string;
 	onPick: (track: SearchResult) => void;
 }) {
 	const playable = player !== null && track.playback !== 'none';
 	const current = playable && player.track?.id === track.id;
 	const playing = current && !player.paused;
+	const details = [detail, track.genre].filter(Boolean).join(' · ');
 	const playLabel = `${playing ? 'Pause' : 'Play'} ${track.title}`;
 
 	return (
@@ -83,8 +84,8 @@ export function TrackRow({
 				<span className="search-result-info">
 					<span className="search-result-title">{track.title}</span>
 					<span className="search-result-artist">{track.artist}</span>
-					{detail ? (
-						<span className="search-result-detail">{detail}</span>
+					{details ? (
+						<span className="search-result-detail">{details}</span>
 					) : null}
 				</span>
 				<span className="search-result-meta">

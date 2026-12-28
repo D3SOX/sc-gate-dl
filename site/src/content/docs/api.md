@@ -93,7 +93,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 
 ## Search and artwork
 
-- **`GET /api/search?q=…&limit=…&offset=…`:** Searches SoundCloud, or resolves a track/share link (`on.soundcloud.com`) or playlist/album link. Each item has a `source` hint: `download`, `gate`, or `none` (tracks marked `none` may still hide a gate behind a short link), and a `playback` hint: `full`, `preview` (30 seconds), or `none`. Tracks in the server's history have `downloaded: true`.
+- **`GET /api/search?q=…&limit=…&offset=…`:** Searches SoundCloud, or resolves a track/share link (`on.soundcloud.com`) or playlist/album link. Each item has a `source` hint: `download`, `gate`, or `none` (tracks marked `none` may still hide a gate behind a short link), and a `playback` hint: `full`, `preview` (30 seconds), or `none`. `genre`, `tags` (a list), and `description` are what the uploader entered. Tracks in the server's history have `downloaded: true`.
 - **`GET /api/playlist?url=…`:** Returns playlist metadata (`title`, `url`, `uploader`, `trackCount`) and playable `results` in search format. (`POST /api/job` returns `400` with `playlistUrl` for playlists.)
 - **`GET /api/artwork?url=…`:** Proxies cover images from SoundCloud's CDN so clients never contact SoundCloud directly.
 
