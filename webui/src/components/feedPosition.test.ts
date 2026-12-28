@@ -22,6 +22,8 @@ function item(id: number, minute: number): FeedItem {
 		artworkUrl: null,
 		durationMs: 1000,
 		genre: null,
+		tags: [],
+		description: null,
 		source: 'none',
 		playback: 'full',
 		postedAt: new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString(),

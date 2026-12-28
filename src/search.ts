@@ -61,6 +61,14 @@ function largeArtworkUrl(url: string | null | undefined): string | null {
 	return url ? url.replace('-large.', '-t500x500.') : null;
 }
 
+/** SoundCloud separates tags by spaces and quotes those that contain some. */
+export function parseTagList(tagList: string | null | undefined): string[] {
+	return Array.from(
+		(tagList ?? '').matchAll(/"([^"]*)"|[^\s"]+/g),
+		([tag, quoted]) => (quoted ?? tag).trim(),
+	).filter(Boolean);
+}
+
 export function toSearchResult(track: SoundcloudTrack): SearchResult {
 	return {
 		id: track.id,
@@ -71,6 +79,8 @@ export function toSearchResult(track: SoundcloudTrack): SearchResult {
 		artworkUrl: largeArtworkUrl(track.artwork_url || track.user.avatar_url),
 		durationMs: track.full_duration || track.duration,
 		genre: track.genre || null,
+		tags: parseTagList(track.tag_list),
+		description: track.description?.trim() || null,
 		source: searchSource(track),
 		playback: trackPlayback(track),
 	};

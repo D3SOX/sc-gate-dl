@@ -21,6 +21,7 @@ function track(overrides: Partial<SoundcloudTrack> = {}): SoundcloudTrack {
 		duration: 30_000,
 		full_duration: 245_000,
 		genre: 'House',
+		tag_list: 'garage "deep house" 2step',
 		downloadable: false,
 		has_downloads_left: false,
 		purchase_url: null,
@@ -76,6 +77,8 @@ describe('toSearchResult', () => {
 			artworkUrl: 'https://i1.sndcdn.com/artworks-abc-t500x500.jpg',
 			durationMs: 245_000,
 			genre: 'House',
+			tags: ['garage', 'deep house', '2step'],
+			description: null,
 			source: 'none',
 			playback: 'none',
 		});

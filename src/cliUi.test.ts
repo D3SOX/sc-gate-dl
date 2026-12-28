@@ -108,6 +108,8 @@ describe('searchResultLabel', () => {
 		artworkUrl: null,
 		durationMs: 187_000,
 		genre: null,
+		tags: [],
+		description: null,
 		source: 'gate',
 		playback: 'full',
 	};

@@ -7,6 +7,7 @@ import {
 	formatDuration,
 	isTrackUrlInput,
 	searchThumbnailUrl,
+	splitLinks,
 } from './trackSearch';
 
 function result(id: number): SearchResult {
@@ -19,6 +20,8 @@ function result(id: number): SearchResult {
 		artworkUrl: null,
 		durationMs: 1000,
 		genre: null,
+		tags: [],
+		description: null,
 		source: 'none',
 		playback: 'full',
 	};
@@ -48,6 +51,26 @@ describe('appendSearchResults', () => {
 				({ id }) => id,
 			),
 		).toEqual([1, 2, 3]);
+	});
+});
+
+describe('splitLinks', () => {
+	test('leaves the punctuation around a link out of it', () => {
+		expect(splitLinks('DL (https://a.com/x?y=1). Or https://b.com/')).toEqual([
+			'DL (',
+			'https://a.com/x?y=1',
+			'). Or ',
+			'https://b.com/',
+			'',
+		]);
+	});
+
+	test('keeps brackets that belong to a link', () => {
+		expect(splitLinks('(See https://a.com/House_(music)).')).toEqual([
+			'(See ',
+			'https://a.com/House_(music)',
+			').',
+		]);
 	});
 });
 

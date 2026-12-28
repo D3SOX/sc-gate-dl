@@ -1,5 +1,6 @@
 import {
 	Download,
+	Info,
 	Music2,
 	Pause,
 	Play,
@@ -14,6 +15,8 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { SearchResult } from '../../../src/types';
 import { API_BASE, errorMessage, readAnswer } from './apiBase';
+import { CopyLinkButton } from './CopyLinkButton';
+import { PLAYER_DETAILS_ID, PlayerDetails } from './PlayerDetails';
 import {
 	artworkProxyUrl,
 	formatDuration,
@@ -211,7 +214,7 @@ export function Player({
 				)}
 				<span className="player-info">
 					<a
-						className="player-title"
+						className="player-title player-title-link"
 						href={track.url}
 						target="_blank"
 						rel="noopener noreferrer"
@@ -219,6 +222,14 @@ export function Player({
 					>
 						{track.title}
 					</a>
+					<button
+						type="button"
+						className="player-title player-title-button"
+						title="Track details"
+						popoverTarget={PLAYER_DETAILS_ID}
+					>
+						{track.title}
+					</button>
 					<span className="player-artist">
 						{track.artist}
 						{track.playback === 'preview' ? ' · 30-second preview' : ''}
@@ -284,6 +295,16 @@ export function Player({
 					>
 						<SkipForward size={20} />
 					</button>
+					<CopyLinkButton track={track} className="player-copy" />
+					<button
+						type="button"
+						className="btn-icon player-details-button"
+						aria-label="Track details"
+						title="Track details"
+						popoverTarget={PLAYER_DETAILS_ID}
+					>
+						<Info size={20} />
+					</button>
 					<button
 						type="button"
 						className="btn-icon"
@@ -307,6 +328,7 @@ export function Player({
 					</button>
 				</span>
 			</div>
+			<PlayerDetails track={track} />
 		</section>
 	);
 }

@@ -23,8 +23,12 @@ const FIND_PAGE_SIZE = 50;
 function showRow(row: Element) {
 	row.scrollIntoView({ block: 'center' });
 	row.querySelector('button')?.focus({ preventScroll: true });
+	// Fades to the row's own background, which the current track has.
 	row.animate(
-		{ backgroundColor: ['var(--hairline)', 'var(--hairline)', 'transparent'] },
+		[
+			{ backgroundColor: 'var(--hairline)', offset: 0 },
+			{ backgroundColor: 'var(--hairline)', offset: 0.5 },
+		],
 		2400,
 	);
 }
