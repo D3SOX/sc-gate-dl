@@ -305,9 +305,15 @@
 	}
 }
 
-/* The rows and the details have the button too, and the title needs the space more. */
+/* The title needs the space more, so the button moves to the details. */
 @media (max-width: 30rem) {
 	.player-copy {
+		display: none;
+	}
+}
+
+@media (min-width: 30.01rem) {
+	.player-details-copy {
 		display: none;
 	}
 }
