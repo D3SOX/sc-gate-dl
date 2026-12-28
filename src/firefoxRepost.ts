@@ -61,6 +61,26 @@ export function findRepostButton(
 	return repost ? { state: 'repost', at: center(repost) } : null;
 }
 
+/** Where to close the caption dialog SoundCloud opens after a repost. */
+export function findRepostDialogClose(nodes: AccessibleNode[]): Point | null {
+	const dialog = nodes.find(
+		(node) =>
+			node.role === 'dialog' &&
+			visible(node) &&
+			/^you reposted\b/i.test(node.name),
+	);
+	if (!dialog) return null;
+	// The page around the dialog has Close buttons of its own.
+	const close = nodes.find(
+		(node) =>
+			node.role === 'button' &&
+			visible(node) &&
+			node.doc === dialog.doc &&
+			/^close$/i.test(node.name.trim()),
+	);
+	return close ? center(close) : null;
+}
+
 export interface Captcha {
 	doc: number;
 	/** The slider's handle and where it has to go. */
@@ -538,6 +558,15 @@ export async function engageInFirefox(
 					await timeout(1_000);
 				}
 				await timeout(500);
+				continue;
+			}
+
+			// The dialog hides the track's other controls until it is closed.
+			const dialogClose =
+				action === 'repost' ? null : findRepostDialogClose(nodes);
+			if (dialogClose) {
+				if (inFront()) await input.click(dialogClose, signal);
+				await timeout(1_000);
 				continue;
 			}
 

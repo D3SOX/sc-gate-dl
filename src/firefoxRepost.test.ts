@@ -4,6 +4,7 @@ import {
 	findCaptcha,
 	findPageRetryButton,
 	findRepostButton,
+	findRepostDialogClose,
 	findTrackControl,
 	firefoxProxyPrefs,
 	scrollToward,
@@ -71,6 +72,19 @@ describe('findRepostButton', () => {
 		);
 		expect(findRepostButton([])).toBe(null);
 	});
+});
+
+test('findRepostDialogClose picks the caption dialog, not other Close buttons', () => {
+	const page = node('button', 'Close', [1287, 195, 22, 22], 1);
+	expect(
+		findRepostDialogClose([
+			page,
+			node('dialog', 'You reposted Divasi - No Comment', [764, 614, 444, 222]),
+			node('button', 'close', [1151, 633, 40, 40]),
+			node('button', 'Delete repost', [938, 779, 118, 40]),
+		]),
+	).toEqual({ x: 1171, y: 653 });
+	expect(findRepostDialogClose([page, ...trackButtons])).toBe(null);
 });
 
 describe('findCaptcha', () => {
