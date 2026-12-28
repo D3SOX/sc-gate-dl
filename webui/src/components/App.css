@@ -1081,10 +1081,30 @@ span.search-result-artwork > .lucide {
 	color: var(--type);
 }
 
-/* Leaves the title more space. */
+/* Leaves the title more space, best next to the duration, below a wide badge. */
 @media (max-width: 30rem) {
 	.track-copy {
 		width: 2rem;
+		height: 2rem;
+	}
+
+	@supports (anchor-scope: all) {
+		.search-result-list li:has(> .track-copy) {
+			position: relative;
+			anchor-scope: --duration;
+		}
+
+		li:has(> .track-copy) .search-result-duration {
+			padding-left: 2rem;
+			anchor-name: --duration;
+		}
+
+		.track-copy {
+			position: absolute;
+			left: anchor(left);
+			align-self: anchor-center;
+			position-anchor: --duration;
+		}
 	}
 }
 
