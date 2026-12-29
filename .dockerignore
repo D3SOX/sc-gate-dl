@@ -5,11 +5,11 @@
 !tsconfig.json
 !config.example.json
 !.env.example
-!patches
 !src
 !site/package.json
 !webui
 !docker
+!tools/unblock-novnc.sh
 **/node_modules
 webui/dist
 webui/.astro
