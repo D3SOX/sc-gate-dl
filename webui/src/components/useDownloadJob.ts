@@ -382,8 +382,6 @@ export function useDownloadJob({
 			const response = await fetch(`${API_BASE}/api/job/${jobId}/cancel`, {
 				method: 'POST',
 			});
-			// Another job took its place meanwhile; leave that one alone.
-			if (jobRef.current.jobId !== jobId) return;
 			// 404: the server restarted, so there is nothing left to cancel.
 			if (response.status !== 404) {
 				await readAnswer(
@@ -391,6 +389,8 @@ export function useDownloadJob({
 					'The server did not cancel the download. Try again.',
 				);
 			}
+			// Another job took its place meanwhile; leave that one alone.
+			if (jobRef.current.jobId !== jobId) return;
 			// 202: teardown is still running. The event stream shows `cancelling`
 			// and then delivers `cancelled`, which resets the UI.
 			if (response.status === 202 && eventSourceRef.current) return;
