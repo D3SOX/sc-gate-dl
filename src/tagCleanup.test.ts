@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+	cleanEditedMetadata,
 	cleanMetadataFields,
 	cleanPromoTags,
 	stripDuplicateArtistFromTitle,
@@ -68,5 +69,11 @@ describe('metadata cleanup', () => {
 			title: 'Nite Sky - Guest Remix',
 			artist: 'OSKAMAXX, ADEMES',
 		});
+	});
+
+	test('keeps a tag the user emptied as removed, and an absent one as absent', () => {
+		expect(
+			cleanEditedMetadata({ title: 'Song [FREE DL]', artist: 'A', album: '' }),
+		).toEqual({ title: 'Song', artist: 'A', album: '', genre: undefined });
 	});
 });

@@ -8,8 +8,8 @@ import { isListedInQueue, parseBatchRequest, toQueueItem } from './batch';
 import { hasDisplay, isXvfbSupported } from './browserLaunch';
 import { attachmentContentDisposition } from './contentDisposition';
 import {
-	clearCrashReport,
 	readCrashReport,
+	takeCrashReport,
 	writeCrashReport,
 } from './crashReport';
 import {
@@ -1133,13 +1133,10 @@ const server = Bun.serve({
 			},
 		},
 
-		/** Why the server last crashed. The Web UI deletes it once it told the user. */
+		/** Why the server last crashed. DELETE also returns it, for the one page that tells the user. */
 		'/api/last-crash': {
 			GET: () => jsonResponse({ crash: readCrashReport() }),
-			DELETE: () => {
-				clearCrashReport();
-				return jsonResponse({ success: true });
-			},
+			DELETE: () => jsonResponse({ crash: takeCrashReport() }),
 		},
 
 		'/api/logins': {

@@ -15,7 +15,7 @@ export function useServerNotices(): string | null {
 
 	// Told once, by the first page that asks after the service restarted it.
 	useEffect(() => {
-		void fetch(`${API_BASE}/api/last-crash`)
+		void fetch(`${API_BASE}/api/last-crash`, { method: 'DELETE' })
 			.then((response) => (response.ok ? response.json() : null))
 			.then(
 				(data: { crash?: { message: string; at: string } | null } | null) => {
@@ -26,7 +26,6 @@ export function useServerNotices(): string | null {
 						description: `${Number.isNaN(at.getTime()) ? '' : `${at.toLocaleString()}: `}${crash.message}. The queue continues, but a download on an open page has to be started again.`,
 						duration: Number.POSITIVE_INFINITY,
 					});
-					return fetch(`${API_BASE}/api/last-crash`, { method: 'DELETE' });
 				},
 			)
 			.catch(() => {});

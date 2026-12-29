@@ -39,6 +39,9 @@ export function readCrashReport(): CrashReport | null {
 	}
 }
 
-export function clearCrashReport(): void {
+/** Removes the report and returns it, so only one caller gets each report. */
+export function takeCrashReport(): CrashReport | null {
+	const report = readCrashReport();
 	rmSync(CRASH_FILE, { force: true });
+	return report;
 }

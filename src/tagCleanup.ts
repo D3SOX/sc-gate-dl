@@ -94,6 +94,15 @@ export function cleanMetadataFields(meta: Metadata): Metadata {
 	};
 }
 
+/** Like cleanMetadataFields, but a field the user filled or emptied ends up empty, which removes the tag. */
+export function cleanEditedMetadata(meta: Metadata): Metadata {
+	const cleaned = cleanMetadataFields(meta);
+	for (const field of ['title', 'artist', 'album', 'genre'] as const) {
+		if (meta[field] !== undefined) cleaned[field] ??= '';
+	}
+	return cleaned;
+}
+
 export function metadataEquals(a: Metadata, b: Metadata): boolean {
 	return (
 		(a.title || '') === (b.title || '') &&
