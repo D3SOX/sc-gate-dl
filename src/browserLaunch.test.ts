@@ -2,12 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import {
 	buildXvfbBrowserEnv,
 	CancellableBrowserLaunch,
-	createXvfbManager,
 	getBrowserTempEnv,
-	getGpuWorkaroundArgs,
 	isXvfbSupported,
 	readXvfbDisplay,
-	type XvfbSession,
 } from './browserLaunch';
 
 const streamOf = (text: string) =>
@@ -17,17 +14,6 @@ const streamOf = (text: string) =>
 			controller.close();
 		},
 	});
-
-const fakeSession = (display: string, kill: () => void): XvfbSession => ({
-	display,
-	users: 0,
-	process: {
-		stdout: streamOf(''),
-		stderr: streamOf(''),
-		exited: new Promise<number>(() => {}),
-		kill,
-	},
-});
 
 describe('readXvfbDisplay', () => {
 	test('parses the display number written by -displayfd', async () => {
@@ -44,45 +30,6 @@ describe('readXvfbDisplay', () => {
 	});
 });
 
-describe('createXvfbManager', () => {
-	test('kills the shared process only after the final release', async () => {
-		let kills = 0;
-		const acquire = createXvfbManager(async () =>
-			fakeSession(':1', () => {
-				kills += 1;
-			}),
-		);
-		const first = await acquire();
-		const second = await acquire();
-
-		first.release();
-		expect(kills).toBe(0);
-		second.release();
-		second.release();
-		expect(kills).toBe(1);
-	});
-
-	test('retries when the active session is released during acquire', async () => {
-		const kills = [0, 0];
-		let starts = 0;
-		const acquire = createXvfbManager(async () => {
-			const index = starts++;
-			return fakeSession(`:${index + 1}`, () => {
-				kills[index] = (kills[index] ?? 0) + 1;
-			});
-		});
-		const first = await acquire();
-		const pendingSecond = acquire();
-		first.release();
-
-		const second = await pendingSecond;
-		expect(second.display).toBe(':2');
-		expect(kills).toEqual([1, 0]);
-		second.release();
-		expect(kills).toEqual([1, 1]);
-	});
-});
-
 describe('buildXvfbBrowserEnv', () => {
 	test('forces X11 and removes the inherited Wayland display', () => {
 		expect(
@@ -95,21 +42,8 @@ describe('buildXvfbBrowserEnv', () => {
 		).toEqual({
 			DISPLAY: ':99',
 			XDG_SESSION_TYPE: 'x11',
-			OZONE_PLATFORM: 'x11',
 			PATH: '/usr/bin',
 		});
-	});
-});
-
-describe('getGpuWorkaroundArgs', () => {
-	test('enables GPU and shared-memory workarounds independently', () => {
-		expect(getGpuWorkaroundArgs({ SC_GATE_DL_DISABLE_GPU: ' TRUE ' })).toEqual([
-			'--disable-gpu',
-		]);
-		expect(getGpuWorkaroundArgs({ SC_GATE_DL_DISABLE_DEV_SHM: '1' })).toEqual([
-			'--disable-dev-shm-usage',
-		]);
-		expect(getGpuWorkaroundArgs({})).toEqual([]);
 	});
 });
 
@@ -138,11 +72,8 @@ describe('CancellableBrowserLaunch', () => {
 		);
 		const launching = session.launch();
 		const closing = session.close();
-		let closed = false;
 		resolveLaunch({
 			close: async () => {
-				if (closed) return;
-				closed = true;
 				events.push('close');
 			},
 		});

@@ -1,16 +1,7 @@
-import type { Browser, CookieData } from 'puppeteer';
-import { CancellableBrowserLaunch } from './browserLaunch';
-import { DirectDownloader } from './directDownload';
-import { loadSoundcloudCookies } from './soundcloudAuth';
-import {
-	clickSoundcloudAllow,
-	findSoundcloudAuthorizePage,
-	saveSoundcloudLogin,
-	signInToSoundcloud,
-	waitForSoundcloudLogin,
-} from './soundcloudLogin';
-import type { GateConfig, ProgressCallback } from './types';
-import { timeout } from './utils';
+import { basename } from 'node:path';
+import { cookieHeader, storeCookies } from './cookieJar';
+import { ApiGateDownloader } from './gateDownloader';
+import { CHROME_USER_AGENT, timeout } from './utils';
 
 export interface BackyardmixStep {
 	key: string;
@@ -19,34 +10,21 @@ export interface BackyardmixStep {
 	label: string;
 	required: boolean;
 	min_dwell?: number;
-	status?: string;
 	done: boolean;
 }
 
 export interface BackyardmixState {
 	slug: string;
-	title?: string;
-	artist?: string;
 	steps: BackyardmixStep[];
-	done_required?: number;
-	total_required?: number;
 	unlocked: boolean;
 	sc_connected: boolean;
-	sc_username?: string | null;
-	oauth_mode?: string;
 	oauth_available: boolean;
 	listen_seconds?: number;
 }
 
-export interface BackyardmixOpenResult {
-	ok?: boolean;
-	url?: string;
-	min_dwell?: number;
-}
-
 export interface BackyardmixApi {
 	getState(slug: string): Promise<BackyardmixState>;
-	openStep(slug: string, stepKey: string): Promise<BackyardmixOpenResult>;
+	openStep(slug: string, stepKey: string): Promise<{ min_dwell?: number }>;
 	confirmStep(
 		slug: string,
 		stepKey: string,
@@ -54,40 +32,16 @@ export interface BackyardmixApi {
 	): Promise<void>;
 	reportListen(slug: string, seconds: number): Promise<void>;
 	unlock(slug: string): Promise<string>;
-	sessionCookies(): Array<{ name: string; value: string }>;
+	/** The gate session, which the browser and the file download need too. */
+	cookies: Map<string, string>;
 }
 
-export type BackyardmixStepAction =
-	'oauth' | 'email' | 'listen' | 'open_confirm';
+export type BackyardmixStepAction = 'email' | 'listen' | 'open_confirm';
 
 const ORIGIN = 'https://gate.backyardmix.club';
 const HOST = 'gate.backyardmix.club';
-const USER_AGENT =
-	'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 /** Stop a gate session that never reaches `unlocked: true`. */
 const MAX_STEPS = 20;
-const OAUTH_TIMEOUT_MS = 120_000;
-
-/** The gate slug from a `gate.backyardmix.club/g/{slug}` URL. */
-export function gateSlugFromUrl(value: string): string | null {
-	try {
-		const url = new URL(value);
-		if (url.hostname.toLowerCase() !== HOST) return null;
-		return url.pathname.match(/^\/g\/([A-Za-z0-9_-]+)\/?$/)?.[1] ?? null;
-	} catch {
-		return null;
-	}
-}
-
-function hasPendingNonCommentSoundcloudSteps(state: BackyardmixState): boolean {
-	return state.steps.some(
-		(step) =>
-			step.required &&
-			!step.done &&
-			step.kind === 'soundcloud' &&
-			step.type !== 'sc_comment',
-	);
-}
 
 function needsSoundcloudOauth(state: BackyardmixState): boolean {
 	if (!state.oauth_available || state.sc_connected) return false;
@@ -102,16 +56,10 @@ function needsSoundcloudOauth(state: BackyardmixState): boolean {
  */
 export function backyardmixStepAction(
 	step: BackyardmixStep,
-	state: Pick<BackyardmixState, 'oauth_available' | 'sc_connected'>,
 ): BackyardmixStepAction {
 	if (step.kind === 'email') return 'email';
 	if (step.kind === 'listen') return 'listen';
-	if (step.kind === 'soundcloud') {
-		if (step.type === 'sc_comment') return 'open_confirm';
-		if (state.oauth_available) return 'oauth';
-		return 'open_confirm';
-	}
-	if (step.kind === 'flow') return 'open_confirm';
+	if (step.kind === 'soundcloud' || step.kind === 'flow') return 'open_confirm';
 	throw new Error(
 		`Backyard Mix step "${step.key}" (${step.type} / ${step.kind}) is not supported yet.`,
 	);
@@ -129,15 +77,11 @@ export async function runBackyardmixSession(
 		oauth: (slug: string) => Promise<void>;
 		email?: string;
 		wait?: (ms: number) => Promise<void>;
-		onStep?: (
-			step: BackyardmixStep | null,
-			action: BackyardmixStepAction,
-		) => void;
+		onStep?: (step: BackyardmixStep, action: BackyardmixStepAction) => void;
 	},
 ): Promise<string> {
 	const wait = handlers.wait ?? timeout;
 	let state = await api.getState(slug);
-	const handled = new Set<string>();
 	let oauthAttempted = false;
 
 	for (let round = 0; ; round++) {
@@ -150,30 +94,17 @@ export async function runBackyardmixSession(
 				);
 			}
 			oauthAttempted = true;
-			handlers.onStep?.(null, 'oauth');
 			await handlers.oauth(slug);
 			state = await api.getState(slug);
-			if (state.unlocked) return api.unlock(slug);
-			if (needsSoundcloudOauth(state)) {
-				throw new Error(
-					'Backyard Mix SoundCloud steps did not complete after SoundCloud OAuth.',
-				);
-			}
 			continue;
 		}
 
 		const step = state.steps.find(
-			(candidate) =>
-				candidate.required && !candidate.done && !handled.has(candidate.key),
+			(candidate) => candidate.required && !candidate.done,
 		);
 		if (!step) {
-			const remaining = state.steps
-				.filter((candidate) => candidate.required && !candidate.done)
-				.map((candidate) => candidate.key);
 			throw new Error(
-				remaining.length > 0
-					? `Backyard Mix gate stayed locked with unfinished steps: ${remaining.join(', ')}.`
-					: 'Backyard Mix gate did not unlock after completing all required steps.',
+				'Backyard Mix gate did not unlock after completing all required steps.',
 			);
 		}
 		if (round === MAX_STEPS) {
@@ -182,15 +113,9 @@ export async function runBackyardmixSession(
 			);
 		}
 
-		const action = backyardmixStepAction(step, state);
-		handled.add(step.key);
+		const action = backyardmixStepAction(step);
 		handlers.onStep?.(step, action);
 
-		if (action === 'oauth') {
-			throw new Error(
-				`Backyard Mix step "${step.key}" still requires SoundCloud OAuth.`,
-			);
-		}
 		if (action === 'email') {
 			const email = handlers.email?.trim();
 			if (!email) {
@@ -229,32 +154,15 @@ export async function runBackyardmixSession(
 export function createBackyardmixApi(signal?: AbortSignal): BackyardmixApi {
 	const cookies = new Map<string, string>();
 
-	const captureCookies = (response: Response) => {
-		for (const header of response.headers.getSetCookie()) {
-			const pair = header.split(';', 1)[0];
-			if (!pair) continue;
-			const eq = pair.indexOf('=');
-			if (eq <= 0) continue;
-			const name = pair.slice(0, eq).trim();
-			const value = pair.slice(eq + 1).trim();
-			if (name) cookies.set(name, value);
-		}
-	};
-
-	const cookieHeader = () =>
-		Array.from(cookies.entries())
-			.map(([name, value]) => `${name}=${value}`)
-			.join('; ');
-
 	const request = async <T>(path: string, body?: unknown): Promise<T> => {
 		const headers: Record<string, string> = {
 			Accept: 'application/json',
-			'User-Agent': USER_AGENT,
+			'User-Agent': CHROME_USER_AGENT,
 		};
 		if (body !== undefined) {
 			headers['Content-Type'] = 'application/json';
 		}
-		const cookie = cookieHeader();
+		const cookie = cookieHeader(cookies);
 		if (cookie) headers.Cookie = cookie;
 
 		const response = await fetch(`${ORIGIN}${path}`, {
@@ -267,7 +175,7 @@ export function createBackyardmixApi(signal?: AbortSignal): BackyardmixApi {
 				AbortSignal.timeout(30_000),
 			]),
 		});
-		captureCookies(response);
+		storeCookies(cookies, response);
 		if (!response.ok) {
 			const detail = (await response.text().catch(() => '')).slice(0, 200);
 			throw new Error(
@@ -302,92 +210,24 @@ export function createBackyardmixApi(signal?: AbortSignal): BackyardmixApi {
 			}
 			return new URL(download_url, ORIGIN).toString();
 		},
-		sessionCookies: () =>
-			Array.from(cookies.entries()).map(([name, value]) => ({ name, value })),
+		cookies,
 	};
 }
 
-function abortableWait(ms: number, signal: AbortSignal): Promise<void> {
-	if (signal.aborted) return Promise.reject(new Error('Download cancelled'));
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(() => {
-			signal.removeEventListener('abort', onAbort);
-			resolve();
-		}, ms);
-		const onAbort = () => {
-			clearTimeout(timer);
-			reject(new Error('Download cancelled'));
-		};
-		signal.addEventListener('abort', onAbort, { once: true });
-	});
-}
-
-export class BackyardmixDownloader {
-	private browser!: Browser;
-	private readonly browserLaunch = new CancellableBrowserLaunch();
-	private readonly abortController = new AbortController();
-	private fileDownloader: DirectDownloader | null = null;
-	private progressCallback: ProgressCallback | null = null;
-	private _usedSoundcloudAccount = false;
-
-	constructor(private readonly config: GateConfig) {}
-
-	/** True when this gate connected the SoundCloud account via OAuth. */
-	get usedSoundcloudAccount(): boolean {
-		return this._usedSoundcloudAccount;
-	}
-
-	setProgressCallback(callback: ProgressCallback): void {
-		this.progressCallback = callback;
-	}
-
-	private emitProgress(
-		stage: Parameters<ProgressCallback>[0],
-		message: string,
-		percent: number,
-		extra?: Parameters<ProgressCallback>[3],
-	): void {
-		this.progressCallback?.(stage, message, percent, extra);
-	}
-
-	private throwIfCancelled(): void {
-		if (this.abortController.signal.aborted) {
-			throw new Error('Download cancelled');
-		}
-	}
-
-	async initialize() {
-		this.browser = await this.browserLaunch.launchConfigured(this.config);
-		const soundCloudCookies = await loadSoundcloudCookies();
-		await this.browser.defaultBrowserContext().setCookie(...soundCloudCookies);
-	}
-
-	/** `signInCookies`: a session from `soundcloudSessionFromFirefox`. */
-	async prepareLogins(signInCookies?: CookieData[]) {
-		await signInToSoundcloud(this.browser, { signInCookies });
-	}
-
-	async close() {
-		this.abortController.abort();
-		await this.fileDownloader?.close();
-		await this.browserLaunch.close();
-	}
-
+export class BackyardmixDownloader extends ApiGateDownloader {
 	async downloadAudio(url: string): Promise<string | null> {
-		this._usedSoundcloudAccount = false;
-		const slug = gateSlugFromUrl(url);
-		if (!slug) throw new Error(`Not a Backyard Mix gate URL: ${url}`);
+		const slug = basename(url);
 		console.log('Opening Backyard Mix gate...');
 		this.emitProgress('handling_gates', 'Opening Backyard Mix gate...', 25);
 
-		const api = createBackyardmixApi(this.abortController.signal);
+		const api = createBackyardmixApi(this.signal);
 		const link = await runBackyardmixSession(api, slug, {
 			oauth: (gateSlug) => this.connectSoundcloud(api, gateSlug),
 			email: this.config.email,
-			wait: (ms) => abortableWait(ms, this.abortController.signal),
+			wait: (ms) => this.wait(ms),
 			onStep: (step, action) => {
 				if (action === 'email') {
-					console.log(`Backyard Mix: submitting email for ${step?.key}`);
+					console.log(`Backyard Mix: submitting email for ${step.key}`);
 					this.emitProgress('handling_gates', 'Submitting email...', 45, {
 						currentGate: 'email',
 					});
@@ -396,7 +236,7 @@ export class BackyardmixDownloader {
 					this.emitProgress('handling_gates', 'Completing listen step...', 45, {
 						currentGate: 'listen',
 					});
-				} else if (action === 'open_confirm' && step) {
+				} else if (action === 'open_confirm') {
 					console.log(`Backyard Mix: completing ${step.key}`);
 					this.emitProgress(
 						'handling_gates',
@@ -407,23 +247,8 @@ export class BackyardmixDownloader {
 				}
 			},
 		});
-		this.throwIfCancelled();
-
-		const direct = new DirectDownloader();
-		this.fileDownloader = direct;
-		const usedSoundcloud = this._usedSoundcloudAccount;
-		direct.setProgressCallback((stage, message, percent, extra) =>
-			this.emitProgress(stage, message, percent, {
-				...extra,
-				browserless: !usedSoundcloud,
-			}),
-		);
-		const cookie = api
-			.sessionCookies()
-			.map(({ name, value }) => `${name}=${value}`)
-			.join('; ');
-		return direct.downloadAudio(link, {
-			cookie: cookie || undefined,
+		return this.downloadFile(link, {
+			cookie: cookieHeader(api.cookies),
 			referer: `${ORIGIN}/g/${encodeURIComponent(slug)}`,
 			origin: ORIGIN,
 		});
@@ -432,20 +257,13 @@ export class BackyardmixDownloader {
 	/**
 	 * Copy the gate session cookie into Chromium and start the SoundCloud OAuth
 	 * flow from `/oauth/soundcloud/start?slug=...`, then wait until the gate
-	 * reports `sc_connected: true`.
+	 * reports the follow, like and repost it does itself.
 	 */
 	private async connectSoundcloud(api: BackyardmixApi, slug: string) {
-		this._usedSoundcloudAccount = true;
-		const browserActive = this.config.browserMode === 'headed';
-		this.emitProgress('handling_gates', 'Connecting SoundCloud...', 50, {
-			currentGate: 'soundcloud',
-			browserActive,
-		});
-
-		const sessionCookies = api.sessionCookies();
-		if (sessionCookies.length > 0) {
+		await this.startBrowser('SoundCloud');
+		if (api.cookies.size > 0) {
 			await this.browser.defaultBrowserContext().setCookie(
-				...sessionCookies.map(({ name, value }) => ({
+				...Array.from(api.cookies, ([name, value]) => ({
 					name,
 					value,
 					domain: HOST,
@@ -457,84 +275,30 @@ export class BackyardmixDownloader {
 			);
 		}
 
-		const page = await this.browser.newPage();
-		try {
-			await page.setViewport({ width: 1920, height: 1080 });
-			await page.goto(
-				`${ORIGIN}/oauth/soundcloud/start?slug=${encodeURIComponent(slug)}`,
-				{ waitUntil: 'domcontentloaded', timeout: 60_000 },
-			);
-			await this.completeSoundcloudOauth(api, slug);
-		} finally {
-			await page.close().catch(() => {});
-		}
-	}
-
-	private async completeSoundcloudOauth(api: BackyardmixApi, slug: string) {
-		const browserActive = this.config.browserMode === 'headed';
-		let deadline = Date.now() + OAUTH_TIMEOUT_MS;
 		let connectedAt: number | null = null;
-		let lastAllowAt = 0;
-		while (Date.now() < deadline) {
-			this.throwIfCancelled();
+		const isDone = async () => {
 			const state = await api.getState(slug);
-			if (state.sc_connected && !hasPendingNonCommentSoundcloudSteps(state)) {
-				await saveSoundcloudLogin(this.browser.defaultBrowserContext());
-				console.log('Backyard Mix: SoundCloud step completed.');
-				return;
-			}
 			// The OAuth callback marks sc_connected before finishing follow/like/repost.
-			if (state.sc_connected) {
-				connectedAt ??= Date.now();
-				if (Date.now() - connectedAt > 15_000) {
-					break;
-				}
-				await abortableWait(500, this.abortController.signal);
-				continue;
-			}
-
-			const pages = (await this.browser.pages(true)).filter(
-				(candidate) => !candidate.isClosed(),
+			if (!state.sc_connected) return false;
+			const open = state.steps.filter(
+				(step) =>
+					step.required &&
+					!step.done &&
+					step.kind === 'soundcloud' &&
+					step.type !== 'sc_comment',
 			);
-			let loggedIn = false;
-			for (const candidate of pages) {
-				loggedIn = await waitForSoundcloudLogin(candidate, {
-					interactive: browserActive,
-					onWaiting: () =>
-						this.emitProgress(
-							'handling_gates',
-							'Log in to SoundCloud in the browser to continue...',
-							50,
-							{
-								currentGate: 'soundcloud',
-								browserActive: true,
-								requiresAttention: true,
-							},
-						),
-				});
-				if (loggedIn) break;
+			if (open.length === 0) return true;
+			connectedAt ??= Date.now();
+			if (Date.now() - connectedAt > 15_000) {
+				throw new Error(
+					`Backyard Mix connected SoundCloud but did not finish: ${open.map((step) => step.label || step.key).join(', ')}.`,
+				);
 			}
-			if (loggedIn) {
-				this.emitProgress('handling_gates', 'Connecting SoundCloud...', 55, {
-					currentGate: 'soundcloud',
-					browserActive,
-				});
-				deadline = Date.now() + OAUTH_TIMEOUT_MS;
-				continue;
-			}
-
-			// Retry Allow only when the form is still up a while later.
-			if (Date.now() - lastAllowAt > 4_000) {
-				const authorizePage = await findSoundcloudAuthorizePage(this.browser);
-				if (authorizePage && (await clickSoundcloudAllow(authorizePage))) {
-					console.log('Backyard Mix: clicked SoundCloud Allow');
-					lastAllowAt = Date.now();
-				}
-			}
-			await abortableWait(1_000, this.abortController.signal);
-		}
-		throw new Error(
-			'Timed out waiting for Backyard Mix to confirm the SoundCloud login.',
+			return false;
+		};
+		await this.withPage(
+			`${ORIGIN}/oauth/soundcloud/start?slug=${encodeURIComponent(slug)}`,
+			() => this.approveSoundcloudOauth('Backyard Mix', isDone),
 		);
 	}
 }

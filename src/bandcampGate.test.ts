@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from 'bun:test';
-import { type Page, TimeoutError } from 'puppeteer';
-import { BandcampGateDownloader, pickBandcampGateTrack } from './bandcampGate';
+import { type Page, TimeoutError } from 'puppeteer-core';
+import { BandcampGateDownloader } from './bandcampGate';
 import { DirectDownloader } from './directDownload';
 import { PumpyoursoundDownloader } from './pumpyoursound';
-import { BandcampAlbumMatchError, YtDlpDownloader } from './ytdlp';
+import { YtDlpDownloader } from './ytdlp';
 
 const albumUrl = 'https://linapary.bandcamp.com/album/latina';
 const tracks = [
@@ -11,58 +11,43 @@ const tracks = [
 	{ title: 'LATINA (guaracha)', title_link: '/track/latina-guaracha' },
 ];
 
-test('Bandcamp album selection retains the requested recording version', () => {
-	expect(
-		pickBandcampGateTrack(
-			albumUrl,
-			tracks,
-			'Linapary, Don Amor - LATINA (Guaracha) - FREE DONWLOAD',
-		),
-	).toBe('https://linapary.bandcamp.com/track/latina-guaracha');
-	expect(() => pickBandcampGateTrack(albumUrl, tracks, 'LATINA')).toThrow(
-		BandcampAlbumMatchError,
-	);
-	expect(() => pickBandcampGateTrack(albumUrl, tracks)).toThrow(
-		BandcampAlbumMatchError,
-	);
-});
-
-test('a paid Bandcamp destination only uses a stream when original-only is disabled', async () => {
+test('a paid Bandcamp track uses the stream of the album track with the title', async () => {
 	const visited: string[] = [];
 	const page = {
 		goto: async (url: string) => {
 			visited.push(url);
 		},
 		waitForFunction: async () => {},
-		evaluate: async () => ({ current: { minimum_price: 1.5 } }),
+		evaluate: async () => ({
+			current: { minimum_price: 1.5 },
+			trackinfo: tracks,
+		}),
 	};
 	const stream = spyOn(
 		YtDlpDownloader.prototype,
 		'downloadAudio',
-	).mockResolvedValue('el-chamber.mp3');
+	).mockResolvedValue('latina.mp3');
 	const direct = spyOn(DirectDownloader.prototype, 'downloadAudio');
 	const downloader = new BandcampGateDownloader(page as unknown as Page);
-	const url = 'https://2at2at.bandcamp.com/track/el-chamber-2';
-	try {
-		await expect(
-			downloader.downloadAudio(url, { originalOnly: true }),
-		).rejects.toThrow('Bandcamp requires a purchase for the original');
-		expect(stream).not.toHaveBeenCalled();
-		expect(await downloader.downloadAudio(url)).toEqual({
-			filename: 'el-chamber.mp3',
-			method: 'bandcamp-stream',
-		});
-		expect(stream).toHaveBeenCalledWith(url);
-		expect(direct).not.toHaveBeenCalled();
-		expect(visited).toEqual([url, url]);
-	} finally {
-		stream.mockRestore();
-		direct.mockRestore();
-		await downloader.close();
-	}
+	expect(
+		await downloader.downloadAudio(albumUrl, {
+			matchTitle: 'Linapary, Don Amor - LATINA (Guaracha) - FREE DONWLOAD',
+		}),
+	).toBe('latina.mp3');
+	const url = 'https://linapary.bandcamp.com/track/latina-guaracha';
+	expect(visited).toEqual([albumUrl, url]);
+	expect(stream).toHaveBeenCalledWith(url);
+	expect(direct).not.toHaveBeenCalled();
+
+	// A batch has nobody to ask.
+	await expect(
+		downloader.downloadAudio(albumUrl, { matchTitle: 'LATINA' }),
+	).rejects.toThrow(
+		'No track of the Bandcamp album is clearly “LATINA”: LATINA (perreo), LATINA (guaracha)',
+	);
 });
 
-test('a free Bandcamp track without a person uses the stream unless original-only', async () => {
+test('a free Bandcamp track without a person uses the stream', async () => {
 	const page = {
 		goto: async () => {},
 		waitForFunction: async () => {},
@@ -82,19 +67,13 @@ test('a free Bandcamp track without a person uses the stream unless original-onl
 	);
 	const url = 'https://linapary.bandcamp.com/track/latina-guaracha';
 	try {
-		await expect(
-			downloader.downloadAudio(url, { originalOnly: true }),
-		).rejects.toThrow('Run the job in a visible headed browser');
-		expect(await downloader.downloadAudio(url)).toEqual({
-			filename: 'latina.mp3',
-			method: 'bandcamp-stream',
-		});
+		expect(await downloader.downloadAudio(url)).toBe('latina.mp3');
 	} finally {
 		stream.mockRestore();
 	}
 });
 
-test('an email form nobody fills in falls back to the stream unless original-only', async () => {
+test('an email form nobody fills in falls back to the stream', async () => {
 	let reads = 0;
 	const page = {
 		goto: async () => {},
@@ -115,13 +94,7 @@ test('an email form nobody fills in falls back to the stream unless original-onl
 	const downloader = new BandcampGateDownloader(page as unknown as Page);
 	const url = 'https://linapary.bandcamp.com/track/latina-guaracha';
 	try {
-		await expect(
-			downloader.downloadAudio(url, { originalOnly: true }),
-		).rejects.toThrow('180000ms exceeded');
-		expect(await downloader.downloadAudio(url)).toEqual({
-			filename: 'latina.mp3',
-			method: 'bandcamp-stream',
-		});
+		expect(await downloader.downloadAudio(url)).toBe('latina.mp3');
 	} finally {
 		stream.mockRestore();
 	}
@@ -157,86 +130,11 @@ test('a free Bandcamp track with a free download page skips the email form', asy
 	);
 	const url = 'https://alanjperezmexa.bandcamp.com/track/beat-20000';
 	try {
-		expect(await downloader.downloadAudio(url)).toEqual({
-			filename: 'beat.mp3',
-			method: 'gate',
-		});
+		expect(await downloader.downloadAudio(url)).toBe('beat.mp3');
 		expect(visited).toEqual([url, freeDownloadPage]);
 		expect(direct).toHaveBeenCalledWith(fileUrl);
 	} finally {
 		direct.mockRestore();
-	}
-});
-
-test('free Bandcamp destination selects the matching track and MP3 after manual form completion', async () => {
-	const visited: string[] = [];
-	const clicks: string[] = [];
-	const attention: boolean[] = [];
-	let reads = 0;
-	let waitedForForm = false;
-	let selectedMp3 = false;
-	const page = {
-		goto: async (url: string) => {
-			visited.push(url);
-		},
-		evaluate: async () => {
-			reads++;
-			if (reads === 1)
-				return { current: { minimum_price: 0 }, trackinfo: tracks };
-			if (reads === 2) return { current: { minimum_price: 0 } };
-			return true;
-		},
-		waitForSelector: async () => {},
-		click: async (selector: string) => {
-			clicks.push(selector);
-		},
-		bringToFront: async () => {},
-		waitForFunction: async (fn: () => unknown) => {
-			const source = fn.toString();
-			if (source.includes('location.pathname')) waitedForForm = true;
-			if (source.includes('mp3-320')) {
-				expect(waitedForForm).toBe(true);
-				selectedMp3 = true;
-			}
-			return { jsonValue: async () => 'https://t4.bcbits.com/download/test' };
-		},
-	};
-	const direct = spyOn(
-		DirectDownloader.prototype,
-		'downloadAudio',
-	).mockImplementation(async () => {
-		expect(selectedMp3).toBe(true);
-		return 'LATINA (guaracha).mp3';
-	});
-	const stream = spyOn(YtDlpDownloader.prototype, 'downloadAudio');
-	const downloader = new BandcampGateDownloader(
-		page as unknown as Page,
-		(_stage, _message, _percent, extra) => {
-			if (extra?.requiresAttention !== undefined)
-				attention.push(extra.requiresAttention);
-		},
-	);
-	try {
-		expect(
-			await downloader.downloadAudio(albumUrl, {
-				matchTitle: 'LATINA (Guaracha)',
-				originalOnly: true,
-			}),
-		).toEqual({
-			filename: 'LATINA (guaracha).mp3',
-			method: 'gate',
-		});
-		expect(visited).toEqual([
-			albumUrl,
-			'https://linapary.bandcamp.com/track/latina-guaracha',
-		]);
-		expect(clicks).toEqual(['.download-panel-free-download-link']);
-		expect(attention).toEqual([true, false]);
-		expect(stream).not.toHaveBeenCalled();
-	} finally {
-		direct.mockRestore();
-		stream.mockRestore();
-		await downloader.close();
 	}
 });
 
@@ -262,29 +160,19 @@ test('PumpYourSound routes a Bandcamp destination instead of fetching its HTML a
 	const bandcamp = spyOn(
 		BandcampGateDownloader.prototype,
 		'downloadAudio',
-	).mockResolvedValue({ filename: 'latina.mp3', method: 'gate' });
+	).mockResolvedValue('latina.mp3');
 	const direct = spyOn(DirectDownloader.prototype, 'downloadAudio');
 	try {
 		expect(
 			await downloader.downloadAudio(
 				'https://pumpyoursound.com/f/pys/latina-ep/200904',
-				{ matchTitle: 'LATINA (Guaracha)', originalOnly: true },
+				{ matchTitle: 'LATINA (Guaracha)' },
 			),
 		).toBe('latina.mp3');
 		expect(bandcamp).toHaveBeenCalledWith(albumUrl, {
 			matchTitle: 'LATINA (Guaracha)',
-			originalOnly: true,
 		});
 		expect(direct).not.toHaveBeenCalled();
-		expect(downloader.downloadMethod).toBe('gate');
-		bandcamp.mockResolvedValue({
-			filename: 'latina-stream.mp3',
-			method: 'bandcamp-stream',
-		});
-		await downloader.downloadAudio(
-			'https://pumpyoursound.com/f/pys/latina-ep/200904',
-		);
-		expect(downloader.downloadMethod).toBe('bandcamp-stream');
 	} finally {
 		bandcamp.mockRestore();
 		direct.mockRestore();
@@ -324,10 +212,7 @@ for (const validChoice of [true, false]) {
 				},
 			});
 			if (validChoice) {
-				expect(await download).toEqual({
-					filename: 'chosen.mp3',
-					method: 'bandcamp-stream',
-				});
+				expect(await download).toBe('chosen.mp3');
 				expect(visited).toEqual([albumUrl, chosen]);
 				expect(stream).toHaveBeenCalledWith(chosen);
 			} else {

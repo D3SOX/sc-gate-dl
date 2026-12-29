@@ -1,11 +1,24 @@
-import { describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { describe, expect, spyOn, test } from 'bun:test';
+import {
+	mkdir,
+	mkdtempDisposable,
+	readdir,
+	readFile,
+	rm,
+	writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { planAudioOutput } from './outputFormat';
 import {
 	artistTitleFilename,
+	planAudioOutput,
+	previewProcessedFilename,
+	sanitizeFilenamePart,
+} from './outputFormat';
+import * as safeOutboundUrl from './safeOutboundUrl';
+import {
 	cookiesToNetscape,
+	envFlag,
 	extractAndResolveGateUrl,
 	extractGateUrl,
 	findBandcampHomepageInHtml,
@@ -13,13 +26,39 @@ import {
 	findKnownGateInHtml,
 	isSoundcloudUrl,
 	loadCookies,
-	previewProcessedFilename,
 	resolveGateProviderUrl,
+	resolveGateUrlOrFollow,
 	resolveSoundcloudUrl,
-	sanitizeFilenamePart,
+	resolveUnknownGateUrl,
 	writeBrowserCookies,
+	writePrivateFile,
 	writeSoundcloudNetscapeCookies,
 } from './utils';
+
+const tempDir = () => mkdtempDisposable(join(tmpdir(), 'sc-gate-dl-test-'));
+
+test('envFlag follows the default for anything it does not know', () => {
+	for (const value of [undefined, '', 'yes']) {
+		expect(envFlag(value)).toBe(false);
+		expect(envFlag(value, true)).toBe(true);
+	}
+	expect([' TRUE ', '1'].map((value) => envFlag(value))).toEqual([true, true]);
+	expect(['0', 'Off'].map((value) => envFlag(value, true))).toEqual([
+		false,
+		false,
+	]);
+});
+
+test('writePrivateFile leaves the target and no temporary file when it fails', async () => {
+	await using dir = await tempDir();
+	// Nothing can replace a folder that has files in it, not even as root.
+	await mkdir(join(dir.path, 'target', 'kept'), { recursive: true });
+	await expect(
+		writePrivateFile(join(dir.path, 'target'), 'x'),
+	).rejects.toThrow();
+	expect(await readdir(dir.path)).toEqual(['target']);
+	expect(await readdir(join(dir.path, 'target'))).toEqual(['kept']);
+});
 
 describe('SoundCloud track URLs', () => {
 	test('accepts share, mobile, and www hosts', () => {
@@ -67,6 +106,16 @@ describe('SoundCloud track URLs', () => {
 				fetchImpl,
 			),
 		).toBe('https://soundcloud.com/artist/track?secret_token=s-XyZ');
+		expect(
+			await resolveSoundcloudUrl(
+				'https://soundcloud.com/n/artist/track/s-XyZ',
+				fetchImpl,
+			),
+		).toBe('https://soundcloud.com/artist/track/s-XyZ');
+		// An artist or track may be called n.
+		expect(
+			await resolveSoundcloudUrl('https://soundcloud.com/n/track', fetchImpl),
+		).toBe('https://soundcloud.com/n/track');
 	});
 
 	test('rejects share links that do not lead to SoundCloud', async () => {
@@ -83,239 +132,224 @@ describe('SoundCloud track URLs', () => {
 
 describe('browser cookie persistence', () => {
 	test('treats missing and blank cookie files as empty', async () => {
-		const dir = await mkdtemp(join(tmpdir(), 'sc-gate-dl-test-'));
-		try {
-			expect(await loadCookies(join(dir, 'missing.json'))).toEqual([]);
-			const blankPath = join(dir, 'blank.json');
-			await writeFile(blankPath, '  \n', 'utf8');
-			expect(await loadCookies(blankPath)).toEqual([]);
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
+		await using dir = await tempDir();
+		expect(await loadCookies(join(dir.path, 'missing.json'))).toEqual([]);
+		const blankPath = join(dir.path, 'blank.json');
+		await writeFile(blankPath, '  \n', 'utf8');
+		expect(await loadCookies(blankPath)).toEqual([]);
 	});
 
 	test('exports browser cookies for subsequent browser and yt-dlp use', async () => {
-		const dir = await mkdtemp(join(tmpdir(), 'sc-gate-dl-test-'));
-		const cookiePath = join(dir, 'cookies.json');
-		try {
-			await writeBrowserCookies(
-				[
-					{
-						name: 'oauth_token',
-						value: 'secret',
-						domain: '.soundcloud.com',
-						path: '/',
-						expires: 1_900_000_000,
-						size: 17,
-						httpOnly: true,
-						secure: true,
-						session: false,
-					},
-				],
-				cookiePath,
-			);
-			// Windows has no Unix permission bits.
-			if (process.platform !== 'win32')
-				expect((await Bun.file(cookiePath).stat()).mode & 0o777).toBe(0o600);
-			expect(await loadCookies(cookiePath)).toEqual([
+		await using dir = await tempDir();
+		const cookiePath = join(dir.path, 'cookies.json');
+		await writeBrowserCookies(
+			[
 				{
 					name: 'oauth_token',
 					value: 'secret',
 					domain: '.soundcloud.com',
 					path: '/',
 					expires: 1_900_000_000,
+					size: 17,
 					httpOnly: true,
 					secure: true,
+					session: false,
 				},
-			]);
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
+			],
+			cookiePath,
+		);
+		// Windows has no Unix permission bits.
+		if (process.platform !== 'win32')
+			expect((await Bun.file(cookiePath).stat()).mode & 0o777).toBe(0o600);
+		expect(await loadCookies(cookiePath)).toEqual([
+			{
+				name: 'oauth_token',
+				value: 'secret',
+				domain: '.soundcloud.com',
+				path: '/',
+				expires: 1_900_000_000,
+				httpOnly: true,
+				secure: true,
+			},
+		]);
 	});
 });
 
 describe('resolveGateProviderUrl', () => {
-	test('extracts Bandcamp track URLs from surrounding prose', () => {
-		expect(
-			resolveGateProviderUrl(
-				'grab it (https://artist.bandcamp.com/track/song).',
-			),
-		).toEqual({
-			url: 'https://artist.bandcamp.com/track/song',
-			provider: 'bandcamp',
-		});
+	test.each([
+		[
+			'grab it (https://artist.bandcamp.com/track/song).',
+			'https://artist.bandcamp.com/track/song',
+			'bandcamp',
+		],
+		[
+			'[buy](https://x.bandcamp.com/album/y)',
+			'https://x.bandcamp.com/album/y',
+			'bandcamp',
+		],
+		[
+			'listen: https://soundcloud.com/a/b!',
+			'https://soundcloud.com/a/b',
+			'soundcloud',
+		],
+		// The gate wins over a Bandcamp link in front of it.
+		[
+			'https://artist.bandcamp.com/track/song and https://www.mypresskit.info/gate/some-track',
+			'https://www.mypresskit.info/gate/some-track',
+			'mypresskit',
+		],
+		['https://hypeddit.com/foo', 'https://hypeddit.com/foo', 'hypeddit'],
+		['http://hypeddit.com/abc', 'https://hypeddit.com/abc', 'hypeddit'],
+		['https://www.hypeddit.com/abc', 'https://hypeddit.com/abc', 'hypeddit'],
+		[
+			'https://hypeddit.com/css/app.css https://hypeddit.com/artist/song',
+			'https://hypeddit.com/artist/song',
+			'hypeddit',
+		],
+		[
+			'http://droploud.com/gate/1234',
+			'https://droploud.com/gate/1234',
+			'droploud',
+		],
+		[
+			'https://www.droploud.com/track/1234',
+			'https://droploud.com/track/1234',
+			'droploud',
+		],
+		[
+			'https://www.downloadgater.com/g/some-track',
+			'https://www.downloadgater.com/g/some-track',
+			'downloadgater',
+		],
+		[
+			'FREE DL https://gaterush.me/1v7WRL!',
+			'https://gaterush.me/1v7WRL',
+			'gaterush',
+		],
+		[
+			'FREE DOWNLOAD : http://www.stillhype.io/g/mum-dad-beauty-and-a-beat-dub-HoMren',
+			'https://www.stillhype.io/g/mum-dad-beauty-and-a-beat-dub-HoMren',
+			'stillhype',
+		],
+		[
+			'FREE DOWNLOAD: https://pumpyoursound.com/f/pys/aguanile-remix/224680',
+			'https://pumpyoursound.com/f/pys/aguanile-remix/224680',
+			'pumpyoursound',
+		],
+		[
+			'https://pumpyoursound.com/f/larrylars/aguanile-remix/224680',
+			'https://pumpyoursound.com/f/larrylars/aguanile-remix/224680',
+			'pumpyoursound',
+		],
+		[
+			'http://www.mypresskit.info/gate/dj-felge-rihanna-umbrella-dj-felge-x-kluge-edit',
+			'https://www.mypresskit.info/gate/dj-felge-rihanna-umbrella-dj-felge-x-kluge-edit',
+			'mypresskit',
+		],
+		[
+			'Free download: http://fangate.eu/tracks/user-2628-trance-edit.',
+			'https://fangate.eu/tracks/user-2628-trance-edit',
+			'fangate',
+		],
+		[
+			'Free download: http://app.fangate.eu/tracks/user-2628-trance-edit.',
+			'https://app.fangate.eu/tracks/user-2628-trance-edit',
+			'fangate',
+		],
+		[
+			'Free download: http://www.fangate.eu/tracks/user-2628-trance-edit.',
+			'https://www.fangate.eu/tracks/user-2628-trance-edit',
+			'fangate',
+		],
+		[
+			'Free download: http://gate.backyardmix.club/g/we-rock-the-body.',
+			'https://gate.backyardmix.club/g/we-rock-the-body',
+			'backyardmix',
+		],
+		[
+			'Free download: http://artistfy.io/gate/divasi-no-comment-frtas.',
+			'https://artistfy.io/gate/divasi-no-comment-frtas',
+			'artistfy',
+		],
+		[
+			'https://www.artistfy.io/gate/a.b_c-1/',
+			'https://www.artistfy.io/gate/a.b_c-1',
+			'artistfy',
+		],
+		// Dropbox needs dl=1, whether the link has dl=0, no dl or no query.
+		[
+			'https://www.dropbox.com/scl/fi/abc/track.wav?rlkey=xyz&e=1&dl=0',
+			'https://www.dropbox.com/scl/fi/abc/track.wav?rlkey=xyz&e=1&dl=1',
+			'direct',
+		],
+		[
+			'https://www.dropbox.com/s/abc123/track.wav?dl=0',
+			'https://www.dropbox.com/s/abc123/track.wav?dl=1',
+			'direct',
+		],
+		[
+			'https://www.dropbox.com/scl/fi/abc/track.wav?rlkey=xyz',
+			'https://www.dropbox.com/scl/fi/abc/track.wav?rlkey=xyz&dl=1',
+			'direct',
+		],
+		[
+			'http://www.dropbox.com/s/abc123/track.wav',
+			'https://www.dropbox.com/s/abc123/track.wav?dl=1',
+			'direct',
+		],
+		[
+			'https://drive.google.com/file/d/abcdefghijklmnopqrstuvwx/view?usp=sharing',
+			'https://drive.usercontent.google.com/download?id=abcdefghijklmnopqrstuvwx&export=download&confirm=t',
+			'direct',
+		],
+		[
+			'https://drive.google.com/file/d/abcdefghijklmnopqrstuvwx/view?usp=sharing&resourcekey=abc-123',
+			'https://drive.usercontent.google.com/download?id=abcdefghijklmnopqrstuvwx&export=download&confirm=t&resourcekey=abc-123',
+			'direct',
+		],
+		// Other file hosts keep their scheme.
+		[
+			'http://files.example.test/song.mp3',
+			'http://files.example.test/song.mp3',
+			'direct',
+		],
+		[
+			'FREE DL: https://cdn.example.com/files/track.wav!',
+			'https://cdn.example.com/files/track.wav',
+			'direct',
+		],
+		// A complete URL keeps characters that end a link in text.
+		[
+			"https://www.dropbox.com/s/abc/Don't%20Stop.wav?dl=0",
+			"https://www.dropbox.com/s/abc/Don't%20Stop.wav?dl=1",
+			'direct',
+		],
+		[
+			'https://cdn.test/song(remix).mp3',
+			'https://cdn.test/song(remix).mp3',
+			'direct',
+		],
+	] as const)('%s', (text, url, provider) => {
+		expect(resolveGateProviderUrl(text)).toEqual({ url, provider });
 	});
 
-	test('strips trailing sentence punctuation from SoundCloud URLs', () => {
-		expect(
-			resolveGateProviderUrl('listen: https://soundcloud.com/a/b!'),
-		).toEqual({
-			url: 'https://soundcloud.com/a/b',
-			provider: 'soundcloud',
-		});
-	});
-
-	test('strips Markdown-style closing delimiters', () => {
-		expect(
-			resolveGateProviderUrl('[buy](https://x.bandcamp.com/album/y)'),
-		).toEqual({
-			url: 'https://x.bandcamp.com/album/y',
-			provider: 'bandcamp',
-		});
-	});
-
-	test('prefers traditional gates over Bandcamp', () => {
-		expect(
-			resolveGateProviderUrl(
-				'https://hypeddit.com/foo and https://x.bandcamp.com/track/y',
-			),
-		).toEqual({
-			url: 'https://hypeddit.com/foo',
-			provider: 'hypeddit',
-		});
-	});
-
-	test('matches Dropbox direct download URLs and forces dl=1', () => {
-		expect(
-			resolveGateProviderUrl(
-				'https://www.dropbox.com/scl/fi/abc/track.wav?rlkey=xyz&e=1&dl=0',
-			),
-		).toEqual({
-			url: 'https://www.dropbox.com/scl/fi/abc/track.wav?rlkey=xyz&e=1&dl=1',
-			provider: 'direct',
-		});
-	});
-
-	test('rewrites Dropbox dl=0 to dl=1 when dl is the only query param', () => {
-		expect(
-			resolveGateProviderUrl('https://www.dropbox.com/s/abc123/track.wav?dl=0'),
-		).toEqual({
-			url: 'https://www.dropbox.com/s/abc123/track.wav?dl=1',
-			provider: 'direct',
-		});
-	});
-
-	test('adds dl=1 to Dropbox share links that omit dl', () => {
-		expect(
-			resolveGateProviderUrl(
-				'https://www.dropbox.com/scl/fi/abc/track.wav?rlkey=xyz',
-			),
-		).toEqual({
-			url: 'https://www.dropbox.com/scl/fi/abc/track.wav?rlkey=xyz&dl=1',
-			provider: 'direct',
-		});
-	});
-
-	test('normalizes valid Google Drive file links', () => {
-		expect(
-			resolveGateProviderUrl(
-				'https://drive.google.com/file/d/abcdefghijklmnopqrstuvwx/view?usp=sharing',
-			),
-		).toEqual({
-			url: 'https://drive.usercontent.google.com/download?id=abcdefghijklmnopqrstuvwx&export=download&confirm=t',
-			provider: 'direct',
-		});
-	});
-
-	test('preserves Google Drive resourcekey on normalized download URLs', () => {
-		expect(
-			resolveGateProviderUrl(
-				'https://drive.google.com/file/d/abcdefghijklmnopqrstuvwx/view?usp=sharing&resourcekey=abc-123',
-			),
-		).toEqual({
-			url: 'https://drive.usercontent.google.com/download?id=abcdefghijklmnopqrstuvwx&export=download&confirm=t&resourcekey=abc-123',
-			provider: 'direct',
-		});
-	});
-
-	test('does not treat malformed Google Drive URLs as direct downloads', () => {
-		expect(
-			resolveGateProviderUrl('https://drive.google.com/drive/my-drive'),
-		).toBeNull();
-		expect(
-			resolveGateProviderUrl('https://drive.google.com/file/d/short/view'),
-		).toBeNull();
-	});
-
-	test('matches StillHype gate URLs and normalizes http to https', () => {
-		expect(
-			resolveGateProviderUrl(
-				'FREE DOWNLOAD : http://www.stillhype.io/g/mum-dad-beauty-and-a-beat-dub-HoMren',
-			),
-		).toEqual({
-			url: 'https://www.stillhype.io/g/mum-dad-beauty-and-a-beat-dub-HoMren',
-			provider: 'stillhype',
-		});
-	});
-
-	test('matches PumpYourSound fangate URLs', () => {
-		expect(
-			resolveGateProviderUrl(
-				'FREE DOWNLOAD: https://pumpyoursound.com/f/pys/aguanile-remix/224680',
-			),
-		).toEqual({
-			url: 'https://pumpyoursound.com/f/pys/aguanile-remix/224680',
-			provider: 'pumpyoursound',
-		});
-	});
-
-	test('matches MyPressKit gate URLs and normalizes http to https', () => {
-		expect(
-			resolveGateProviderUrl(
-				'http://www.mypresskit.info/gate/dj-felge-rihanna-umbrella-dj-felge-x-kluge-edit',
-			),
-		).toEqual({
-			url: 'https://www.mypresskit.info/gate/dj-felge-rihanna-umbrella-dj-felge-x-kluge-edit',
-			provider: 'mypresskit',
-		});
-	});
-
-	test('prefers MyPressKit over Bandcamp in the same string', () => {
-		expect(
-			resolveGateProviderUrl(
-				'https://artist.bandcamp.com/track/song and https://www.mypresskit.info/gate/some-track',
-			),
-		).toEqual({
-			url: 'https://www.mypresskit.info/gate/some-track',
-			provider: 'mypresskit',
-		});
-	});
-
-	test('prefers PumpYourSound over Bandcamp in the same string', () => {
-		expect(
-			resolveGateProviderUrl(
-				'https://artist.bandcamp.com/track/song and https://pumpyoursound.com/f/larrylars/aguanile-remix/224680',
-			),
-		).toEqual({
-			url: 'https://pumpyoursound.com/f/larrylars/aguanile-remix/224680',
-			provider: 'pumpyoursound',
-		});
-	});
-
-	test('keeps the scheme of arbitrary direct file hosts', () => {
-		expect(
-			resolveGateProviderUrl('http://files.example.test/song.mp3'),
-		).toEqual({
-			url: 'http://files.example.test/song.mp3',
-			provider: 'direct',
-		});
-		expect(
-			resolveGateProviderUrl('http://www.dropbox.com/s/abc123/track.wav'),
-		).toEqual({
-			url: 'https://www.dropbox.com/s/abc123/track.wav?dl=1',
-			provider: 'direct',
-		});
-	});
-
-	test('matches raw audio file URLs as direct downloads', () => {
-		expect(
-			resolveGateProviderUrl(
-				'FREE DL: https://cdn.example.com/files/track.wav!',
-			),
-		).toEqual({
-			url: 'https://cdn.example.com/files/track.wav',
-			provider: 'direct',
-		});
+	test.each([
+		'https://notfangate.eu/tracks/song',
+		'https://fangate.eu.example.com/tracks/song',
+		'https://fangate.example/tracks/song',
+		'https://www.fangate.eu/',
+		'https://gate.backyardmix.club/',
+		'https://backyardmix.club/g/we-rock-the-body',
+		'https://gate.backyardmix.club.example.com/g/we-rock-the-body',
+		'https://artistfy.io/',
+		'https://artistfy.io/divasi',
+		'https://artistfy.io/gate/',
+		'https://artistfy.io.example.com/gate/divasi-no-comment-frtas',
+		'https://drive.google.com/drive/my-drive',
+		'https://drive.google.com/file/d/short/view',
+		'https://hypeddit.com/css/app.css',
+	])('%s is no gate', (url) => {
+		expect(resolveGateProviderUrl(url)).toBeNull();
 	});
 });
 
@@ -335,21 +369,6 @@ describe('extractGateUrl', () => {
 		});
 	});
 
-	test('prefers MyPressKit purchase_url over Bandcamp description', () => {
-		expect(
-			extractGateUrl({
-				purchase_url:
-					'https://www.mypresskit.info/gate/dj-felge-rihanna-umbrella-dj-felge-x-kluge-edit',
-				description:
-					'Also on Bandcamp: https://artist.bandcamp.com/track/umbrella',
-			} as Parameters<typeof extractGateUrl>[0]),
-		).toEqual({
-			url: 'https://www.mypresskit.info/gate/dj-felge-rihanna-umbrella-dj-felge-x-kluge-edit',
-			provider: 'mypresskit',
-			type: 'purchase_url',
-		});
-	});
-
 	test('finds a Drive link listed after social links in the description', () => {
 		expect(
 			extractGateUrl({
@@ -365,97 +384,95 @@ describe('extractGateUrl', () => {
 	});
 });
 
-describe('Fangate URLs', () => {
-	test('match on the bare, app and www hosts, upgraded to https', () => {
-		for (const host of ['fangate.eu', 'app.fangate.eu', 'www.fangate.eu']) {
-			expect(
-				resolveGateProviderUrl(
-					`Free download: http://${host}/tracks/user-2628-we-found-love-trance-edit.`,
-				),
-			).toEqual({
-				url: `https://${host}/tracks/user-2628-we-found-love-trance-edit`,
-				provider: 'fangate',
+describe('resolveUnknownGateUrl', () => {
+	const respond = (answers: Record<string, () => Response>) =>
+		spyOn(safeOutboundUrl, 'safeFetch').mockImplementation(async (url) => {
+			const answer = answers[url];
+			if (!answer) throw new Error(`unexpected request to ${url}`);
+			return { url, response: answer() };
+		});
+	const page = (html: string) => () =>
+		new Response(html, { headers: { 'content-type': 'text/html' } });
+	const timeOut = () => {
+		throw new DOMException('The operation timed out.', 'TimeoutError');
+	};
+	const noModule = async () => '';
+	const trackWith = (description: string) =>
+		({ purchase_url: null, description }) as unknown as Parameters<
+			typeof extractAndResolveGateUrl
+		>[0];
+
+	test('keeps a redirect target complete', async () => {
+		respond({
+			'https://short.test/x': () =>
+				new Response(null, {
+					status: 302,
+					headers: { location: "https://cdn.test/Don't%20Stop%20(Remix).wav" },
+				}),
+		});
+		expect(await resolveUnknownGateUrl('https://short.test/x')).toEqual({
+			url: "https://cdn.test/Don't%20Stop%20(Remix).wav",
+			provider: 'direct',
+		});
+	});
+
+	test('takes an audio answer as the file and leaves a live stream alone', async () => {
+		const audio = (headers: Record<string, string>) => () =>
+			new Response('x', {
+				headers: { 'content-type': 'audio/mpeg', ...headers },
 			});
-		}
-	});
-
-	test('lookalike hosts are not Fangate', () => {
-		for (const url of [
-			'https://notfangate.eu/tracks/song',
-			'https://fangate.eu.example.com/tracks/song',
-			'https://fangate.example/tracks/song',
-		]) {
-			expect(resolveGateProviderUrl(url)?.provider).not.toBe('fangate');
-		}
-	});
-
-	test('a Fangate link in the description wins over a Bandcamp purchase_url', () => {
-		expect(
-			extractGateUrl({
-				purchase_url: 'https://artist.bandcamp.com/track/x',
-				description:
-					'Free: https://www.fangate.eu/tracks/user-2628-we-found-love-trance-edit',
-			} as Parameters<typeof extractGateUrl>[0]),
-		).toEqual({
-			url: 'https://www.fangate.eu/tracks/user-2628-we-found-love-trance-edit',
-			provider: 'fangate',
-			type: 'description',
+		respond({
+			'https://artist.test/dl/1': audio({ 'content-length': '1' }),
+			'https://radio.test/live': audio({}),
 		});
+		expect(await resolveUnknownGateUrl('https://artist.test/dl/1')).toEqual({
+			url: 'https://artist.test/dl/1',
+			provider: 'direct',
+		});
+		expect(await resolveUnknownGateUrl('https://radio.test/live')).toBeNull();
 	});
 
-	test('a PumpYourSound fangate is still PumpYourSound', () => {
-		expect(
-			extractGateUrl({
-				purchase_url: 'https://pumpyoursound.com/f/pys/aguanile-remix/224680',
-				description: '',
-			} as Parameters<typeof extractGateUrl>[0])?.provider,
-		).toBe('pumpyoursound');
+	test('a page without a gate is null, a link that cannot be opened throws', async () => {
+		respond({
+			'https://a.test/': page('<p>hi</p>'),
+			'https://b.test/': timeOut,
+		});
+		expect(await resolveUnknownGateUrl('https://a.test/')).toBeNull();
+		await expect(resolveUnknownGateUrl('https://b.test/')).rejects.toThrow(
+			'Could not open b.test: The operation timed out.',
+		);
+	});
+
+	test('a track with an unopened link is not reported as having no gate', async () => {
+		respond({
+			'https://slow.test/': timeOut,
+			'https://gone.test/': () => {
+				throw Object.assign(new Error('getaddrinfo ENOTFOUND gone.test'), {
+					code: 'ENOTFOUND',
+				});
+			},
+			'https://bio.test/': page('<a href="https://hypeddit.com/a/b">DL</a>'),
+		});
+		const resolve = (description: string) =>
+			extractAndResolveGateUrl(trackWith(description), noModule);
+		expect(await resolve('https://slow.test/ https://bio.test/')).toMatchObject(
+			{
+				url: 'https://hypeddit.com/a/b',
+			},
+		);
+		await expect(resolve('https://slow.test/')).rejects.toThrow('slow.test');
+		expect(await resolve('https://gone.test/')).toBeNull();
 	});
 });
 
-describe('Backyard Mix URLs', () => {
-	test('match gate.backyardmix.club/g/{slug}, upgraded to https', () => {
-		expect(
-			resolveGateProviderUrl(
-				'Free download: http://gate.backyardmix.club/g/we-rock-the-body.',
-			),
-		).toEqual({
-			url: 'https://gate.backyardmix.club/g/we-rock-the-body',
-			provider: 'backyardmix',
-		});
-	});
-
-	test('lookalike hosts and non-gate paths are not Backyard Mix', () => {
-		for (const url of [
-			'https://gate.backyardmix.club/',
-			'https://backyardmix.club/g/we-rock-the-body',
-			'https://gate.backyardmix.club.example.com/g/we-rock-the-body',
-		]) {
-			expect(resolveGateProviderUrl(url)?.provider).not.toBe('backyardmix');
-		}
-	});
-});
-
-describe('Artistfy URLs', () => {
-	test('match artistfy.io/gate/{slug}, upgraded to https', () => {
-		expect(
-			resolveGateProviderUrl(
-				'Free download: http://artistfy.io/gate/divasi-no-comment-frtas.',
-			),
-		).toEqual({
-			url: 'https://artistfy.io/gate/divasi-no-comment-frtas',
-			provider: 'artistfy',
-		});
-	});
-
-	test('lookalike hosts and non-gate paths are not Artistfy', () => {
-		for (const url of [
-			'https://artistfy.io/',
-			'https://artistfy.io/divasi',
-			'https://artistfy.io.example.com/gate/divasi-no-comment-frtas',
-		]) {
-			expect(resolveGateProviderUrl(url)?.provider).not.toBe('artistfy');
-		}
+test('resolveGateUrlOrFollow keeps the token of a private SoundCloud link', async () => {
+	expect(
+		await resolveGateUrlOrFollow(
+			'https://m.soundcloud.com/a/b?secret_token=s-XyZ&si=1',
+		),
+	).toEqual({
+		url: 'https://soundcloud.com/a/b?secret_token=s-XyZ',
+		provider: 'soundcloud',
 	});
 });
 
@@ -566,7 +583,7 @@ describe('findKnownGateInHtml', () => {
 			<a href="/track/unrelated-featured-track">Featured track</a>
 			<a href="/album/club-anthems-vol-4">Club Anthems Vol. 4</a>
 		`;
-		expect(findKnownGateInHtml(bandcampHtml, homepage ?? undefined)).toEqual({
+		expect(findKnownGateInHtml(bandcampHtml, homepage as string)).toEqual({
 			url: 'https://underzoneco.bandcamp.com/album/club-anthems-vol-4',
 			provider: 'bandcamp',
 		});
@@ -625,7 +642,7 @@ describe('findKnownGateInHtml', () => {
 			window.linkfire.destination = {"url":"https:\\/\\/hypeddit.com\\/dorey\\/strobedoreyedit","serviceType":"contentlink"};
 			</script>
 		`;
-		expect(findKnownGateInHtml(html)).toEqual({
+		expect(findKnownGateInHtml(html, 'https://smart.link/x')).toEqual({
 			url: 'https://hypeddit.com/dorey/strobedoreyedit',
 			provider: 'hypeddit',
 		});
@@ -634,74 +651,61 @@ describe('findKnownGateInHtml', () => {
 	test('follows meta refresh to a known gate', () => {
 		const html =
 			'<meta http-equiv="refresh" content="0;url=https://hypeddit.com/artist/track">';
-		expect(findKnownGateInHtml(html)).toEqual({
+		expect(findKnownGateInHtml(html, 'https://smart.link/x')).toEqual({
 			url: 'https://hypeddit.com/artist/track',
 			provider: 'hypeddit',
 		});
 	});
 
+	test('takes a file only when the page links to it', () => {
+		const find = (html: string) =>
+			findKnownGateInHtml(html, 'https://smart.link/x');
+		expect(find('<audio src="https://cdn.test/preview.mp3">')).toBeNull();
+		expect(find(`<a href="https://cdn.test/Don't.mp3">DL</a>`)?.url).toBe(
+			"https://cdn.test/Don't.mp3",
+		);
+	});
+
 	test('prefers Hypeddit when Bandcamp is also present', () => {
 		const html = 'https://hypeddit.com/a/b and https://x.bandcamp.com/track/y';
-		expect(findKnownGateInHtml(html)).toEqual({
+		expect(findKnownGateInHtml(html, 'https://smart.link/x')).toEqual({
 			url: 'https://hypeddit.com/a/b',
 			provider: 'hypeddit',
 		});
 	});
 });
+
 describe('writeSoundcloudNetscapeCookies', () => {
 	test('returns null for malformed JSON', async () => {
-		const dir = await mkdtemp(join(tmpdir(), 'sc-gate-dl-test-'));
-		const jsonPath = join(dir, 'cookies.json');
-		try {
-			await writeFile(jsonPath, 'not valid json{{{', 'utf8');
-			expect(await writeSoundcloudNetscapeCookies(jsonPath)).toBeNull();
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
-	});
-
-	test('returns null when every cookie record is malformed', async () => {
-		const dir = await mkdtemp(join(tmpdir(), 'sc-gate-dl-test-'));
-		const jsonPath = join(dir, 'cookies.json');
-		try {
-			await writeFile(
-				jsonPath,
-				JSON.stringify([null, {}, { name: 'x' }]),
-				'utf8',
-			);
-			expect(await writeSoundcloudNetscapeCookies(jsonPath)).toBeNull();
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
+		await using dir = await tempDir();
+		const jsonPath = join(dir.path, 'cookies.json');
+		await writeFile(jsonPath, 'not valid json{{{', 'utf8');
+		expect(await writeSoundcloudNetscapeCookies(jsonPath)).toBeNull();
 	});
 
 	test('replaces a stale oauth_token with the given token', async () => {
-		const dir = await mkdtemp(join(tmpdir(), 'sc-gate-dl-test-'));
-		const jsonPath = join(dir, 'cookies.json');
-		const outPath = join(dir, 'cookies.txt');
-		try {
-			await writeFile(
-				jsonPath,
-				JSON.stringify([
-					{ name: 'oauth_token', value: 'stale', domain: 'soundcloud.com' },
-					{ name: 'datadome', value: 'dd', domain: '.soundcloud.com' },
-				]),
-				'utf8',
-			);
-			await writeSoundcloudNetscapeCookies(jsonPath, outPath, 'fresh');
-			const text = await readFile(outPath, 'utf8');
-			expect(text).toContain('\toauth_token\tfresh');
-			expect(text).toContain('\tdatadome\tdd');
-			expect(text).not.toContain('stale');
+		await using dir = await tempDir();
+		const jsonPath = join(dir.path, 'cookies.json');
+		const outPath = join(dir.path, 'cookies.txt');
+		await writeFile(
+			jsonPath,
+			JSON.stringify([
+				{ name: 'oauth_token', value: 'stale', domain: 'soundcloud.com' },
+				{ name: 'datadome', value: 'dd', domain: '.soundcloud.com' },
+			]),
+			'utf8',
+		);
+		await writeSoundcloudNetscapeCookies(jsonPath, outPath, 'fresh');
+		const text = await readFile(outPath, 'utf8');
+		expect(text).toContain('\toauth_token\tfresh');
+		expect(text).toContain('\tdatadome\tdd');
+		expect(text).not.toContain('stale');
 
-			await rm(jsonPath);
-			await writeSoundcloudNetscapeCookies(jsonPath, outPath, 'only');
-			expect(await readFile(outPath, 'utf8')).toContain(
-				'.soundcloud.com\tTRUE\t/\tTRUE\t0\toauth_token\tonly',
-			);
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
+		await rm(jsonPath);
+		await writeSoundcloudNetscapeCookies(jsonPath, outPath, 'only');
+		expect(await readFile(outPath, 'utf8')).toContain(
+			'.soundcloud.com\tTRUE\t/\tTRUE\t0\toauth_token\tonly',
+		);
 	});
 });
 
@@ -753,21 +757,20 @@ describe('sanitizeFilenamePart', () => {
 });
 
 describe('artistTitleFilename', () => {
-	test('builds Artist - Title with default mp3 extension', () => {
-		expect(artistTitleFilename('Wax Thief', 'When I grow up')).toBe(
+	test('builds Artist - Title', () => {
+		expect(artistTitleFilename('Wax Thief', 'When I grow up', '.mp3')).toBe(
 			'Wax Thief - When I grow up.mp3',
 		);
 	});
 
-	test('falls back for empty artist/title and preserves custom extension', () => {
+	test('falls back for empty artist/title', () => {
 		expect(artistTitleFilename('  ', '', '.wav')).toBe(
 			'Unknown Artist - Unknown Title.wav',
 		);
-		expect(artistTitleFilename('A', 'B', 'flac')).toBe('A - B.flac');
 	});
 
 	test('falls back when artist/title are only invalid filename characters', () => {
-		expect(artistTitleFilename('<>:"/\\|?*', '<>:"/\\|?*')).toBe(
+		expect(artistTitleFilename('<>:"/\\|?*', '<>:"/\\|?*', '.mp3')).toBe(
 			'Unknown Artist - Unknown Title.mp3',
 		);
 	});

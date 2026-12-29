@@ -1,5 +1,5 @@
-import { describe, expect, spyOn, test } from 'bun:test';
-import type { Browser, Cookie, CookieData, Page } from 'puppeteer';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import type { Browser, Cookie, CookieData, Page } from 'puppeteer-core';
 import {
 	isSoundcloudLoginDocument,
 	isSoundcloudLoginPage,
@@ -9,6 +9,17 @@ import {
 	waitForSoundcloudLogin,
 } from './soundcloudLogin';
 import * as utils from './utils';
+
+let save: ReturnType<typeof spyOn<typeof utils, 'writeBrowserCookies'>>;
+let wait: ReturnType<typeof spyOn<typeof utils, 'timeout'>>;
+beforeEach(() => {
+	save = spyOn(utils, 'writeBrowserCookies').mockResolvedValue(undefined);
+	wait = spyOn(utils, 'timeout').mockResolvedValue(undefined);
+});
+afterEach(() => {
+	save.mockRestore();
+	wait.mockRestore();
+});
 
 describe('SoundCloud interactive login detection', () => {
 	test('detects a SoundCloud sign-in page without an approval action', () => {
@@ -132,81 +143,83 @@ describe('SoundCloud login persistence', () => {
 		session: true,
 	});
 
-	async function finishLogin(cookies: Cookie[]) {
+	/** Waits at a sign-in page that shows each of `texts` in turn. */
+	function finishLogin(cookies: Cookie[], texts: string[], interactive = true) {
 		let checks = 0;
 		const page = {
 			isClosed: () => false,
 			url: () => 'https://secure.soundcloud.com/authorize',
 			bringToFront: async () => {},
 			frames: () => [],
-			evaluate: async () => ({
-				text: ++checks === 1 ? 'Sign in or create an account' : 'Allow',
-				hasApproval: checks > 1,
-			}),
+			// The block check reads the text alone, the sign-in check the state.
+			evaluate: async (read: () => unknown) => {
+				const text = texts[Math.min(checks, texts.length - 1)] ?? '';
+				if (!String(read).includes('hasApproval')) return text;
+				checks++;
+				return { text, hasApproval: text === 'Allow' };
+			},
 			browserContext: () => ({ cookies: async () => cookies }),
 		} as unknown as Page;
 		return waitForSoundcloudLogin(page, {
-			interactive: true,
-			onWaiting: () => {},
+			interactive,
+			onProgress: null,
+			log: () => {},
 		});
 	}
+	const SIGN_IN = 'Sign in or create an account';
 
 	test('saves a refreshed login without exporting other sites cookies', async () => {
-		const save = spyOn(utils, 'writeBrowserCookies').mockResolvedValue(
-			undefined,
-		);
-		try {
-			const refreshed = cookie('refreshed');
-			await finishLogin([refreshed, cookie('private', 'other.example')]);
-			expect(save).toHaveBeenCalledTimes(1);
-			expect(save).toHaveBeenCalledWith([refreshed]);
-		} finally {
-			save.mockRestore();
-		}
+		const refreshed = cookie('refreshed');
+		expect(
+			await finishLogin(
+				[refreshed, cookie('private', 'other.example')],
+				[SIGN_IN, SIGN_IN, 'Allow'],
+			),
+		).toBe(true);
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(save).toHaveBeenCalledWith([refreshed]);
 	});
 
-	test('stops waiting when SoundCloud shows its block page', async () => {
-		const save = spyOn(utils, 'writeBrowserCookies').mockResolvedValue(
-			undefined,
+	test('sign-in text that only flashes up is not a missing login', async () => {
+		expect(await finishLogin([], [SIGN_IN, 'Allow'], false)).toBe(false);
+		await expect(finishLogin([], [SIGN_IN], false)).rejects.toThrow(
+			'not logged in',
 		);
-		let checks = 0;
+	});
+
+	test('does not overwrite saved credentials with an empty session', async () => {
+		await finishLogin([], [SIGN_IN, SIGN_IN, 'Allow']);
+		expect(save).not.toHaveBeenCalled();
+	});
+
+	test('keeps waiting while SoundCloud shows its block page', async () => {
+		let blocked = 3;
 		const page = {
 			isClosed: () => false,
 			url: () => 'https://secure.soundcloud.com/authorize',
 			bringToFront: async () => {},
 			frames: () => [],
-			evaluate: async () => ({
-				text:
-					++checks === 1
-						? 'Sign in or create an account'
-						: 'You have been blocked.',
-				hasApproval: false,
-			}),
-			browserContext: () => ({ cookies: async () => [cookie('private')] }),
+			evaluate: async (read: () => unknown) => {
+				if (String(read).includes('hasApproval')) {
+					return blocked === 3
+						? { text: SIGN_IN, hasApproval: false }
+						: { text: 'Allow', hasApproval: true };
+				}
+				return blocked-- > 0 ? 'You have been blocked.' : 'Allow';
+			},
+			browserContext: () => ({ cookies: async () => [cookie('new')] }),
 		} as unknown as Page;
-		try {
-			await expect(
-				waitForSoundcloudLogin(page, {
-					interactive: true,
-					onWaiting: () => {},
-				}),
-			).rejects.toThrow('SoundCloud blocked');
-			expect(save).not.toHaveBeenCalled();
-		} finally {
-			save.mockRestore();
-		}
-	});
-
-	test('does not overwrite saved credentials with an empty session', async () => {
-		const save = spyOn(utils, 'writeBrowserCookies').mockResolvedValue(
-			undefined,
-		);
-		try {
-			await finishLogin([]);
-			expect(save).not.toHaveBeenCalled();
-		} finally {
-			save.mockRestore();
-		}
+		const logs: string[] = [];
+		expect(
+			await waitForSoundcloudLogin(page, {
+				interactive: true,
+				onProgress: null,
+				log: (line) => logs.push(line),
+			}),
+		).toBe(true);
+		expect(logs).toHaveLength(1);
+		expect(logs[0]).toContain('Reload the page');
+		expect(save).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -229,6 +242,7 @@ describe('Firefox sign-in', () => {
 	 * given while the sign-in page loads.
 	 */
 	function gateBrowser(sessionChecks: boolean[] = [true]) {
+		let closed = false;
 		const set: string[] = [];
 		const events: string[] = [];
 		const jar = new Map<string, Cookie>();
@@ -250,7 +264,8 @@ describe('Firefox sign-in', () => {
 			},
 			setViewport: async () => {},
 			goto: async (url: string) => {
-				if (!url.endsWith('/signin')) return null;
+				// A slow library page must not cost a finished sign-in.
+				if (!url.endsWith('/signin')) throw new Error('Navigation timeout');
 				const handed = jar.get('_soundcloud_session');
 				if (handed) {
 					put({ name: 'oauth_token', value: 'gate', domain: 'soundcloud.com' });
@@ -274,7 +289,10 @@ describe('Firefox sign-in', () => {
 			evaluate: async () => '',
 			url: () => 'https://soundcloud.com/you/library',
 			frames: () => [],
+			isClosed: () => closed,
+			browser: () => ({ connected: true }),
 			close: async () => {
+				closed = true;
 				events.push('close page');
 			},
 		};
@@ -282,121 +300,100 @@ describe('Firefox sign-in', () => {
 			defaultBrowserContext: () => context,
 			newPage: async () => page,
 		} as unknown as Browser;
-		return { browser, set, events };
+		return { browser, set, events, page };
 	}
 
-	test('Initialize logins signs in in Firefox and hands over only the session', async () => {
-		const save = spyOn(utils, 'writeBrowserCookies').mockResolvedValue(
-			undefined,
-		);
+	test('the sign-in happens in Firefox and hands over only the session', async () => {
 		const { browser, set } = gateBrowser();
 		const logs: string[] = [];
-		try {
-			await signInToSoundcloud(browser, {
-				firefox: () => '/usr/bin/firefox',
-				firefoxSignIn: async () => firefoxCookies,
-				log: (line) => logs.push(line),
-			});
-			// Handed over, then put back after the browser's own sign-in replaced it.
-			expect(set).toEqual(['_soundcloud_session', '_soundcloud_session']);
-			expect(logs.join('\n')).toContain('with that session');
-			expect(save).toHaveBeenCalled();
-		} finally {
-			save.mockRestore();
-		}
+		await signInToSoundcloud(browser, {
+			firefox: () => '/usr/bin/firefox',
+			firefoxSignIn: async () => firefoxCookies,
+			log: (line) => logs.push(line),
+		});
+		// Handed over, then put back after the browser's own sign-in replaced it.
+		expect(set).toEqual(['_soundcloud_session', '_soundcloud_session']);
+		expect(logs.join('\n')).toContain('with that session');
+		expect(save).toHaveBeenCalled();
 	});
 
-	test('Initialize logins saves the authorize session from the sign-in', async () => {
+	test('saves the authorize session from the sign-in', async () => {
 		const { browser, events } = gateBrowser();
-		const save = spyOn(utils, 'writeBrowserCookies').mockImplementation(
-			async () => {
-				events.push('save');
-			},
+		save.mockImplementation(async () => {
+			events.push('save');
+		});
+		await signInToSoundcloud(browser, {
+			signInCookies: [
+				{
+					name: '_soundcloud_session',
+					value: 's',
+					domain: '.api-auth.soundcloud.com',
+				},
+				{ name: 'connect_session', value: 'c', domain: '.soundcloud.com' },
+			],
+			log: () => {},
+		});
+		expect(events.slice(0, 4)).toEqual([
+			'set _soundcloud_session,connect_session',
+			'close page',
+			'set _soundcloud_session',
+			'save',
+		]);
+		const saved = save.mock.calls[0]?.[0] ?? [];
+		expect(saved.find((c) => c.name === '_soundcloud_session')?.value).toBe(
+			's',
 		);
-		try {
-			await signInToSoundcloud(browser, {
-				signInCookies: [
-					{
-						name: '_soundcloud_session',
-						value: 's',
-						domain: '.api-auth.soundcloud.com',
-					},
-					{ name: 'connect_session', value: 'c', domain: '.soundcloud.com' },
-				],
-				log: () => {},
-			});
-			expect(events.slice(0, 4)).toEqual([
-				'set _soundcloud_session,connect_session',
-				'close page',
-				'set _soundcloud_session',
-				'save',
-			]);
-			const saved = save.mock.calls[0]?.[0] ?? [];
-			expect(saved.find((c) => c.name === '_soundcloud_session')?.value).toBe(
-				's',
-			);
-			expect(saved.find((c) => c.name === 'oauth_token')?.value).toBe('gate');
-		} finally {
-			save.mockRestore();
-		}
+		expect(saved.find((c) => c.name === 'oauth_token')?.value).toBe('gate');
 	});
 
 	test('a sign-in in the window keeps its own authorize session', async () => {
 		// SoundCloud turned the handed-over session down; whatever it says after
 		// the person signed in in the window is about that sign-in.
 		const { browser, events } = gateBrowser([false, true]);
-		const save = spyOn(utils, 'writeBrowserCookies').mockImplementation(
-			async () => {
-				events.push('save');
-			},
+		save.mockImplementation(async () => {
+			events.push('save');
+		});
+		await signInToSoundcloud(browser, {
+			signInCookies: [firefoxCookies[2] as CookieData],
+			log: () => {},
+		});
+		expect(events.slice(0, 2)).toEqual(['set _soundcloud_session', 'save']);
+		const saved = save.mock.calls[0]?.[0] ?? [];
+		expect(saved.find((c) => c.name === '_soundcloud_session')?.value).toBe(
+			'rotated',
 		);
-		try {
-			await signInToSoundcloud(browser, {
-				signInCookies: [firefoxCookies[2] as CookieData],
-				log: () => {},
-			});
-			expect(events.slice(0, 2)).toEqual(['set _soundcloud_session', 'save']);
-			const saved = save.mock.calls[0]?.[0] ?? [];
-			expect(saved.find((c) => c.name === '_soundcloud_session')?.value).toBe(
-				'rotated',
-			);
-		} finally {
-			save.mockRestore();
-		}
 	});
 
 	test('a failed Firefox sign-in leaves the browser window to sign in', async () => {
-		const save = spyOn(utils, 'writeBrowserCookies').mockResolvedValue(
-			undefined,
-		);
 		const { browser, set } = gateBrowser();
 		const logs: string[] = [];
-		try {
-			await expect(
-				signInToSoundcloud(browser, {
-					firefox: () => '/usr/bin/firefox',
-					firefoxSignIn: async () => {
-						throw new Error(
-							'Firefox closed before the SoundCloud sign-in finished.',
-						);
-					},
-					log: (line) => logs.push(line),
-					timeoutMs: 0,
-				}),
-			).rejects.toThrow('Timed out waiting for SoundCloud sign-in.');
-			expect(set).toEqual([]);
-			expect(logs.join('\n')).toContain(
-				'Sign in in the browser window instead',
-			);
-		} finally {
-			save.mockRestore();
-		}
+		await expect(
+			signInToSoundcloud(browser, {
+				firefox: () => '/usr/bin/firefox',
+				firefoxSignIn: async () => {
+					throw new Error(
+						'Firefox closed before the SoundCloud sign-in finished.',
+					);
+				},
+				log: (line) => logs.push(line),
+				timeoutMs: 0,
+			}),
+		).rejects.toThrow('Timed out waiting for the SoundCloud sign-in.');
+		expect(set).toEqual([]);
+		expect(logs.join('\n')).toContain('Sign in in the browser window instead');
+	});
+
+	test('stops when the sign-in tab is closed', async () => {
+		const { browser, page } = gateBrowser();
+		const signIn = signInToSoundcloud(browser, {
+			firefox: () => null,
+			log: () => {},
+		});
+		await page.close();
+		await expect(signIn).rejects.toThrow('browser window closed');
 	});
 
 	test('a gate that meets the sign-in page continues with the Firefox session', async () => {
-		const save = spyOn(utils, 'writeBrowserCookies').mockResolvedValue(
-			undefined,
-		);
 		const set: string[] = [];
 		let signedIn = false;
 		let reloaded = false;
@@ -421,20 +418,16 @@ describe('Firefox sign-in', () => {
 				},
 			}),
 		} as unknown as Page;
-		try {
-			expect(
-				await waitForSoundcloudLogin(page, {
-					interactive: true,
-					onWaiting: () => {},
-					firefox: () => '/usr/bin/firefox',
-					firefoxSignIn: async () => firefoxCookies,
-					log: () => {},
-				}),
-			).toBe(true);
-			expect(set).toEqual(['_soundcloud_session']);
-			expect(reloaded).toBe(true);
-		} finally {
-			save.mockRestore();
-		}
+		expect(
+			await waitForSoundcloudLogin(page, {
+				interactive: true,
+				onProgress: null,
+				firefox: () => '/usr/bin/firefox',
+				firefoxSignIn: async () => firefoxCookies,
+				log: () => {},
+			}),
+		).toBe(true);
+		expect(set).toEqual(['_soundcloud_session']);
+		expect(reloaded).toBe(true);
 	});
 });

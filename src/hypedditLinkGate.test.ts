@@ -1,25 +1,14 @@
 import { expect, spyOn, test } from 'bun:test';
 import { DirectDownloader } from './directDownload';
-import { HypedditDownloader } from './hypeddit';
 import { HypedditHttpDownloader } from './hypedditHttp';
+import { fakeHypeddit } from './testHypeddit';
 
 function linkGate(granted: boolean) {
 	const gateUrl = 'https://hypeddit.com/artist/link';
 	const clicks: string[] = [];
-	let currentUrl = gateUrl;
 	let unlock: (() => void) | undefined;
-	const page = {
-		setViewport: async () => {},
-		goto: async (url: string) => {
-			currentUrl = url;
-		},
-		url: () => currentUrl,
-		content: async () => '<button id="downloadProcess">Download</button>',
-		waitForNetworkIdle: async () => {},
-		waitForSelector: async () => ({}),
-		evaluate: async () => ['dw'],
+	const downloader = fakeHypeddit({
 		$eval: async () => true,
-		close: async () => {},
 		waitForResponse: async (
 			predicate: (response: { url: () => string }) => boolean,
 		) => {
@@ -41,14 +30,6 @@ function linkGate(granted: boolean) {
 			clicks.push(selector);
 			if (selector === '#gateDownloadButton') unlock?.();
 		},
-	};
-	const downloader = new HypedditDownloader({
-		comment: '',
-		browserMode: 'headless',
-	});
-	Object.assign(downloader, {
-		browser: { newPage: async () => page },
-		browserLaunch: { close: async () => {} },
 	});
 	return { downloader, clicks };
 }
@@ -65,6 +46,7 @@ test('an unlocked Hypeddit link is downloaded from the granted destination inste
 		).toBe('original.mp3');
 		expect(direct).toHaveBeenCalledWith(
 			'https://files.example.test/original.mp3',
+			undefined,
 		);
 		expect(clicks).toEqual(['#downloadProcess', '#gateDownloadButton']);
 	} finally {

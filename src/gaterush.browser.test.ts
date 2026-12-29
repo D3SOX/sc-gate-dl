@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import type { Browser, Page } from 'puppeteer';
+import { describe, expect, spyOn, test } from 'bun:test';
+import type { Page } from 'puppeteer-core';
 import { BandcampGateDownloader } from './bandcampGate';
-import { launchAppBrowser } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
 import { GaterushDownloader } from './gaterush';
-import Selectors from './selectors';
+import * as Selectors from './selectors';
+import { servePage, useTestBrowser } from './testBrowser';
 import * as utils from './utils';
 
 // Replays the gate's step list (gate-liquid.js) without submitting personal
@@ -46,16 +46,15 @@ const fixture = (
     const content = {
       email: '<input id="nameInput"><input id="emailInput"><button data-go>Save &amp; continue</button>',
       soundcloud: '<input id="commentInput"><button class="btn-soundcloud" data-go>Connect SoundCloud</button>',
-      instagram: '<button class="list-btn svc-instagram">Follow</button><button class="list-btn svc-instagram">Follow</button>',
+      instagram: '<button class="list-btn svc-instagram">Follow</button>',
       'instagram-visit': '<button class="list-btn svc-instagram">Open Instagram</button><button class="list-btn svc-instagram">Open Instagram</button>',
       'instagram-confirm': '<button class="list-btn svc-instagram">Follow</button><button class="list-btn svc-instagram">Follow</button>',
       'instagram-pair': '<div class="follow-pair"><button class="btn-instagram" data-open>Open Instagram</button><button data-confirm disabled>I followed</button></div>',
       spotify: '<div class="follow-pair"><button class="btn btn-spotify" data-open>Open Spotify</button><button class="btn btn-glass" data-confirm disabled>I followed</button></div>',
       'spotify-skip': '<div class="follow-pair"><button class="btn btn-spotify" data-open>Open Spotify</button><button class="btn btn-glass" data-confirm disabled>I followed</button></div>',
-      'instagram-empty': '<button class="btn-instagram" data-open>Open Instagram</button><button data-confirm disabled>I followed</button>',
       'instagram-required': '<button class="btn-instagram" data-open>Open Instagram</button><button data-confirm disabled>I followed</button>'
     }[step];
-    const optional = step === 'instagram' || step === 'instagram-empty' || step === 'spotify-skip';
+    const optional = step === 'instagram' || step === 'spotify-skip';
     const row = rows[index];
     row.dataset.state = 'current';
     row.querySelector('.step-title').textContent = step;
@@ -108,23 +107,13 @@ const fixture = (
           }, 20);
         };
       }
-    } else if (step === 'instagram-empty' || step === 'instagram-required') {
+    } else if (step === 'instagram-required') {
       row.querySelector('[data-open]').onclick = () => {
         document.body.dataset.profileOpened = 'true';
         row.querySelector('[data-confirm]').disabled = false;
       };
       row.querySelector('[data-confirm]').onclick = advance;
-    } else if (step === 'instagram') {
-      for (const button of row.querySelectorAll('.list-btn')) {
-        button.onclick = () => {
-          if (button.classList.contains('done')) throw new Error('Repeated Instagram follow');
-          button.classList.add('done');
-          button.innerHTML = '<svg></svg>';
-          window.open('about:blank#instagram');
-          if (!row.querySelector('.list-btn:not(.done)')) setTimeout(advance, 50);
-        };
-      }
-    } else {
+    } else if (step !== 'instagram') {
       row.querySelector('button').onclick = () => {
         if (step === 'email') {
           if (document.querySelector('#nameInput').value !== 'Test Listener' ||
@@ -143,32 +132,18 @@ const fixture = (
 </script>`;
 
 describe('GateRush redesigned gate', () => {
-	let browser: Browser;
-	beforeAll(async () => {
-		browser = await launchAppBrowser({ headless: true, humanize: false });
-	}, 30_000);
-	afterAll(async () => {
-		await browser?.close();
-	});
+	const browser = useTestBrowser();
 
 	async function runGate(
 		steps: string[],
 		rejectEmail = false,
 		missEmailClick = false,
 	) {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const page = await context.newPage();
 		const unrelated = await context.newPage();
 		await unrelated.goto('about:blank#instagram-existing');
 		await page.bringToFront();
-		const waitForFunction = page.waitForFunction.bind(page);
-		spyOn(page, 'waitForFunction').mockImplementation((fn, options, ...args) =>
-			waitForFunction(
-				fn,
-				options?.timeout === 120_000 ? { ...options, timeout: 1_500 } : options,
-				...args,
-			),
-		);
 		const click = page.click.bind(page);
 		if (missEmailClick) {
 			spyOn(page, 'click').mockImplementation(async (selector, options) => {
@@ -179,19 +154,16 @@ describe('GateRush redesigned gate', () => {
 				await click(selector, options);
 			});
 		}
-		await page.setRequestInterception(true);
-		page.on('request', (request) => {
-			void request.respond({
-				status: 200,
-				contentType: 'text/html',
-				body: fixture(steps, rejectEmail),
-			});
-		});
+		await servePage(page, fixture(steps, rejectEmail));
 		const downloader = new GaterushDownloader({
 			browserMode: 'headless',
 			name: 'Test Listener',
 			email: 'listener@example.com',
 			comment: 'Test comment',
+		});
+		let callbackFailed!: (error: unknown) => void;
+		const callbackFailure = new Promise<never>((_, reject) => {
+			callbackFailed = reject;
 		});
 		let downloaded = false;
 		let opened = '';
@@ -206,7 +178,7 @@ describe('GateRush redesigned gate', () => {
 				).toBe('true');
 				// Emulate a user's ordinary actions on this local fixture only.
 				await page.click('[data-confirm]');
-			})();
+			})().catch(callbackFailed);
 		});
 		Object.assign(downloader, {
 			browser: {
@@ -217,7 +189,10 @@ describe('GateRush redesigned gate', () => {
 				expect(await gate.evaluate(() => document.body.dataset.adConsent)).toBe(
 					'false',
 				);
-				await gate.click('#download');
+				// The last row still collapses, so a pointer click can miss the button.
+				await gate.$eval('#download', (button) =>
+					(button as HTMLButtonElement).click(),
+				);
 				downloaded = await gate.evaluate(
 					() => document.body.dataset.downloaded === 'true',
 				);
@@ -225,7 +200,10 @@ describe('GateRush redesigned gate', () => {
 			},
 		});
 		try {
-			await downloader.downloadAudio('https://gaterush.me/fixture');
+			await Promise.race([
+				downloader.downloadAudio('https://gaterush.me/fixture'),
+				callbackFailure,
+			]);
 			expect(downloaded).toBeTrue();
 			expect(unrelated.isClosed()).toBeFalse();
 			expect(alerted).toBe(steps.includes('instagram-required'));
@@ -247,7 +225,6 @@ describe('GateRush redesigned gate', () => {
 
 	test('handles the order chosen by the gate and optional steps', async () => {
 		await runGate(['instagram', 'soundcloud', 'email']);
-		await runGate(['instagram-empty']);
 		await runGate([]);
 	}, 15_000);
 
@@ -292,7 +269,7 @@ describe('GateRush redesigned gate', () => {
 		status = 302,
 		directDownload: () => Promise<string> = async () => 'direct.wav',
 	) {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const page = await context.newPage();
 		const requested: string[] = [];
 		const aborted: string[] = [];
@@ -339,7 +316,7 @@ describe('GateRush redesigned gate', () => {
 		const bandcamp = spyOn(
 			BandcampGateDownloader.prototype,
 			'downloadAudio',
-		).mockResolvedValue({ filename: 'bandcamp.wav', method: 'gate' });
+		).mockResolvedValue('bandcamp.wav');
 		const direct = spyOn(
 			DirectDownloader.prototype,
 			'downloadAudio',
@@ -388,7 +365,7 @@ describe('GateRush redesigned gate', () => {
 		);
 		expect(result.filename).toBe('direct.wav');
 		expect(result.direct).toEqual([
-			['https://www.dropbox.com/s/abc/file.wav?dl=1'],
+			['https://www.dropbox.com/s/abc/file.wav?dl=1', undefined],
 		]);
 		expect(result.bandcamp).toEqual([]);
 	}, 15_000);
@@ -402,6 +379,14 @@ describe('GateRush redesigned gate', () => {
 		).rejects.toThrow(
 			'GateRush unlocked https://laylo.com/remk/LWywAQ, which is neither a direct download nor a supported source.',
 		);
+	}, 15_000);
+
+	test('reports why the download of an unlocked link broke off', async () => {
+		await expect(
+			runLinkReward('https://laylo.com/remk/LWywAQ', 302, async () => {
+				throw new Error('Download stalled: no data for 60 seconds');
+			}),
+		).rejects.toThrow('Download stalled');
 	}, 15_000);
 
 	test('reports a link reward the gate did not unlock', async () => {

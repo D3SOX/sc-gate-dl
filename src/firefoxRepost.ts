@@ -1,4 +1,4 @@
-import type { CookieData } from 'puppeteer';
+import type { CookieData } from 'puppeteer-core';
 import type { AccessibleNode } from './atspi';
 import {
 	accessibilityAvailable,
@@ -12,20 +12,21 @@ import {
 	createFirefoxProfile,
 	findFirefox,
 	firefoxCommand,
+	firefoxProxyPrefs,
 	hasExited,
 	removeTemporaryProfile,
 	stopFirefox,
 	writeFirefoxCookies,
 } from './firefoxLogin';
-import { timeout } from './utils';
+import { errorMessage, timeout } from './utils';
 
 /**
  * Reposts a SoundCloud track in a plain Firefox: no automation protocol and
  * no developer tools, which SoundCloud's bot protection (DataDome) detects.
  * The page is read through the accessibility interface and clicked with system
  * input, like a person with a screen reader and a mouse; that includes
- * DataDome's slider when it asks for one. Needs Windows, or Linux with an X11
- * session or Xvfb.
+ * DataDome's slider when it asks for one. Needs Windows, or Linux with Xvfb
+ * or an X11 session.
  */
 
 const center = (node: AccessibleNode): Point => ({
@@ -35,30 +36,29 @@ const center = (node: AccessibleNode): Point => ({
 
 const visible = (node: AccessibleNode) => node.width > 0 && node.height > 0;
 
-export type RepostButton =
-	{ state: 'repost'; at: Point } | { state: 'reposted' } | null;
+const isButton = (node: AccessibleNode, label: RegExp) =>
+	node.role === 'button' && visible(node) && label.test(node.name.trim());
+
+/** What sc-gate-dl can do on a SoundCloud track page in Firefox. */
+export type FirefoxEngagement = 'follow' | 'like' | 'repost' | 'comment';
+
+/** One of the track's engagement controls; null until the page shows it. */
+export type TrackControl =
+	{ state: 'todo'; at: Point } | { state: 'done' } | null;
 
 /** SoundCloud's Repost button; it reads "Unpost / Edit repost" once reposted. */
-export function findRepostButton(
-	nodes: AccessibleNode[],
-	captchaDoc?: number,
-): RepostButton {
-	const buttons = nodes.filter(
-		(node) =>
-			node.role === 'button' && visible(node) && node.doc !== captchaDoc,
-	);
+export function findRepostButton(nodes: AccessibleNode[]): TrackControl {
 	if (
-		buttons.some((node) =>
-			/^(unpost|unrepost)\b|edit repost/i.test(node.name),
-		) ||
-		// The caption dialog after a repost hides the rest of the page.
 		nodes.some(
-			(node) => node.role === 'dialog' && /^you reposted\b/i.test(node.name),
+			(node) =>
+				isButton(node, /^(unpost|unrepost)\b|edit repost/i) ||
+				// The caption dialog after a repost hides the rest of the page.
+				(node.role === 'dialog' && /^you reposted\b/i.test(node.name)),
 		)
 	)
-		return { state: 'reposted' };
-	const repost = buttons.find((node) => /^repost$/i.test(node.name.trim()));
-	return repost ? { state: 'repost', at: center(repost) } : null;
+		return { state: 'done' };
+	const repost = nodes.find((node) => isButton(node, /^repost$/i));
+	return repost ? { state: 'todo', at: center(repost) } : null;
 }
 
 /** Where to close the caption dialog SoundCloud opens after a repost. */
@@ -72,17 +72,12 @@ export function findRepostDialogClose(nodes: AccessibleNode[]): Point | null {
 	if (!dialog) return null;
 	// The page around the dialog has Close buttons of its own.
 	const close = nodes.find(
-		(node) =>
-			node.role === 'button' &&
-			visible(node) &&
-			node.doc === dialog.doc &&
-			/^close$/i.test(node.name.trim()),
+		(node) => node.doc === dialog.doc && isButton(node, /^close$/i),
 	);
 	return close ? center(close) : null;
 }
 
 export interface Captcha {
-	doc: number;
 	/** The slider's handle and where it has to go. */
 	slider?: { from: Point; to: Point };
 	retry?: Point;
@@ -99,10 +94,8 @@ export function findCaptcha(nodes: AccessibleNode[]): Captcha | null {
 	);
 	if (!reload) return null;
 	const own = nodes.filter((node) => node.doc === reload.doc && visible(node));
-	const captcha: Captcha = { doc: reload.doc };
-	const retry = own.find(
-		(node) => node.role === 'button' && /^retry$/i.test(node.name.trim()),
-	);
+	const captcha: Captcha = {};
+	const retry = own.find((node) => isButton(node, /^retry$/i));
 	if (retry) captcha.retry = center(retry);
 	const track = own.find((node) => node.role === 'status bar');
 	const handle =
@@ -143,11 +136,7 @@ export function findPageRetryButton(nodes: AccessibleNode[]): Point | null {
 	);
 	if (errorDocs.size === 0) return null;
 	const retry = nodes.find(
-		(node) =>
-			errorDocs.has(node.doc) &&
-			node.role === 'button' &&
-			visible(node) &&
-			/^retry$/i.test(node.name.trim()),
+		(node) => errorDocs.has(node.doc) && isButton(node, /^retry$/i),
 	);
 	return retry ? center(retry) : null;
 }
@@ -156,13 +145,8 @@ export function findPageRetryButton(nodes: AccessibleNode[]): Point | null {
  * Where to decline SoundCloud's cookies; the banner can cover the track's
  * buttons. Its preferences dialog has the same button and comes later.
  */
-export function findCookieReject(nodes: AccessibleNode[]): Point | null {
-	const reject = nodes.findLast(
-		(node) =>
-			node.role === 'button' &&
-			visible(node) &&
-			/^reject all$/i.test(node.name.trim()),
-	);
+function findCookieReject(nodes: AccessibleNode[]): Point | null {
+	const reject = nodes.findLast((node) => isButton(node, /^reject all$/i));
 	return reject ? center(reject) : null;
 }
 
@@ -199,77 +183,47 @@ export function scrollToward(
 	};
 }
 
-/** What sc-gate-dl can do on a SoundCloud track page in Firefox. */
-export type FirefoxEngagement = 'follow' | 'like' | 'repost' | 'comment';
-
-export type TrackControl =
-	{ state: 'todo'; at: Point } | { state: 'done' } | null;
-
 /**
  * The track's own Repost button, in either state. Like and comment sit in
  * the same row of the same frame, which tells them from the player bar's and
  * the comment list's.
  */
-function engagementRow(
-	nodes: AccessibleNode[],
-	captchaDoc?: number,
-): AccessibleNode | undefined {
-	return nodes.find(
-		(node) =>
-			node.role === 'button' &&
-			visible(node) &&
-			node.doc !== captchaDoc &&
-			/^repost$|^(unpost|unrepost)\b|edit repost/i.test(node.name.trim()),
+function engagementRow(nodes: AccessibleNode[]): AccessibleNode | undefined {
+	return nodes.find((node) =>
+		isButton(node, /^repost$|^(unpost|unrepost)\b|edit repost/i),
 	);
 }
 
-/** One of the track's engagement controls; null until the track page shows it. */
 export function findTrackControl(
 	nodes: AccessibleNode[],
 	action: FirefoxEngagement,
-	captchaDoc?: number,
 ): TrackControl {
-	if (action === 'repost') {
-		const repost = findRepostButton(nodes, captchaDoc);
-		if (!repost) return null;
-		return repost.state === 'reposted'
-			? { state: 'done' }
-			: { state: 'todo', at: repost.at };
-	}
-	const row = engagementRow(nodes, captchaDoc);
+	if (action === 'repost') return findRepostButton(nodes);
+	const row = engagementRow(nodes);
 	if (!row) return null;
 	const own = nodes.filter((node) => node.doc === row.doc && visible(node));
-	if (action === 'like') {
-		const rowY = row.y + row.height / 2;
-		const like = own
-			.filter(
-				(node) =>
-					node.role === 'button' &&
-					/^(like|liked|unlike)$/i.test(node.name.trim()) &&
-					Math.abs(node.y + node.height / 2 - rowY) <= 20,
-			)
-			.sort((a, b) => Math.abs(a.x - row.x) - Math.abs(b.x - row.x))[0];
-		if (!like) return null;
-		return /^like$/i.test(like.name.trim())
-			? { state: 'todo', at: center(like) }
-			: { state: 'done' };
-	}
-	if (action === 'follow') {
-		// The uploader's card beside the track; the player bar has its own.
-		const follow = own.find(
-			(node) =>
-				node.role === 'button' &&
-				/^(follow|following|unfollow)$/i.test(node.name.trim()),
+	if (action === 'comment') {
+		const entry = own.find(
+			(node) => node.role === 'entry' && /comment/i.test(node.name),
 		);
-		if (!follow) return null;
-		return /^follow$/i.test(follow.name.trim())
-			? { state: 'todo', at: center(follow) }
-			: { state: 'done' };
+		return entry ? { state: 'todo', at: center(entry) } : null;
 	}
-	const entry = own.find(
-		(node) => node.role === 'entry' && /comment/i.test(node.name),
-	);
-	return entry ? { state: 'todo', at: center(entry) } : null;
+	const rowY = center(row).y;
+	const button =
+		action === 'like'
+			? own
+					.filter(
+						(node) =>
+							isButton(node, /^(like|liked|unlike)$/i) &&
+							Math.abs(center(node).y - rowY) <= 20,
+					)
+					.sort((a, b) => Math.abs(a.x - row.x) - Math.abs(b.x - row.x))[0]
+			: // The uploader's card beside the track; the player bar has its own.
+				own.find((node) => isButton(node, /^(follow|following|unfollow)$/i));
+	if (!button) return null;
+	return isButton(button, /^(like|follow)$/i)
+		? { state: 'todo', at: center(button) }
+		: { state: 'done' };
 }
 
 const PAGE_RETRY_COOLDOWN_MS = 10_000;
@@ -279,51 +233,6 @@ const MAX_RELOADS = 3;
 
 /** SoundCloud turned the browser or network away instead of asking for a slide. */
 export class SoundcloudBlockedError extends Error {}
-
-const pref = (name: string, value: string | number | boolean) =>
-	`user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});`;
-
-/**
- * Firefox settings for the gate browser's proxy (`CLOAKBROWSER_PROXY` or
- * `PROXY_URL`): none without one, null when Firefox cannot use it. Its
- * settings have no place for a proxy login.
- */
-export function firefoxProxyPrefs(
-	proxy: string | undefined = process.env.CLOAKBROWSER_PROXY?.trim() ||
-		process.env.PROXY_URL?.trim() ||
-		undefined,
-): string[] | null {
-	if (!proxy) return [];
-	let url: URL;
-	try {
-		url = new URL(proxy);
-	} catch {
-		return null;
-	}
-	if (url.username || url.password || !url.hostname || !url.port) return null;
-	const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
-	const port = Number(url.port);
-	const socks = /^socks(4|5)h?:$/.exec(url.protocol);
-	if (socks) {
-		return [
-			pref('network.proxy.type', 1),
-			pref('network.proxy.socks', host),
-			pref('network.proxy.socks_port', port),
-			pref('network.proxy.socks_version', Number(socks[1])),
-			pref('network.proxy.socks_remote_dns', true),
-		];
-	}
-	if (url.protocol === 'http:') {
-		return [
-			pref('network.proxy.type', 1),
-			pref('network.proxy.http', host),
-			pref('network.proxy.http_port', port),
-			pref('network.proxy.ssl', host),
-			pref('network.proxy.ssl_port', port),
-		];
-	}
-	return null;
-}
 
 /**
  * The Firefox to repost (and engage) with, or null when this machine cannot:
@@ -340,6 +249,10 @@ export function firefoxRepostAvailable(): string | null {
 		: null;
 }
 
+/** What to tell the user when `firefoxRepostAvailable` returned null. */
+export const FIREFOX_UNAVAILABLE =
+	'SoundCloud usually accepts this from a regular Firefox, but none can be used here. That needs Firefox (and SC_GATE_DL_FIREFOX not set to off) on Windows, or on Linux with AT-SPI and an X11 session or Xvfb, and no browser proxy with a login.';
+
 export interface FirefoxEngageOptions {
 	/** SoundCloud's own answer for an action, when the API is set up. */
 	isDone?: (action: FirefoxEngagement) => Promise<boolean>;
@@ -351,20 +264,6 @@ export interface FirefoxEngageOptions {
 	signal?: AbortSignal;
 }
 
-export interface FirefoxRepostOptions {
-	/** SoundCloud's own answer, when the API is set up. */
-	isReposted?: () => Promise<boolean>;
-	log?: (line: string) => void;
-	timeoutMs?: number;
-	signal?: AbortSignal;
-}
-
-const ACTION_NAMES: Record<FirefoxEngagement, string> = {
-	follow: 'follow',
-	like: 'like',
-	repost: 'repost',
-	comment: 'comment',
-};
 /** A changed button counts once no challenge followed it for this long. */
 const SETTLE_MS = 6_000;
 const MAX_ATTEMPTS = 3;
@@ -375,25 +274,6 @@ const MAX_COOKIE_REFUSALS = 10;
 const ATTEMPT_GAP_MS = 10_000;
 const API_CHECK_MS = 5_000;
 const CONTROL_MISSING_MS = 20_000;
-
-/**
- * Opens `trackUrl` in a fresh Firefox signed in with `cookies` (SoundCloud's
- * session, without DataDome's cookie of another browser), reposts it and
- * closes Firefox again.
- */
-export async function repostInFirefox(
-	firefox: string,
-	trackUrl: string,
-	cookies: CookieData[],
-	{ isReposted, log, timeoutMs, signal }: FirefoxRepostOptions = {},
-): Promise<void> {
-	await engageInFirefox(firefox, trackUrl, cookies, ['repost'], {
-		isDone: isReposted,
-		log,
-		timeoutMs,
-		signal,
-	});
-}
 
 /**
  * Opens `trackUrl` in a fresh Firefox signed in with `cookies` (SoundCloud's
@@ -422,7 +302,7 @@ export async function engageInFirefox(
 			return await apiIsDone('comment');
 		} catch (error) {
 			throw new Error(
-				`Could not check SoundCloud for an earlier comment: ${error instanceof Error ? error.message : String(error)}`,
+				`Could not check SoundCloud for an earlier comment: ${errorMessage(error)}`,
 			);
 		}
 	};
@@ -465,9 +345,8 @@ export async function engageInFirefox(
 		);
 		const pid = firefoxProcess.pid;
 		const running = () => firefoxProcess !== null && !hasExited(firefoxProcess);
-		// On Windows this is the user's own desktop, where another window may
-		// cover Firefox and take the click. Firefox also reports no positions
-		// while it is covered.
+		// On the user's own desktop another window may cover Firefox and take the
+		// click. On Windows, Firefox also reports no positions while it is covered.
 		const inFront = () => input.raiseWindow(processTree(pid));
 		const deadline = Date.now() + timeoutMs;
 
@@ -509,11 +388,20 @@ export async function engageInFirefox(
 		const throwIfCancelled = () => {
 			if (signal?.aborted) throw new Error('Download cancelled');
 		};
-		while (running() && Date.now() < deadline) {
+		for (let action = pending[0]; action; action = pending[0]) {
 			throwIfCancelled();
-			const action = pending[0];
-			if (!action) return;
-			const name = ACTION_NAMES[action];
+			if (!running()) {
+				throw new Error(
+					'Firefox closed before the SoundCloud actions finished.',
+				);
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(
+					ready
+						? `Timed out doing the SoundCloud ${pending.join(', ')} in Firefox.`
+						: 'The SoundCloud track never showed its buttons in Firefox.',
+				);
+			}
 			if (!shown) shown = inFront();
 			const nodes = accessibleNodes(pid);
 			const captcha = findCaptcha(nodes);
@@ -521,22 +409,26 @@ export async function engageInFirefox(
 				changedSince = 0;
 				challenged = attempts > 0;
 				stuckSince = 0;
-				captchaSince ||= Date.now();
-				if ((captcha.retry || captcha.slider) && !inFront()) {
+				// A covered or minimized Firefox shows no controls to judge it by.
+				if (!inFront()) {
+					captchaSince = 0;
 					await timeout(1_000);
 					continue;
 				}
+				captchaSince ||= Date.now();
 				if (captcha.retry) {
 					log('Firefox: DataDome wants another try.');
 					await input.click(captcha.retry);
+					captchaSince = 0;
 					await timeout(3_000);
 				} else if (captcha.slider) {
 					log("Firefox: sliding DataDome's slider...");
 					await input.drag(captcha.slider.from, captcha.slider.to);
+					captchaSince = 0;
 					await timeout(4_000);
 				} else if (Date.now() - captchaSince > 30_000) {
 					throw new SoundcloudBlockedError(
-						`SoundCloud blocked this browser or network ("You have been blocked"), so the ${name} was not saved. Wait a while or use another network, then retry.`,
+						`SoundCloud blocked this browser or network ("You have been blocked"), so the ${action} was not saved. Wait a while or use another network, then retry.`,
 					);
 				}
 				await timeout(1_000);
@@ -604,7 +496,7 @@ export async function engageInFirefox(
 					(retryExhausted || Date.now() - stuckSince >= STUCK_RELOAD_MS)
 				) {
 					if (attempts > 0 && (await isDone(action))) {
-						finish(`Firefox: SoundCloud ${name} saved.`);
+						finish(`Firefox: SoundCloud ${action} saved.`);
 						continue;
 					}
 					if (input.focusWindow(processTree(pid))) {
@@ -646,7 +538,7 @@ export async function engageInFirefox(
 			if (!checked) {
 				checked = true;
 				if (await (action === 'comment' ? hasComment() : isDone(action))) {
-					finish(`Firefox: the track already has the ${name}.`);
+					finish(`Firefox: the track already has the ${action}.`);
 					continue;
 				}
 			}
@@ -658,7 +550,7 @@ export async function engageInFirefox(
 				missingSince ||= Date.now();
 				if (attempts === 0 && Date.now() - missingSince > CONTROL_MISSING_MS) {
 					throw new Error(
-						`The SoundCloud track page shows no ${name} control in Firefox.`,
+						`The SoundCloud track page shows no ${action} control in Firefox.`,
 					);
 				}
 			}
@@ -667,7 +559,7 @@ export async function engageInFirefox(
 				// brings up the challenge within a few seconds.
 				changedSince ||= Date.now();
 				if (Date.now() - changedSince >= SETTLE_MS) {
-					finish(`Firefox: SoundCloud ${name} saved.`);
+					finish(`Firefox: SoundCloud ${action} saved.`);
 					continue;
 				}
 			} else if (
@@ -684,7 +576,7 @@ export async function engageInFirefox(
 				) {
 					// A challenge may still have let the first comment through.
 					if (action === 'comment' && attempts > 0 && (await hasComment())) {
-						finish(`Firefox: SoundCloud ${name} posted.`);
+						finish(`Firefox: SoundCloud ${action} posted.`);
 						continue;
 					}
 					// The API check above may have outlasted a cancel.
@@ -709,6 +601,11 @@ export async function engageInFirefox(
 					if (action === 'comment') {
 						await timeout(600);
 						throwIfCancelled();
+						// Without a window manager, a click does not focus Firefox.
+						if (!input.focusWindow(processTree(pid))) {
+							await timeout(1_000);
+							continue;
+						}
 						// A turned-down comment can stay in the field.
 						if (
 							!(await input.pressKeys(['Control', 'a'])) ||
@@ -730,35 +627,28 @@ export async function engageInFirefox(
 					challenged = false;
 					lastAttempt = Date.now();
 					lastApiCheck = Date.now();
-					log(`Firefox: did the ${name}.`);
+					log(`Firefox: did the ${action}.`);
 				}
 			} else if (action === 'comment' && changedSince) {
 				if (Date.now() - changedSince >= SETTLE_MS) {
-					finish(`Firefox: SoundCloud ${name} posted.`);
+					finish(`Firefox: SoundCloud ${action} posted.`);
 					continue;
 				}
 			}
 			if (attempts > 0 && Date.now() - lastApiCheck > API_CHECK_MS) {
 				lastApiCheck = Date.now();
 				if (await isDone(action)) {
-					finish(`Firefox: SoundCloud ${name} saved.`);
+					finish(`Firefox: SoundCloud ${action} saved.`);
 					continue;
 				}
 				const givenUp =
 					action === 'comment' ? !challenged : attempts >= MAX_ATTEMPTS;
 				if (givenUp && Date.now() - lastAttempt > 3 * ATTEMPT_GAP_MS) {
-					throw new Error(`SoundCloud did not save the ${name} in Firefox.`);
+					throw new Error(`SoundCloud did not save the ${action} in Firefox.`);
 				}
 			}
 			await timeout(1_000);
 		}
-		throw new Error(
-			!running()
-				? 'Firefox closed before the SoundCloud actions finished.'
-				: ready
-					? `Timed out doing the SoundCloud ${pending.map((a) => ACTION_NAMES[a]).join(', ')} in Firefox.`
-					: 'The SoundCloud track never showed its buttons in Firefox.',
-		);
 	} finally {
 		if (firefoxProcess) await stopFirefox(firefoxProcess);
 		desktop.close();

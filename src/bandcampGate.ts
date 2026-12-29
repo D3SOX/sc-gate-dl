@@ -1,67 +1,21 @@
-import { type Page, TimeoutError } from 'puppeteer';
+import { type Page, TimeoutError } from 'puppeteer-core';
 import { DirectDownloader } from './directDownload';
-import type { BandcampAlbumTrackChoice, ProgressCallback } from './types';
+import type { ProgressCallback } from './types';
 import { isBandcampAlbumUrl, isBandcampUrl } from './utils';
 import {
-	BandcampAlbumMatchError,
+	pickAlbumTrack,
 	YtDlpDownloader,
 	type YtDlpDownloadOptions,
 } from './ytdlp';
 
-export type BandcampGateOptions = Pick<
-	YtDlpDownloadOptions,
-	'matchTitle' | 'onAlbumMatchFailed'
-> & { originalOnly?: boolean };
+export type BandcampGateOptions = YtDlpDownloadOptions;
 
-type BandcampTrack = { title: string; title_link: string };
 type BandcampData = {
 	current?: { minimum_price?: number };
-	trackinfo?: BandcampTrack[];
+	trackinfo?: { title: string; title_link: string }[];
 	/** Set when Bandcamp offers the free download without its email form. */
 	freeDownloadPage?: string | null;
 };
-
-/** Keep version names: LATINA (perreo) and LATINA (guaracha) are different tracks. */
-function normalizedTitle(title: string): string {
-	return title
-		.normalize('NFKD')
-		.toLowerCase()
-		.replace(/\bfree\s+(?:download|donwload)\b/g, '')
-		.replace(/[^\p{L}\p{N}]+/gu, ' ')
-		.trim();
-}
-
-export function pickBandcampGateTrack(
-	albumUrl: string,
-	tracks: BandcampTrack[],
-	matchTitle?: string,
-): string {
-	const wanted = normalizedTitle(matchTitle ?? '');
-	const choices: BandcampAlbumTrackChoice[] = tracks
-		.map((track) => {
-			const title = normalizedTitle(track.title);
-			const url = new URL(track.title_link, albumUrl).toString();
-			return {
-				title: track.title,
-				url,
-				score:
-					wanted &&
-					title &&
-					(wanted === title || wanted.includes(title) || title.includes(wanted))
-						? 1
-						: 0,
-			};
-		})
-		.filter((track) => isBandcampUrl(track.url));
-	const matches = choices.filter((track) => track.score === 1);
-	if (matches.length === 1 && matches[0]) return matches[0].url;
-	throw new BandcampAlbumMatchError(
-		'Choose the matching Bandcamp album track; the destination is ambiguous.',
-		albumUrl,
-		matchTitle,
-		choices,
-	);
-}
 
 /** Handle the store page offered after a completed gate, rather than fetching it as audio. */
 export class BandcampGateDownloader {
@@ -79,18 +33,9 @@ export class BandcampGateDownloader {
 		private readonly progress?: ProgressCallback,
 		private readonly interactive = true,
 	) {
-		this.direct.setProgressCallback((stage, message, percent, extra) =>
-			this.progress?.(stage, message, percent, {
-				...extra,
-				browserless: false,
-			}),
-		);
-		this.stream.setProgressCallback((stage, message, percent, extra) =>
-			this.progress?.(stage, message, percent, {
-				...extra,
-				browserless: false,
-			}),
-		);
+		if (!progress) return;
+		this.direct.setProgressCallback(progress);
+		this.stream.setProgressCallback(progress);
 	}
 
 	async close(): Promise<void> {
@@ -101,31 +46,22 @@ export class BandcampGateDownloader {
 	async downloadAudio(
 		url: string,
 		options: BandcampGateOptions = {},
-	): Promise<{ filename: string; method: 'gate' | 'bandcamp-stream' }> {
+	): Promise<string> {
 		if (this.closed) throw new Error('Download cancelled');
 		if (!isBandcampUrl(url))
 			throw new Error('Unsupported Bandcamp destination.');
 		await this.page.goto(url, { waitUntil: 'domcontentloaded' });
 		let data = await this.readData();
 		if (isBandcampAlbumUrl(url)) {
-			try {
-				url = pickBandcampGateTrack(
-					url,
-					data.trackinfo ?? [],
-					options.matchTitle,
-				);
-			} catch (error) {
-				if (
-					!(error instanceof BandcampAlbumMatchError) ||
-					!options.onAlbumMatchFailed
-				)
-					throw error;
-				const selected = await options.onAlbumMatchFailed(error);
-				if (this.closed) throw new Error('Download cancelled');
-				if (!error.tracks.some((track) => track.url === selected))
-					throw new Error('Choose a track from the offered Bandcamp album.');
-				url = selected;
-			}
+			const albumUrl = url;
+			const tracks = (data.trackinfo ?? [])
+				.map(({ title, title_link }) => ({
+					title,
+					url: new URL(title_link, albumUrl).toString(),
+				}))
+				.filter((track) => isBandcampUrl(track.url));
+			url = await pickAlbumTrack(tracks, options);
+			if (this.closed) throw new Error('Download cancelled');
 			await this.page.goto(url, { waitUntil: 'domcontentloaded' });
 			data = await this.readData();
 		}
@@ -134,14 +70,10 @@ export class BandcampGateDownloader {
 				'Bandcamp download availability could not be determined.',
 			);
 		if (data.current.minimum_price > 0) {
-			if (options.originalOnly)
-				throw new Error(
-					'Bandcamp requires a purchase for the original. Use a regular download to accept the available lower-quality stream.',
-				);
-			return {
-				filename: await this.stream.downloadAudio(url),
-				method: 'bandcamp-stream',
-			};
+			console.log(
+				'Bandcamp sells the original of this track; downloading the stream instead.',
+			);
+			return this.stream.downloadAudio(url);
 		}
 
 		if (data.freeDownloadPage) {
@@ -149,17 +81,10 @@ export class BandcampGateDownloader {
 				waitUntil: 'domcontentloaded',
 			});
 		} else if (!this.interactive) {
-			if (options.originalOnly)
-				throw new Error(
-					'Bandcamp asks for an email address for this free download. Run the job in a visible headed browser to fill in its form.',
-				);
 			console.log(
 				'Bandcamp needs its email form for the original and nobody can fill it in; downloading the stream instead.',
 			);
-			return {
-				filename: await this.stream.downloadAudio(url),
-				method: 'bandcamp-stream',
-			};
+			return this.stream.downloadAudio(url);
 		} else {
 			const buy = await this.page.evaluate(() => {
 				const button = Array.from(
@@ -205,16 +130,12 @@ export class BandcampGateDownloader {
 					{ timeout: 180_000 },
 				);
 			} catch (error) {
-				if (!(error instanceof TimeoutError) || options.originalOnly)
-					throw error;
+				if (!(error instanceof TimeoutError)) throw error;
 				if (this.closed) throw new Error('Download cancelled');
 				console.log(
 					"Nobody filled in Bandcamp's email form; downloading the stream instead.",
 				);
-				return {
-					filename: await this.stream.downloadAudio(url),
-					method: 'bandcamp-stream',
-				};
+				return this.stream.downloadAudio(url);
 			}
 		}
 		if (this.closed) throw new Error('Download cancelled');
@@ -265,10 +186,7 @@ export class BandcampGateDownloader {
 		const fileUrl = await ready.jsonValue();
 		if (typeof fileUrl !== 'string')
 			throw new Error('Bandcamp MP3 download link missing.');
-		return {
-			filename: await this.direct.downloadAudio(fileUrl),
-			method: 'gate',
-		};
+		return this.direct.downloadAudio(fileUrl);
 	}
 
 	private async readData(): Promise<BandcampData> {

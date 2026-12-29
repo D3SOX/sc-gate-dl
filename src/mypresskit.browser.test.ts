@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser, HTTPRequest, Page } from 'puppeteer';
-import { launchAppBrowser } from './browserLaunch';
+import { describe, expect, test } from 'bun:test';
+import type { HTTPRequest, Page } from 'puppeteer-core';
 import { MypresskitDownloader } from './mypresskit';
+import { useTestBrowser } from './testBrowser';
 
 // Offline replay of a MyPressKit gate (www.mypresskit.info/gate/<handle>):
 // the gate config sits in the escaped Next.js flight data, and the API routes
@@ -11,7 +11,7 @@ const ORIGIN = 'https://www.mypresskit.info';
 const GATE_ID = 17;
 const API = `/api/download-gates/${GATE_ID}`;
 
-type Step = { type: string; required?: boolean };
+type Step = { type: string; required?: boolean; label?: string };
 
 function gateHtml(steps: Step[], availability: string, combine: boolean) {
 	const gate = {
@@ -24,7 +24,7 @@ function gateHtml(steps: Step[], availability: string, combine: boolean) {
 		gateSteps: steps.map((step, index) => ({
 			index,
 			type: step.type,
-			label: null,
+			label: step.label ?? null,
 			targetUrl: step.type === 'email-capture' ? null : 'https://example.com/',
 			required: step.required ?? true,
 		})),
@@ -43,13 +43,7 @@ ${combine ? '<button type="button">Folgen, Reposten &amp; Kommentieren auf Sound
 }
 
 describe('MyPressKit gate steps', () => {
-	let browser: Browser;
-	beforeAll(async () => {
-		browser = await launchAppBrowser({ headless: true, humanize: false });
-	}, 30_000);
-	afterAll(async () => {
-		await browser?.close();
-	});
+	const browser = useTestBrowser();
 
 	async function runGate({
 		steps,
@@ -58,6 +52,7 @@ describe('MyPressKit gate steps', () => {
 		spotifyAuthorized = false,
 		spotifyCookies = true,
 		rejectHonor = false,
+		rejectEmail = false,
 		combine = false,
 	}: {
 		steps: Step[];
@@ -67,11 +62,12 @@ describe('MyPressKit gate steps', () => {
 		spotifyAuthorized?: boolean;
 		spotifyCookies?: boolean;
 		rejectHonor?: boolean;
+		rejectEmail?: boolean;
 		combine?: boolean;
 	}) {
 		const completed = new Set<number>();
 		const calls: string[] = [];
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const page = await context.newPage();
 
 		const route = (request: HTTPRequest) => {
@@ -144,6 +140,7 @@ describe('MyPressKit gate steps', () => {
 				case `${API}/email`: {
 					const body = JSON.parse(request.postData() || '{}');
 					calls.push(`email ${body.email}`);
+					if (rejectEmail) return json({ error: 'nope' }, 429);
 					completed.add(Number(body.stepIndex));
 					return json({ ok: true });
 				}
@@ -197,10 +194,9 @@ describe('MyPressKit gate steps', () => {
 			browser: {
 				newPage: async () => page,
 				pages: () => context.pages(),
-				on: context.on.bind(context),
-				off: context.off.bind(context),
+				defaultBrowserContext: () => context,
 			},
-			spotifyCookiesLoaded: spotifyCookies,
+			hasSpotifyCookies: spotifyCookies,
 			downloadWithToken: async (_page: Page, _id: string, token: string) => {
 				downloadedWith = token;
 				return 'fixture.wav';
@@ -221,7 +217,7 @@ describe('MyPressKit gate steps', () => {
 	test('records honor-system steps, email and Spotify like the gate UI', async () => {
 		const calls = await runGate({
 			steps: [
-				{ type: 'instagram-follow' },
+				{ type: 'instagram-follow', label: 'Join [Fans]\n"now"' },
 				{ type: 'facebook-follow' },
 				{ type: 'tiktok-follow' },
 				{ type: 'twitter-follow' },
@@ -286,7 +282,7 @@ describe('MyPressKit gate steps', () => {
 		expect(calls).toEqual(['track spotify-save', 'oauth spotify-save']);
 	}, 60_000);
 
-	test('fails clearly for missing Spotify cookies, rejected steps and closed gates', async () => {
+	test('fails clearly for missing Spotify cookies, rejected steps or emails, and closed gates', async () => {
 		await expect(
 			runGate({
 				steps: [{ type: 'spotify-follow' }],
@@ -297,6 +293,9 @@ describe('MyPressKit gate steps', () => {
 		await expect(
 			runGate({ steps: [{ type: 'tiktok-follow' }], rejectHonor: true }),
 		).rejects.toThrow('MyPressKit rejected tiktok-follow step 0 (400)');
+		await expect(
+			runGate({ steps: [{ type: 'email-capture' }], rejectEmail: true }),
+		).rejects.toThrow('MyPressKit rejected the email (429)');
 		await expect(
 			runGate({
 				steps: [{ type: 'instagram-follow' }],

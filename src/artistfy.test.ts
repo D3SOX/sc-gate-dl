@@ -1,10 +1,9 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import {
 	type ArtistfyApi,
 	type ArtistfyCheck,
 	type ArtistfyGate,
 	createArtistfyApi,
-	gateSlugFromUrl,
 	runArtistfySession,
 } from './artistfy';
 
@@ -12,7 +11,6 @@ import {
 const RECORDED_GATE: ArtistfyGate = {
 	track: {
 		id: '2d76fde9-a8fe-4d84-a273-073224ce4073',
-		title: 'Divasi - No Comment',
 		permalink: 'https://soundcloud.com/divasi/no-comment',
 	},
 	steps: [
@@ -55,7 +53,7 @@ function fakeApi(gate: ArtistfyGate, checks: ArtistfyCheck[]) {
 			calls.push(`session ${trackId}`);
 			return 'sid';
 		},
-		status: async () => ({ connected: true }),
+		isConnected: async () => true,
 		openStep: async (_sid, stepId) => {
 			calls.push(`open ${stepId}`);
 		},
@@ -77,25 +75,6 @@ function fakeApi(gate: ArtistfyGate, checks: ArtistfyCheck[]) {
 	};
 	return { api, calls };
 }
-
-describe('Artistfy gate URLs', () => {
-	test('extracts the slug from artistfy.io/gate/{slug}', () => {
-		expect(
-			gateSlugFromUrl('https://artistfy.io/gate/divasi-no-comment-frtas'),
-		).toBe('divasi-no-comment-frtas');
-		expect(gateSlugFromUrl('https://www.artistfy.io/gate/a.b_c-1/')).toBe(
-			'a.b_c-1',
-		);
-	});
-
-	test('rejects other pages and lookalike hosts', () => {
-		expect(gateSlugFromUrl('https://artistfy.io/gate/')).toBeNull();
-		expect(gateSlugFromUrl('https://artistfy.io/divasi')).toBeNull();
-		expect(
-			gateSlugFromUrl('https://artistfy.io.example.com/gate/x'),
-		).toBeNull();
-	});
-});
 
 describe('runArtistfySession', () => {
 	test('confirms email and link steps, then does only the SoundCloud steps Artistfy misses', async () => {
@@ -239,14 +218,9 @@ describe('runArtistfySession', () => {
 });
 
 describe('createArtistfyApi', () => {
-	const originalFetch = globalThis.fetch;
-	afterEach(() => {
-		globalThis.fetch = originalFetch;
-	});
-
 	function answer(responses: Record<string, [number, unknown]>) {
 		const bodies: unknown[] = [];
-		globalThis.fetch = (async (input, init) => {
+		spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
 			expect(String(input)).toBe('https://artistfy.io/api/gate.php');
 			expect(init?.method).toBe('POST');
 			const body = JSON.parse(String(init?.body)) as { action: string };
@@ -254,7 +228,7 @@ describe('createArtistfyApi', () => {
 			const response = responses[body.action];
 			if (!response) throw new Error(`Unexpected action ${body.action}`);
 			return Response.json(response[1], { status: response[0] });
-		}) as typeof fetch;
+		}) as typeof fetch);
 		return bodies;
 	}
 

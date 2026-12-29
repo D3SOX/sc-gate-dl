@@ -1,32 +1,22 @@
-import { Presets, SingleBar } from 'cli-progress';
-import type {
-	Browser,
-	CookieData,
-	HTTPRequest,
-	HTTPResponse,
-	Page,
-} from 'puppeteer';
 import {
-	BandcampGateDownloader,
-	type BandcampGateOptions,
-} from './bandcampGate';
-import { CancellableBrowserLaunch } from './browserLaunch';
-import { DirectDownloader } from './directDownload';
-import { progressBarStream } from './downloadStream';
-import { PhaseTimer } from './phaseTimer';
-import Selectors from './selectors';
+	type ElementHandle,
+	type HTTPRequest,
+	type HTTPResponse,
+	type Page,
+	TimeoutError,
+} from 'puppeteer-core';
+import type { BandcampGateOptions } from './bandcampGate';
+import { captureBrowserDownload } from './downloadStream';
+import { fillInputs, GateDownloader } from './gateDownloader';
+import * as Selectors from './selectors';
 import { visitSocialPopup } from './socialPopup';
-import { loadSoundcloudCookies } from './soundcloudAuth';
 import {
 	clickSoundcloudAllow,
 	findSoundcloudAuthorizePage,
-	isSoundcloudLoginPage,
+	isSoundcloudHost,
 	saveSoundcloudLogin,
-	signInToSoundcloud,
-	waitForSoundcloudLogin,
 } from './soundcloudLogin';
-import type { GateConfig, ProgressCallback } from './types';
-import { isBandcampUrl, resolveGateUrlOrFollow, timeout } from './utils';
+import { errorMessage, resolveGateUrlOrFollow } from './utils';
 
 /** Spotify follow step: honor-system open + confirm, like Instagram. */
 const GATERUSH_SPOTIFY_BUTTON = `${Selectors.GATERUSH_STEP} :is(.list-btn.svc-spotify, .btn-spotify[data-open])`;
@@ -46,48 +36,8 @@ const FOLLOW_STEPS = {
 	},
 } as const;
 
-export class GaterushDownloader {
-	private browser!: Browser;
-	private readonly browserLaunch = new CancellableBrowserLaunch();
-	private downloadFilename: string | null = null;
-	private config: GateConfig;
-	private progressCallback: ProgressCallback | null = null;
-	private cancelPendingDownloadWait: (() => void) | null = null;
-	private destinationDownloader:
-		| BandcampGateDownloader
-		| DirectDownloader
-		| null = null;
+export class GaterushDownloader extends GateDownloader {
 	private downloadOptions: BandcampGateOptions = {};
-
-	constructor(config: GateConfig) {
-		this.config = config;
-	}
-
-	setProgressCallback(callback: ProgressCallback): void {
-		this.progressCallback = callback;
-	}
-
-	private emitProgress(
-		stage: Parameters<ProgressCallback>[0],
-		message: string,
-		percent: number,
-		extra?: Parameters<ProgressCallback>[3],
-	): void {
-		this.progressCallback?.(stage, message, percent, extra);
-	}
-
-	async initialize() {
-		this.browser = await this.browserLaunch.launchConfigured(this.config);
-
-		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadSoundcloudCookies();
-		await browserContext.setCookie(...soundCloudCookies);
-	}
-
-	/** `signInCookies`: a session from `soundcloudSessionFromFirefox`. */
-	async prepareLogins(signInCookies?: CookieData[]) {
-		await signInToSoundcloud(this.browser, { signInCookies });
-	}
 
 	async downloadAudio(
 		url: string,
@@ -97,56 +47,44 @@ export class GaterushDownloader {
 		console.log('Navigating to GateRush gate...');
 		this.emitProgress('handling_gates', 'Navigating to GateRush gate...', 25);
 
-		const timer = new PhaseTimer('GateRush');
-		let outcome = 'stopped';
 		const page = await this.browser.newPage();
-		this.downloadFilename = null;
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
 			await this.declineAdCookies(page);
-			await timer.time('page load', async () => {
-				await page.goto(url, { waitUntil: 'domcontentloaded' });
-				await page.waitForFunction(
-					(selectors) =>
-						document.querySelector(selectors.GATERUSH_STEP) ||
-						document
-							.querySelector(selectors.GATERUSH_DOWNLOAD_BUTTON)
-							?.classList.contains('ready'),
-					{},
-					Selectors,
-				);
-			});
-
+			await page.goto(url, { waitUntil: 'domcontentloaded' });
 			while (true) {
 				const next = await page.waitForFunction(
 					(selectors) => {
-						const download = document.querySelector(
-							selectors.GATERUSH_DOWNLOAD_BUTTON,
-						);
+						const download = document.querySelector(selectors.download);
 						if (download?.classList.contains('ready')) return 'download';
-						const step = document.querySelector(selectors.GATERUSH_STEP);
+						const step = document.querySelector(selectors.step);
 						if (!step) return false;
 						const skip = step.querySelector('[data-skip]');
 						if (skip instanceof HTMLElement && skip.checkVisibility())
 							return 'skip';
-						if (step.querySelector(selectors.GATERUSH_EMAIL_INPUT))
-							return 'email';
-						if (document.querySelector(selectors.GATERUSH_SC_CONNECT))
+						if (step.querySelector(selectors.email)) return 'email';
+						if (document.querySelector(selectors.soundcloud))
 							return 'soundcloud';
-						if (document.querySelector(selectors.GATERUSH_IG_ACCOUNT_BUTTON))
-							return 'instagram';
+						if (document.querySelector(selectors.instagram)) return 'instagram';
 						if (document.querySelector(selectors.spotify)) return 'spotify';
 						return 'unsupported';
 					},
 					{ timeout: 60_000 },
-					{ ...Selectors, spotify: GATERUSH_SPOTIFY_BUTTON },
+					{
+						download: Selectors.GATERUSH_DOWNLOAD_BUTTON,
+						step: Selectors.GATERUSH_STEP,
+						email: Selectors.GATERUSH_EMAIL_INPUT,
+						soundcloud: Selectors.GATERUSH_SC_CONNECT,
+						instagram: Selectors.GATERUSH_IG_ACCOUNT_BUTTON,
+						spotify: GATERUSH_SPOTIFY_BUTTON,
+					},
 				);
 				const step = await next.jsonValue();
 				await next.dispose();
 				if (step === 'download') break;
 
 				if (step === 'skip') {
-					await timer.time('skip', () => this.skipStep(page));
+					await this.skipStep(page);
 				} else if (step === 'email') {
 					this.emitProgress(
 						'handling_gates',
@@ -156,7 +94,7 @@ export class GaterushDownloader {
 							currentGate: 'email',
 						},
 					);
-					await timer.time('email', () => this.handleEmail(page));
+					await this.handleEmail(page);
 				} else if (step === 'soundcloud') {
 					this.emitProgress(
 						'handling_gates',
@@ -164,9 +102,7 @@ export class GaterushDownloader {
 						45,
 						{ currentGate: 'sc' },
 					);
-					await timer.time('soundcloud', () =>
-						this.handleSoundcloudConnect(page),
-					);
+					await this.handleSoundcloudConnect(page);
 				} else if (step === 'instagram' || step === 'spotify') {
 					const { label, gate, percent } = FOLLOW_STEPS[step];
 					this.emitProgress(
@@ -175,7 +111,7 @@ export class GaterushDownloader {
 						percent,
 						{ currentGate: gate },
 					);
-					await timer.time(step, () => this.handleFollowStep(page, step));
+					await this.handleFollowStep(page, step);
 				} else {
 					const title = await page.$eval(
 						`${Selectors.GATERUSH_STEP} .step-title`,
@@ -185,20 +121,10 @@ export class GaterushDownloader {
 				}
 			}
 
-			await timer.time('download', () => this.handleDownload(page));
-			if (this.downloadFilename) outcome = 'finished';
-			return this.downloadFilename;
+			return await this.handleDownload(page);
 		} finally {
-			console.log(timer.summary(outcome));
 			await page.close().catch(() => {});
 		}
-	}
-
-	async close() {
-		this.cancelPendingDownloadWait?.();
-		this.cancelPendingDownloadWait = null;
-		await this.destinationDownloader?.close();
-		await this.browserLaunch.close();
 	}
 
 	/** The gate owner allowed skipping this step; the server does not require it. */
@@ -209,16 +135,24 @@ export class GaterushDownloader {
 			await page.$eval(Selectors.GATERUSH_SKIP_BUTTON, (button) =>
 				(button as HTMLButtonElement).click(),
 			);
-			await page.waitForFunction(
-				(element) =>
-					!element.isConnected ||
-					element.getAttribute('data-state') !== 'current',
-				{ timeout: 10_000 },
-				step,
-			);
+			await this.stepClosed(page, step, 10_000);
 		} finally {
 			await step.dispose();
 		}
+	}
+
+	private stepClosed(
+		page: Page,
+		step: ElementHandle<Element>,
+		timeoutMs: number,
+	) {
+		return page.waitForFunction(
+			(element) =>
+				!element.isConnected ||
+				element.getAttribute('data-state') !== 'current',
+			{ timeout: timeoutMs },
+			step,
+		);
 	}
 
 	/**
@@ -236,24 +170,6 @@ export class GaterushDownloader {
 	}
 
 	private async handleEmail(page: Page) {
-		const fillInput = async (selector: string, value: string) => {
-			await page.evaluate(
-				(sel, val) => {
-					const el = document.querySelector<HTMLInputElement>(sel);
-					if (!el) return;
-					const setter = Object.getOwnPropertyDescriptor(
-						window.HTMLInputElement.prototype,
-						'value',
-					)?.set;
-					setter?.call(el, val);
-					el.dispatchEvent(new Event('input', { bubbles: true }));
-					el.dispatchEvent(new Event('change', { bubbles: true }));
-				},
-				selector,
-				value,
-			);
-		};
-
 		const nameInput = await page.$(Selectors.GATERUSH_NAME_INPUT);
 		if (nameInput) {
 			if (!this.config.name) {
@@ -261,18 +177,23 @@ export class GaterushDownloader {
 					'This GateRush gate requires a name. Set GATE_NAME in your .env file.',
 				);
 			}
-			await fillInput(Selectors.GATERUSH_NAME_INPUT, this.config.name);
+			await page.evaluate(
+				fillInputs,
+				Selectors.GATERUSH_NAME_INPUT,
+				this.config.name,
+			);
 		}
 
-		const emailInput = await page.$(Selectors.GATERUSH_EMAIL_INPUT);
-		if (emailInput) {
-			if (!this.config.email) {
-				throw new Error(
-					'This GateRush gate requires an email. Set GATE_EMAIL in your .env file.',
-				);
-			}
-			await fillInput(Selectors.GATERUSH_EMAIL_INPUT, this.config.email);
+		if (!this.config.email) {
+			throw new Error(
+				'This GateRush gate requires an email. Set GATE_EMAIL in your .env file.',
+			);
 		}
+		await page.evaluate(
+			fillInputs,
+			Selectors.GATERUSH_EMAIL_INPUT,
+			this.config.email,
+		);
 
 		// Humanized pointer clicks can miss this button on the redesigned layout.
 		await page.$eval(Selectors.GATERUSH_EMAIL_SUBMIT, (button) =>
@@ -289,16 +210,9 @@ export class GaterushDownloader {
 			Selectors.GATERUSH_EMAIL_SUBMIT,
 		);
 
-		const failed = await page.evaluate(
-			(selector) => !!document.querySelector(selector),
-			Selectors.GATERUSH_EMAIL_SUBMIT,
-		);
-		if (failed) {
+		if (await page.$(Selectors.GATERUSH_EMAIL_SUBMIT)) {
 			throw new Error('GateRush email step did not complete');
 		}
-		await page.waitForSelector(Selectors.GATERUSH_EMAIL_INPUT, {
-			hidden: true,
-		});
 	}
 
 	private async handleSoundcloudConnect(page: Page) {
@@ -310,21 +224,11 @@ export class GaterushDownloader {
 				);
 			}
 			await page.evaluate(
-				(selector, value) => {
-					const el = document.querySelector<HTMLInputElement>(selector);
-					if (!el) return;
-					const setter = Object.getOwnPropertyDescriptor(
-						window.HTMLInputElement.prototype,
-						'value',
-					)?.set;
-					setter?.call(el, value);
-					el.dispatchEvent(new Event('input', { bubbles: true }));
-					el.dispatchEvent(new Event('change', { bubbles: true }));
-				},
+				fillInputs,
 				Selectors.GATERUSH_COMMENT_INPUT,
 				this.config.comment,
 			);
-			await timeout(200);
+			await this.wait(200);
 		}
 
 		await page.waitForFunction(
@@ -342,17 +246,6 @@ export class GaterushDownloader {
 		}, Selectors.GATERUSH_SC_CONNECT);
 
 		await this.completeSoundcloudOauth(page);
-
-		if (!page.url().includes('gaterush.me')) {
-			throw new Error(
-				'GateRush redirected this tab for SoundCloud OAuth (popup blocked). Re-run with popups allowed or non-headless.',
-			);
-		}
-
-		await page.waitForSelector(Selectors.GATERUSH_SC_CONNECT, {
-			hidden: true,
-			timeout: 90_000,
-		});
 	}
 
 	/**
@@ -362,7 +255,6 @@ export class GaterushDownloader {
 	private async completeSoundcloudOauth(gatePage: Page) {
 		const startedAt = Date.now();
 		let deadline = Date.now() + 120_000;
-		let lastLog = 0;
 		let lastAllowAt = 0;
 		let retryAfterLogin = false;
 		let retriedAfterLogin = false;
@@ -370,12 +262,12 @@ export class GaterushDownloader {
 		while (Date.now() < deadline) {
 			if (!gatePage.isClosed()) {
 				const gateDone = await gatePage
-					.evaluate((selectors) => {
-						const steps = document.querySelector('#stepStage .step-row');
-						return (
-							!!steps && !document.querySelector(selectors.GATERUSH_SC_CONNECT)
-						);
-					}, Selectors)
+					.evaluate(
+						(connect) =>
+							!!document.querySelector('#stepStage .step-row') &&
+							!document.querySelector(connect),
+						Selectors.GATERUSH_SC_CONNECT,
+					)
 					.catch(() => false);
 				if (gateDone) {
 					await saveSoundcloudLogin(gatePage.browserContext());
@@ -385,21 +277,7 @@ export class GaterushDownloader {
 			}
 
 			for (const candidate of await this.browser.pages(true)) {
-				if (!(await isSoundcloudLoginPage(candidate))) continue;
-				await waitForSoundcloudLogin(candidate, {
-					interactive: this.config.browserMode === 'headed',
-					onWaiting: () =>
-						this.emitProgress(
-							'handling_gates',
-							'Log in to SoundCloud in the browser to continue...',
-							50,
-							{
-								currentGate: 'soundcloud',
-								browserActive: true,
-								requiresAttention: true,
-							},
-						),
-				});
+				if (!(await this.waitForSoundcloudLogin(candidate))) continue;
 				// GateRush stops watching its popup after 60 seconds, even while
 				// the user is still signing in. Finish that popup before retrying.
 				retryAfterLogin =
@@ -408,9 +286,7 @@ export class GaterushDownloader {
 				break;
 			}
 
-			// Retry Allow if the form is still up after a previous attempt. The
-			// loop polls every 400ms; the 4s guard keeps a slow redirect from
-			// getting a second click.
+			// Retry Allow only when the form is still up a while later.
 			if (lastAllowAt === 0 || Date.now() - lastAllowAt > 4_000) {
 				const authorizePage = await findSoundcloudAuthorizePage(this.browser);
 				if (authorizePage && (await clickSoundcloudAllow(authorizePage))) {
@@ -421,14 +297,13 @@ export class GaterushDownloader {
 			}
 
 			if (retryAfterLogin) {
-				const oauthOpen = (await this.browser.pages(true)).some((candidate) => {
-					if (candidate.isClosed() || candidate === gatePage) return false;
-					const url = new URL(candidate.url());
-					return (
-						url.hostname === 'secure.soundcloud.com' ||
-						url.pathname === '/callback/soundcloud'
-					);
-				});
+				const oauthOpen = (await this.browser.pages(true)).some(
+					(candidate) =>
+						!candidate.isClosed() &&
+						candidate !== gatePage &&
+						(isSoundcloudHost(candidate.url()) ||
+							candidate.url().includes('/callback/soundcloud')),
+				);
 				if (!oauthOpen) {
 					const retried = await gatePage.$$eval(
 						Selectors.GATERUSH_SC_CONNECT,
@@ -449,19 +324,15 @@ export class GaterushDownloader {
 				}
 			}
 
-			if (Date.now() - lastLog > 5_000) {
-				const urls = (await this.browser.pages(true)).map((p) =>
-					p.isClosed() ? '(closed)' : p.url(),
-				);
-				console.log('GateRush OAuth waiting…', urls.join(' | '));
-				lastLog = Date.now();
-			}
-
-			await timeout(400);
+			await this.wait(400);
 		}
 
+		// Their query strings can hold OAuth codes.
+		const tabs = (await this.browser.pages(true)).map(
+			(tab) => tab.url().split(/[?#]/)[0],
+		);
 		throw new Error(
-			'Timed out waiting for SoundCloud OAuth Allow / GateRush callback.',
+			`Timed out waiting for SoundCloud OAuth Allow / GateRush callback. Open tabs: ${tabs.join(', ')}`,
 		);
 	}
 
@@ -530,13 +401,7 @@ export class GaterushDownloader {
 			}
 			if (!needsAttention) {
 				try {
-					await page.waitForFunction(
-						(element) =>
-							!element.isConnected ||
-							element.getAttribute('data-state') !== 'current',
-						{ timeout: 5_000 },
-						step,
-					);
+					await this.stepClosed(page, step, 5_000);
 				} catch {
 					needsAttention = true;
 				}
@@ -551,13 +416,13 @@ export class GaterushDownloader {
 				);
 			}
 			// Wait for this step, even when the next step reuses the same selectors.
-			await page.waitForFunction(
-				(element) =>
-					!element.isConnected ||
-					element.getAttribute('data-state') !== 'current',
-				{ timeout: 120_000 },
-				step,
-			);
+			await this.stepClosed(page, step, 120_000).catch((cause) => {
+				if (!(cause instanceof TimeoutError)) throw cause;
+				throw new Error(
+					`Complete the ${label} step in the remote browser, then retry the gate download.`,
+					{ cause },
+				);
+			});
 			this.emitProgress(
 				'handling_gates',
 				`GateRush ${label} step completed.`,
@@ -568,17 +433,12 @@ export class GaterushDownloader {
 					requiresAttention: false,
 				},
 			);
-		} catch (cause) {
-			throw new Error(
-				`Complete the ${label} step in the remote browser, then retry the gate download.`,
-				{ cause },
-			);
 		} finally {
 			await step.dispose();
 		}
 	}
 
-	private async handleDownload(page: Page) {
+	private async handleDownload(page: Page): Promise<string> {
 		this.emitProgress('handling_gates', 'Preparing GateRush download...', 75);
 
 		const reward = await page.evaluate(() => {
@@ -590,118 +450,15 @@ export class GaterushDownloader {
 		if (reward.isLink) {
 			const destination = await this.readRewardLink(page, reward.slug);
 			console.log(`GateRush link reward: ${destination}`);
-			await this.downloadRewardLink(page, destination);
-			return;
+			return this.downloadRewardLink(page, destination);
 		}
 
-		const client = await page.createCDPSession();
-		await client.send('Browser.setDownloadBehavior', {
-			behavior: 'allow',
-			downloadPath: './downloads',
-			eventsEnabled: true,
+		return captureBrowserDownload(page, {
+			label: 'GateRush',
+			click: () => page.click(Selectors.GATERUSH_DOWNLOAD_BUTTON),
+			signal: this.signal,
+			onProgress: this.progressCallback,
 		});
-
-		let downloadGuid: string | null = null;
-		let downloadCompleteResolve: (value: string) => void;
-		let downloadCompleteReject: (reason: Error) => void;
-		const downloadCompletePromise = new Promise<string>((resolve, reject) => {
-			downloadCompleteResolve = resolve;
-			downloadCompleteReject = reject;
-		});
-		const cancelPendingDownloadWait = () => {
-			downloadCompleteReject(new Error('Download was canceled'));
-		};
-		this.cancelPendingDownloadWait = cancelPendingDownloadWait;
-		const downloadTimer = setTimeout(
-			() =>
-				downloadCompleteReject(
-					new Error('GateRush download did not complete in time'),
-				),
-			10 * 60_000,
-		);
-
-		const pBar = new SingleBar(
-			{
-				format:
-					'{prefix} {bar} {percentage}% | {current_mb}/{total_mb} MB | ETA: {eta_formatted}',
-				hideCursor: true,
-				stream: progressBarStream(),
-			},
-			{
-				barCompleteChar: '█',
-				barIncompleteChar: '░',
-				format: Presets.shades_classic.format,
-			},
-		);
-
-		client.on('Browser.downloadWillBegin', (event) => {
-			downloadGuid = event.guid;
-			this.downloadFilename = event.suggestedFilename;
-			console.log('Download started:', this.downloadFilename);
-			this.emitProgress(
-				'downloading',
-				`Downloading ${this.downloadFilename}...`,
-				0,
-			);
-		});
-
-		client.on('Browser.downloadProgress', (event) => {
-			if (event.guid !== downloadGuid || !this.downloadFilename) return;
-			if (event.state === 'completed') {
-				pBar.stop();
-				console.log('Download completed');
-				this.emitProgress('downloading', 'Download complete', 100);
-				downloadCompleteResolve(this.downloadFilename);
-			} else if (event.state === 'inProgress') {
-				const { receivedBytes, totalBytes } = event;
-				if (pBar.isActive) {
-					pBar.update(receivedBytes, {
-						total_mb: Number((totalBytes / 1024 / 1024).toFixed(2)),
-						current_mb: Number((receivedBytes / 1024 / 1024).toFixed(2)),
-					});
-				} else {
-					pBar.start(totalBytes, receivedBytes, { prefix: 'Downloading' });
-				}
-				this.emitProgress(
-					'downloading',
-					`Downloading... ${(receivedBytes / 1024 / 1024).toFixed(1)} / ${(totalBytes / 1024 / 1024).toFixed(1)} MB`,
-					0,
-					{ downloadBytes: receivedBytes, totalBytes },
-				);
-			} else if (event.state === 'canceled') {
-				pBar.stop();
-				downloadCompleteReject(new Error('Download was canceled'));
-			}
-		});
-
-		const clickDownload = async () => {
-			await page.click(Selectors.GATERUSH_DOWNLOAD_BUTTON);
-		};
-
-		const retryTimer = setTimeout(async () => {
-			if (!downloadGuid) {
-				console.log(
-					'Download not started after 10 seconds, clicking button again...',
-				);
-				try {
-					await clickDownload();
-				} catch {
-					// ignore retry errors
-				}
-			}
-		}, 10_000);
-
-		try {
-			await Promise.all([clickDownload(), downloadCompletePromise]);
-		} finally {
-			if (this.cancelPendingDownloadWait === cancelPendingDownloadWait) {
-				this.cancelPendingDownloadWait = null;
-			}
-			clearTimeout(downloadTimer);
-			clearTimeout(retryTimer);
-			pBar.stop();
-			await client.detach().catch(() => {});
-		}
 	}
 
 	/**
@@ -742,12 +499,14 @@ export class GaterushDownloader {
 					),
 				);
 		};
+		const onAbort = () => rejectLink(this.signal.reason);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			timer = setTimeout(
 				() => rejectLink(new Error('GateRush did not open the link reward.')),
 				30_000,
 			);
+			this.signal.addEventListener('abort', onAbort);
 			await page.setRequestInterception(true);
 			page.on('request', onRequest);
 			page.on('response', onResponse);
@@ -761,6 +520,7 @@ export class GaterushDownloader {
 			return destination;
 		} finally {
 			clearTimeout(timer);
+			this.signal.removeEventListener('abort', onAbort);
 			page.off('request', onRequest);
 			page.off('response', onResponse);
 			await page.setRequestInterception(false).catch(() => {});
@@ -768,51 +528,31 @@ export class GaterushDownloader {
 	}
 
 	/** Hand the unlocked link to the Bandcamp or direct-file downloader. */
-	private async downloadRewardLink(page: Page, destination: string) {
-		let target = destination;
-		let recognized = isBandcampUrl(target);
-		if (!recognized) {
-			const resolved = await resolveGateUrlOrFollow(target);
-			if (
-				resolved?.provider === 'bandcamp' ||
-				resolved?.provider === 'direct'
-			) {
-				target = resolved.url;
-				recognized = true;
-			} else if (resolved) {
-				throw new Error(
-					`GateRush unlocked a ${resolved.provider} link: ${resolved.url}. Download it from that URL instead.`,
-				);
-			}
-		}
-
-		if (isBandcampUrl(target)) {
-			const bandcamp = new BandcampGateDownloader(
+	private async downloadRewardLink(
+		page: Page,
+		destination: string,
+	): Promise<string> {
+		const resolved = await resolveGateUrlOrFollow(destination).catch(
+			() => null,
+		);
+		if (resolved?.provider === 'bandcamp') {
+			return this.downloadFromBandcamp(
 				page,
-				this.progressCallback ?? undefined,
-				this.config.browserMode === 'headed',
+				resolved.url,
+				this.downloadOptions,
 			);
-			this.destinationDownloader = bandcamp;
-			const result = await bandcamp.downloadAudio(target, this.downloadOptions);
-			this.downloadFilename = result.filename;
-			return;
+		}
+		if (resolved && resolved.provider !== 'direct') {
+			throw new Error(
+				`GateRush unlocked a ${resolved.provider} link: ${resolved.url}. Download it from that URL instead.`,
+			);
 		}
 
 		await page.goto('about:blank');
-		const direct = new DirectDownloader();
-		this.destinationDownloader = direct;
-		if (this.progressCallback)
-			direct.setProgressCallback((stage, message, percent, extra) =>
-				this.progressCallback?.(stage, message, percent, {
-					...extra,
-					browserless: false,
-				}),
-			);
 		try {
-			this.downloadFilename = await direct.downloadAudio(target);
+			return await this.downloadFile(resolved?.url ?? destination);
 		} catch (cause) {
-			if (recognized || (cause instanceof Error && cause.name === 'AbortError'))
-				throw cause;
+			if (resolved || !/returned HTML/.test(errorMessage(cause))) throw cause;
 			// e.g. a Laylo drop, which texts the file to fans who RSVP by phone.
 			throw new Error(
 				`GateRush unlocked ${destination}, which is neither a direct download nor a supported source. Open it in a browser to get the file.`,

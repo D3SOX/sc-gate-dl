@@ -4,7 +4,6 @@ import {
 	findFileLinkInText,
 	findMediafireDirectUrl,
 	pumpyoursoundFastPages,
-	pumpyoursoundMarkCompleteSelector,
 	resolvePumpyoursoundFileLink,
 } from './pumpyoursound';
 
@@ -15,36 +14,6 @@ describe('pumpyoursoundFastPages', () => {
 		for (const off of ['false', '0', 'no', 'OFF', ' false ']) {
 			expect(pumpyoursoundFastPages({ SC_GATE_DL_PYS_FAST: off })).toBeFalse();
 		}
-	});
-});
-
-describe('pumpyoursoundMarkCompleteSelector', () => {
-	const select = (kind: string, slot: string | null) =>
-		pumpyoursoundMarkCompleteSelector({ kind, slot, done: false });
-
-	test('tells the Facebook like and share steps apart by their list item', () => {
-		expect(select('facebook', 'facebook_follow')).toContain(
-			':not([href*="type=share"])',
-		);
-		expect(select('facebook', 'facebook_follow')).toContain(
-			'/auth/facebook-like/',
-		);
-		expect(select('facebook', 'facebook_share')).toContain(
-			'[href*="type=share"]',
-		);
-	});
-
-	test('maps the other honor-system steps by kind', () => {
-		expect(select('instagram', 'instagram_follow')).toContain(
-			'/auth/instagram-follow/',
-		);
-		expect(select('youtube', null)).toContain('/auth/youtube-follow/');
-	});
-
-	test('has no control for unknown or unplaced steps', () => {
-		expect(select('facebook', null)).toBeNull();
-		expect(select('twitter', 'twitter_follow')).toBeNull();
-		expect(select('facebook', 'constructor')).toBeNull();
 	});
 });
 

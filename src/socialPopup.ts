@@ -1,4 +1,4 @@
-import type { ElementHandle, Page } from 'puppeteer';
+import type { ElementHandle, Page } from 'puppeteer-core';
 
 /** Visit the popup from this action without matching unrelated tabs by URL. */
 export async function visitSocialPopup(

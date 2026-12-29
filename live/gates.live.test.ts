@@ -276,7 +276,7 @@ describe.skipIf(!process.env.LIVE_TESTS)('live', () => {
 	afterAll(async () => {
 		if (!browserGatesRan || !config?.cleanupSoundCloudAccount) return;
 		soundcloudClient ??= new SoundcloudClient();
-		const result = await soundcloudClient.cleanup(false);
+		const result = await soundcloudClient.cleanup();
 		console.log('SoundCloud cleanup:', result);
 	}, TIMEOUT_MS);
 });

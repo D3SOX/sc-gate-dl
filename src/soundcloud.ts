@@ -1,4 +1,3 @@
-import { confirm } from '@inquirer/prompts';
 import Soundcloud, {
 	type SoundcloudPlaylist,
 	type SoundcloudTrack,
@@ -7,17 +6,27 @@ import Soundcloud, {
 } from 'soundcloud.ts';
 import { chromeCurl } from './chromeCurl';
 import { PROVIDER_LABELS } from './gateProviders';
+import { apiProxy, fetchProxy } from './proxy';
 import {
 	checkSoundcloudAccess,
 	envSoundcloudTokenRefresher,
 	type SoundcloudTokenRefresher,
 } from './soundcloudAuth';
-import { SoundcloudReadQueue } from './soundcloudReadQueue';
 import {
+	SoundcloudRateLimitError,
+	type SoundcloudReadOptions,
+	SoundcloudReadQueue,
+} from './soundcloudReadQueue';
+import type { CleanupResult, SoundcloudLoginState } from './types';
+import {
+	errorMessage,
 	extractAndResolveGateUrl,
 	extractCaptchaDeliveryUrl,
 	loadCookies,
 } from './utils';
+
+/** Shared, so a rate limit also slows down the clients that gates create. */
+const sharedReadQueue = new SoundcloudReadQueue();
 
 const MAX_ARTWORK_BYTES = 20 * 1024 * 1024;
 
@@ -42,9 +51,6 @@ interface ManagedAccountExport {
 	repostedPlaylists: SoundcloudPlaylist[];
 }
 
-export type SoundcloudLoginState =
-	'valid' | 'missing' | 'invalid' | 'unverifiable';
-
 /** True when `.env` holds enough for a SoundCloud login. */
 export function hasSoundcloudLogin(): boolean {
 	const env = process.env;
@@ -53,47 +59,191 @@ export function hasSoundcloudLogin(): boolean {
 	);
 }
 
-/** One line for a failed cleanup item, instead of a stack trace dump. */
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
-/** soundcloud.ts reports an HTTP error as "Status code <n>". */
-function isNotFound(error: unknown): boolean {
-	return error instanceof Error && /^Status code 404$/.test(error.message);
-}
-
 type MutateMethod = 'PUT' | 'POST' | 'DELETE';
 
-/** An id collection lists plain ids or objects with one. */
-function idOf(entry: number | { id?: number | string } | null | undefined) {
-	return typeof entry === 'number' ? entry : Number(entry?.id);
+interface Answer {
+	/** 0 when no answer came; `body` then says why. */
+	status: number;
+	body: string;
 }
 
-/** Why SoundCloud refused a write that was already sent the way Chrome sends it. */
-function refusedError(status: number, body: string): Error {
+const isOk = (status: number) => status >= 200 && status < 300;
+
+const GRAPHQL_URL = 'https://graph.soundcloud.com/graphql';
+/** What SoundCloud's web player sends for its Repost button. */
+const REPOST_MUTATION = `mutation RepostTrack($trackUrn: ID!) {
+  repostTrack(trackRepost: {urn: $trackUrn}) {
+    __typename
+    ... on Repost {
+      caption
+    }
+    ... on TrackRepostFailedError {
+      errorMessage
+    }
+    ... on TrackRepostCaptionFailedError {
+      errorMessage
+    }
+  }
+}`;
+
+let warnedAboutCookies = false;
+
+/** The saved cookies a browser would send to `url`, as headers. */
+async function cookieHeaders(url: string): Promise<Record<string, string>> {
+	const host = new URL(url).hostname;
+	try {
+		const cookies = (await loadCookies('soundcloud-cookies.json')).filter(
+			({ domain = '', expires }) =>
+				(!expires || expires > Date.now() / 1000) &&
+				(domain.startsWith('.')
+					? `.${host}`.endsWith(domain)
+					: host === domain),
+		);
+		if (cookies.length === 0) return {};
+		const datadome = cookies.find((cookie) => cookie.name === 'datadome');
+		return {
+			Cookie: cookies.map(({ name, value }) => `${name}=${value}`).join('; '),
+			...(datadome && { 'x-datadome-clientid': datadome.value }),
+		};
+	} catch (error) {
+		if (!warnedAboutCookies) {
+			console.warn(`Ignoring soundcloud-cookies.json: ${errorMessage(error)}`);
+		}
+		warnedAboutCookies = true;
+		return {};
+	}
+}
+
+async function sendWithBun(
+	method: MutateMethod,
+	url: string,
+	headers: Record<string, string>,
+	json?: unknown,
+	proxy?: string,
+): Promise<Answer> {
+	const response = await fetch(url, {
+		method,
+		headers: {
+			...headers,
+			...(json === undefined ? {} : { 'Content-Type': 'application/json' }),
+		},
+		body: json === undefined ? undefined : JSON.stringify(json),
+		signal: AbortSignal.timeout(30_000),
+		proxy,
+	});
+	return {
+		status: response.status,
+		body: await response.text().catch(() => ''),
+	};
+}
+
+/**
+ * Sends a refused write again the way Chrome does: with curl-impersonate, the
+ * saved cookies and the configured proxy. Without curl-impersonate only a
+ * proxy makes a second try worth it, so the answer is null without both.
+ */
+async function sendWithChrome(
+	method: MutateMethod,
+	url: string,
+	headers: Record<string, string>,
+	json?: unknown,
+): Promise<Answer | null> {
+	const curl = await chromeCurl();
+	if (!curl) {
+		const proxy = fetchProxy();
+		return proxy ? sendWithBun(method, url, headers, json, proxy) : null;
+	}
+	const option = (name: string, value: string) =>
+		`${name} = "${value.replace(/[\\"]/g, '\\$&')}"`;
+	// curl-impersonate sends the User-Agent that fits its TLS fingerprint.
+	const { 'User-Agent': _, ...ownHeaders } = headers;
+	const allHeaders = { ...ownHeaders, ...(await cookieHeaders(url)) };
+	const proxy = apiProxy();
+	// Tokens, cookies and the proxy's password stay out of argv, which `ps` shows.
+	const config = [
+		option('url', url),
+		...Object.entries(allHeaders).map(([name, value]) =>
+			option('header', `${name}: ${value}`),
+		),
+		...(proxy ? [option('proxy', proxy)] : []),
+		...(json === undefined
+			? []
+			: [
+					option('header', 'Content-Type: application/json'),
+					option('data-binary', JSON.stringify(json)),
+				]),
+	];
+	const curlProcess = Bun.spawn(
+		[
+			...curl,
+			'--max-time',
+			'30',
+			'-sS',
+			'-w',
+			'\n__STATUS__:%{http_code}',
+			'-X',
+			method,
+			'--config',
+			'-',
+		],
+		{
+			stdin: new Response(`${config.join('\n')}\n`),
+			stdout: 'pipe',
+			stderr: 'pipe',
+		},
+	);
+	const [stdout, stderr] = await Promise.all([
+		new Response(curlProcess.stdout).text(),
+		new Response(curlProcess.stderr).text(),
+		curlProcess.exited,
+	]);
+	const status = Number(/__STATUS__:(\d+)\s*$/.exec(stdout)?.[1] ?? 0);
+	const body = stdout.replace(/\n__STATUS__:\d+\s*$/, '');
+	return { status, body: status ? body : `${body}\n${stderr}`.trim() };
+}
+
+/** Why SoundCloud refused a write, also the way Chrome sends it. */
+async function refusedError({ status, body }: Answer): Promise<Error> {
 	const blocked =
 		!!extractCaptchaDeliveryUrl(body) || /you have been blocked/i.test(body);
+	if (blocked) {
+		return new Error(
+			`SoundCloud's bot protection (DataDome) refused it (HTTP ${status}). ${
+				(await chromeCurl())
+					? 'Set SC_API_PROXY or CLOAKBROWSER_PROXY to a residential proxy and retry.'
+					: 'Install curl-impersonate and retry.'
+			}`,
+		);
+	}
 	return new Error(
-		blocked
-			? `SoundCloud's bot protection (DataDome) refused it (HTTP ${status}). Set SC_API_PROXY or CLOAKBROWSER_PROXY to a residential proxy and retry.`
-			: status
-				? `SoundCloud refused it (HTTP ${status})`
-				: `SoundCloud did not answer: ${body.slice(0, 200) || 'curl failed'}`,
+		status
+			? `SoundCloud refused it (HTTP ${status})`
+			: `SoundCloud did not answer: ${body.slice(0, 200) || 'curl failed'}`,
 	);
 }
 
-/** What an account cleanup did, and how many items SoundCloud refused. */
-export interface CleanupResult {
-	unfollowed: number;
-	unliked: number;
-	deletedComments: number;
-	deletedReposts: number;
-	failed: number;
-	/** Why the first refused item failed. */
-	firstError: string | null;
-	/** One track's cleanup could not tell whom its gate followed, so it unfollowed nobody. */
-	unfollowsSkipped?: boolean;
+/** Why a GraphQL answer is not a saved repost; null when it is one. */
+function repostRefusal({ status, body }: Answer): string | null {
+	if (!status) return body.slice(0, 200) || 'no answer';
+	if (!isOk(status)) return `HTTP ${status}`;
+	try {
+		const { data, errors } = JSON.parse(body) as {
+			data?: {
+				repostTrack?: { __typename?: string; errorMessage?: string };
+			};
+			errors?: { message?: string }[];
+		};
+		const result = data?.repostTrack;
+		if (result?.__typename === 'Repost') return null;
+		return (
+			result?.errorMessage ||
+			errors?.[0]?.message ||
+			result?.__typename ||
+			'unexpected answer'
+		);
+	} catch {
+		return 'unreadable answer';
+	}
 }
 
 /** Users an account follows, or that a gate made it follow. */
@@ -111,7 +261,7 @@ export class SoundcloudClient {
 	private readonly envLogin: boolean;
 
 	constructor(options?: SoundcloudClientOptions) {
-		this.readQueue = options?.readQueue ?? new SoundcloudReadQueue();
+		this.readQueue = options?.readQueue ?? sharedReadQueue;
 		const credentials = options?.credentials;
 		const clientId = credentials?.clientId ?? process.env.SC_CLIENT_ID;
 		const oauthToken = credentials
@@ -157,66 +307,31 @@ export class SoundcloudClient {
 		if (this.envLogin) process.env.SC_OAUTH_TOKEN = token;
 	}
 
-	/**
-	 * Chrome-TLS curl with argv + optional stdin; never throws on non-zero exit.
-	 * Like the Bun fallback, it gives up after 30 s instead of waiting forever.
-	 */
-	private async runCurl(
-		curlCommand: string[],
-		args: string[],
-		stdin?: string,
-	): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-		const proc = Bun.spawn([...curlCommand, '--max-time', '30', ...args], {
-			stdin: stdin !== undefined ? new Response(stdin) : 'ignore',
-			stdout: 'pipe',
-			stderr: 'pipe',
-		});
-		const [stdout, stderr, exitCode] = await Promise.all([
-			new Response(proc.stdout).text(),
-			new Response(proc.stderr).text(),
-			proc.exited,
-		]);
-		return { stdout, stderr, exitCode };
-	}
-
-	/** Parse curl `-w __STATUS__:%{http_code}` from stdout only (stderr must not break the marker). */
-	private parseCurlHttpOutput(result: { stdout: string; stderr: string }): {
-		status: number;
-		body: string;
-	} {
-		const statusMatch = result.stdout.match(/__STATUS__:(\d+)\s*$/);
-		const status = statusMatch ? Number(statusMatch[1]) : 0;
-		let body = result.stdout.replace(/\n__STATUS__:\d+\s*$/, '');
-		if (status === 0 && result.stderr.trim()) {
-			body = `${body}\n${result.stderr}`.trim();
-		}
-		return { status, body };
-	}
-
-	async getTrack(url: string, onRateLimit?: (milliseconds: number) => void) {
+	async getTrack(url: string, options?: SoundcloudReadOptions) {
 		await this.refreshLogin();
-		return this.readQueue.run(
-			() => this.soundcloud.tracks.get(url),
-			onRateLimit,
-		);
+		return this.readQueue.run(() => this.soundcloud.tracks.get(url), options);
 	}
 
 	/** A playlist or album, with the details of every track it lists. */
-	async getPlaylist(url: string) {
+	async getPlaylist(url: string | number, options?: SoundcloudReadOptions) {
 		await this.refreshLogin();
-		return this.readQueue.run(() => this.soundcloud.playlists.get(url));
+		return this.readQueue.run(
+			() => this.soundcloud.playlists.get(url),
+			options,
+		);
 	}
 
 	/**
 	 * Search is public, so it sends only the client ID. SoundCloud rejects the
-	 * whole request with 401 when the account token has expired.
+	 * whole request with 401 when the account token has expired. Someone waits
+	 * for the results, so a rate limit fails at once.
 	 */
 	async searchTracks(
 		query: string,
 		limit: number,
 		offset: number,
 	): Promise<SoundcloudTrackSearch> {
-		return this.readQueue.run(async () => {
+		const search = async () => {
 			const params = new URLSearchParams({
 				q: query,
 				limit: String(limit),
@@ -230,500 +345,143 @@ export class SoundcloudClient {
 			);
 			if (!response.ok) throw new Error(`Status code ${response.status}`);
 			return (await response.json()) as SoundcloudTrackSearch;
-		});
+		};
+		return this.readQueue.run(search, { failFast: true });
 	}
 
-	/**
-	 * True if this track is already in the account's reposts (GET, not DataDome PUT).
-	 */
+	/** True if this track is already in the account's reposts. */
 	async isTrackReposted(trackUrlOrId: string): Promise<boolean> {
-		const track = await this.getTrack(trackUrlOrId);
-		const trackId = Number(track.id);
 		try {
-			const reposts = await this.paginateCollection<
-				number | { id?: number | string }
-			>('me/track_reposts/ids', { limit: 200, offset: 0 });
-			return reposts.some((entry) => {
-				const id = typeof entry === 'number' ? entry : Number(entry?.id);
-				return id === trackId;
-			});
+			const { id } = await this.getTrack(trackUrlOrId, { failFast: true });
+			const reposts = await this.paginateCollection<number>(
+				'me/track_reposts/ids',
+			);
+			return reposts.includes(Number(id));
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
 			console.warn(
-				`SoundCloud isTrackReposted check failed for ${trackId}: ${message.slice(0, 160)}`,
+				`Could not check the SoundCloud repost of ${trackUrlOrId}: ${errorMessage(error).slice(0, 160)}`,
 			);
 			throw error;
 		}
 	}
 
 	/**
-	 * Webi/MUI SoundCloud uses GraphQL `RepostTrack` (not classic PUT
-	 * me/track_reposts). Prefer that; fall back to PUT + Chrome-TLS curl.
+	 * Reposts the track, as SoundCloud's web player does it (GraphQL) and over
+	 * the v2 API when that is refused.
 	 */
-	async repostTrack(trackUrlOrId: string): Promise<SoundcloudTrack> {
+	async repostTrack(trackUrlOrId: string): Promise<void> {
 		const track = await this.getTrack(trackUrlOrId);
-
-		const gql = await this.repostTrackViaGraphql(track);
-		if (gql.ok) return track;
-
-		// Bun/fetch GraphQL is often DataDome 403; retry with Chrome TLS.
-		if (gql.status === 403 || /captcha-delivery/i.test(gql.body)) {
-			const chromeGql = await this.chromeTlsGraphqlRepost(track);
-			if (chromeGql.ok) return track;
-			gql.status = chromeGql.status;
-			gql.reason = chromeGql.reason;
-			gql.body = chromeGql.body;
-		}
-
-		const endpoint = `me/track_reposts/${track.id}`;
-		try {
-			await this.soundcloud.api.putV2(endpoint);
-			return track;
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			if (!/status code 403/i.test(message) && !/403/.test(message)) {
-				if (/status code (422|409)/i.test(message)) return track;
-				throw error;
-			}
-		}
-
-		const chromeResult = await this.chromeTlsMutate('PUT', endpoint);
-		if (
-			chromeResult.status === 200 ||
-			chromeResult.status === 201 ||
-			chromeResult.status === 204 ||
-			chromeResult.status === 422 ||
-			chromeResult.status === 409
-		) {
-			return track;
-		}
-
-		const captchaUrl =
-			extractCaptchaDeliveryUrl(chromeResult.body) ||
-			extractCaptchaDeliveryUrl(gql.body);
-		const hardBlocked = /you have been blocked|unusual activity/i.test(
-			`${chromeResult.body}\n${gql.body}`,
-		);
-		const proxyHint =
-			' Engagement writes are DataDome-protected. Set SC_API_PROXY or CLOAKBROWSER_PROXY to a residential proxy and retry.';
-		const error = new Error(
-			hardBlocked
-				? `Failed to repost SoundCloud track ${track.id}: DataDome hard-blocked this IP.${proxyHint}`
-				: `Failed to repost SoundCloud track ${track.id}: GraphQL ${gql.status}/${gql.reason}; PUT HTTP ${chromeResult.status}${chromeResult.body ? ` ${chromeResult.body.slice(0, 160)}` : ''}.${proxyHint}`,
-		) as Error & { captchaUrl?: string; status?: number };
-		error.status = chromeResult.status || gql.status;
-		if (captchaUrl) error.captchaUrl = captchaUrl;
-		throw error;
+		if (await this.repostViaGraphql(track.id)) return;
+		const answer = await this.write('PUT', `me/track_reposts/${track.id}`);
+		// 409 and 422: the track is already reposted.
+		if (isOk(answer.status) || [409, 422].includes(answer.status)) return;
+		throw await refusedError(answer);
 	}
 
-	/**
-	 * Same mutation the webi player fires on Repost
-	 * (apollographql-client-name: webi).
-	 */
-	async repostTrackViaGraphql(
-		track: SoundcloudTrack | string,
-	): Promise<{ ok: boolean; status: number; reason: string; body: string }> {
-		await this.refreshLogin();
-		const resolved =
-			typeof track === 'string' ? await this.getTrack(track) : track;
-		const trackUrn = `soundcloud:tracks:${resolved.id}`;
-		const clientId =
-			this.soundcloud.api.clientId ?? process.env.SC_CLIENT_ID ?? '';
-		const oauthToken =
-			this.soundcloud.api.oauthToken ?? process.env.SC_OAUTH_TOKEN ?? '';
-
-		const url = new URL('https://graph.soundcloud.com/graphql');
-		url.searchParams.set('client_id', clientId);
-
-		const query = `
-    mutation RepostTrack($trackUrn: ID!) {
-  repostTrack(trackRepost: {urn: $trackUrn}) {
-    __typename
-    ... on Repost {
-      caption
-    }
-    ... on TrackRepostFailedError {
-      errorMessage
-    }
-    ... on TrackRepostCaptionFailedError {
-      errorMessage
-    }
-  }
-}
-    `;
-
-		const headers: Record<string, string> = {
+	private async repostViaGraphql(trackId: number): Promise<boolean> {
+		const url = `${GRAPHQL_URL}?${new URLSearchParams({ client_id: this.clientId })}`;
+		const headers = {
 			accept: '*/*',
-			'content-type': 'application/json',
 			origin: 'https://soundcloud.com',
 			referer: 'https://soundcloud.com/',
 			'apollographql-client-name': 'webi',
 			'apollographql-client-version': '0.1.0',
 			'app-locale': 'en',
-			Authorization: `OAuth ${oauthToken}`,
+			Authorization: `OAuth ${this.soundcloud.api.oauthToken}`,
 		};
-
+		const json = {
+			query: REPOST_MUTATION,
+			variables: { trackUrn: `soundcloud:tracks:${trackId}` },
+		};
+		let answer: Answer;
 		try {
-			const cookies = await loadCookies('soundcloud-cookies.json');
-			const datadome = cookies.find((c) => c.name === 'datadome')?.value;
-			if (cookies.length) {
-				headers.Cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+			const cookies = await cookieHeaders(url);
+			answer = await sendWithBun('POST', url, { ...headers, ...cookies }, json);
+			if (answer.status === 403) {
+				answer = (await sendWithChrome('POST', url, headers, json)) ?? answer;
 			}
-			if (datadome) headers['x-datadome-clientid'] = datadome;
-		} catch {
-			// optional
-		}
-
-		let response: Response;
-		try {
-			response = await fetch(url, {
-				method: 'POST',
-				headers,
-				body: JSON.stringify({
-					query,
-					variables: { trackUrn },
-				}),
-				signal: AbortSignal.timeout(30_000),
-			});
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			return {
-				ok: false,
-				status: 0,
-				reason: `fetch-failed:${message.slice(0, 80)}`,
-				body: '',
-			};
+			answer = { status: 0, body: errorMessage(error) };
 		}
-		const body = await response.text().catch(() => '');
-
-		if (!response.ok) {
-			return {
-				ok: false,
-				status: response.status,
-				reason: `http-${response.status}`,
-				body,
-			};
+		const refusal = repostRefusal(answer);
+		if (refusal) {
+			console.warn(
+				`SoundCloud's GraphQL API did not take the repost (${refusal}); trying the v2 API.`,
+			);
 		}
-
-		try {
-			const json = JSON.parse(body) as {
-				data?: {
-					repostTrack?: {
-						__typename?: string;
-						errorMessage?: string;
-					};
-				};
-				errors?: { message?: string }[];
-			};
-			const result = json.data?.repostTrack;
-			const typename = result?.__typename || '';
-			if (typename === 'Repost') {
-				return { ok: true, status: 200, reason: 'repost', body };
-			}
-			if (/FailedError$/i.test(typename)) {
-				return {
-					ok: false,
-					status: 200,
-					reason: result?.errorMessage || typename,
-					body,
-				};
-			}
-			if (json.errors?.length) {
-				return {
-					ok: false,
-					status: 200,
-					reason: json.errors[0]?.message || 'graphql-errors',
-					body,
-				};
-			}
-			// Already reposted often still returns a Repost-like payload; accept empty ok typename edge cases via ids check later
-			if (typename) {
-				return { ok: true, status: 200, reason: typename, body };
-			}
-		} catch {
-			// fall through
-		}
-
-		return { ok: false, status: response.status, reason: 'parse-failed', body };
-	}
-
-	private async chromeTlsGraphqlRepost(
-		track: SoundcloudTrack,
-	): Promise<{ ok: boolean; status: number; reason: string; body: string }> {
-		const curlCommand = await chromeCurl();
-		if (!curlCommand) {
-			return {
-				ok: false,
-				status: 0,
-				reason: 'no-curl-chrome',
-				body: '',
-			};
-		}
-
-		const clientId =
-			this.soundcloud.api.clientId ?? process.env.SC_CLIENT_ID ?? '';
-		const oauthToken =
-			this.soundcloud.api.oauthToken ?? process.env.SC_OAUTH_TOKEN ?? '';
-		const trackUrn = `soundcloud:tracks:${track.id}`;
-		const url = `https://graph.soundcloud.com/graphql?client_id=${encodeURIComponent(clientId)}`;
-		const payload = JSON.stringify({
-			query: `
-    mutation RepostTrack($trackUrn: ID!) {
-  repostTrack(trackRepost: {urn: $trackUrn}) {
-    __typename
-    ... on Repost {
-      caption
-    }
-    ... on TrackRepostFailedError {
-      errorMessage
-    }
-    ... on TrackRepostCaptionFailedError {
-      errorMessage
-    }
-  }
-}
-    `,
-			variables: { trackUrn },
-		});
-
-		const escapeCurlConfig = (value: string) =>
-			value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-		const configLines = [
-			`url = "${escapeCurlConfig(url)}"`,
-			`header = "Authorization: OAuth ${escapeCurlConfig(oauthToken)}"`,
-		];
-		const args = [
-			'-sS',
-			'-w',
-			'\n__STATUS__:%{http_code}',
-			'-X',
-			'POST',
-			'-H',
-			'Origin: https://soundcloud.com',
-			'-H',
-			'Referer: https://soundcloud.com/',
-			'-H',
-			'content-type: application/json',
-			'-H',
-			'apollographql-client-name: webi',
-			'-H',
-			'apollographql-client-version: 0.1.0',
-			'-H',
-			'app-locale: en',
-			'-H',
-			'accept: */*',
-			'--data-binary',
-			payload,
-		];
-
-		try {
-			const cookies = await loadCookies('soundcloud-cookies.json');
-			const datadome = cookies.find((c) => c.name === 'datadome')?.value;
-			if (cookies.length) {
-				const cookieHeader = cookies
-					.map((c) => `${c.name}=${c.value}`)
-					.join('; ');
-				configLines.push(
-					`header = "Cookie: ${escapeCurlConfig(cookieHeader)}"`,
-				);
-			}
-			if (datadome) {
-				configLines.push(
-					`header = "x-datadome-clientid: ${escapeCurlConfig(datadome)}"`,
-				);
-			}
-		} catch {
-			// optional
-		}
-
-		const proxy =
-			process.env.SC_API_PROXY?.trim() ||
-			process.env.CLOAKBROWSER_PROXY?.trim() ||
-			process.env.PROXY_URL?.trim();
-		if (proxy) args.push('-x', proxy);
-		args.push('--config', '-');
-
-		const result = await this.runCurl(
-			curlCommand,
-			args,
-			`${configLines.join('\n')}\n`,
-		);
-		const { status, body } = this.parseCurlHttpOutput(result);
-
-		if (status < 200 || status >= 300) {
-			return { ok: false, status, reason: `http-${status}`, body };
-		}
-		try {
-			const json = JSON.parse(body) as {
-				data?: { repostTrack?: { __typename?: string; errorMessage?: string } };
-			};
-			const typename = json.data?.repostTrack?.__typename || '';
-			if (
-				typename === 'Repost' ||
-				(!!typename && !/FailedError$/i.test(typename))
-			) {
-				return { ok: true, status, reason: typename || 'ok', body };
-			}
-			return {
-				ok: false,
-				status,
-				reason: json.data?.repostTrack?.errorMessage || typename || 'failed',
-				body,
-			};
-		} catch {
-			return { ok: false, status, reason: 'parse-failed', body };
-		}
+		return !refusal;
 	}
 
 	/**
-	 * Chrome-TLS write via the newest curl_chrome* wrapper (same OAuth query
-	 * params as soundcloud.ts fetchRequest), with `json` as the request body.
-	 * Optional SC_API_PROXY / CLOAKBROWSER_PROXY / PROXY_URL.
+	 * Sends a write to the v2 API. SoundCloud's bot shield (DataDome) often
+	 * refuses Bun's own request with 403, so a refused one is sent again the
+	 * way Chrome sends it.
 	 */
-	private async chromeTlsMutate(
+	private async write(
 		method: MutateMethod,
 		endpoint: string,
 		json?: unknown,
-	): Promise<{ status: number; body: string }> {
-		const curlCommand = await chromeCurl();
-		if (!curlCommand) {
-			// Fall back to Bun with the exact same headers/query as putV2.
-			return this.bunMutate(method, endpoint, json);
-		}
-
-		const clientId =
-			this.soundcloud.api.clientId ?? process.env.SC_CLIENT_ID ?? '';
-		const oauthToken =
-			this.soundcloud.api.oauthToken ?? process.env.SC_OAUTH_TOKEN ?? '';
-		const path = endpoint.startsWith('/') ? endpoint.slice(1) : endpoint;
-		const url = new URL(`https://api-v2.soundcloud.com/${path}`);
-		url.searchParams.set('client_id', clientId);
-		url.searchParams.set('oauth_token', oauthToken);
-
-		const headers = { ...this.soundcloud.api.headers };
-		const escapeCurlConfig = (value: string) =>
-			value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-		// Keep OAuth out of argv (visible in `ps`); pass via curl --config stdin.
-		const configLines = [
-			`url = "${escapeCurlConfig(url.toString())}"`,
-			`header = "Authorization: OAuth ${escapeCurlConfig(oauthToken)}"`,
-		];
-
-		const args = [
-			'-sS',
-			'-w',
-			'\n__STATUS__:%{http_code}',
-			'-X',
-			method,
-			'-H',
-			`Origin: ${headers.Origin ?? 'https://soundcloud.com'}`,
-			'-H',
-			`Referer: ${headers.Referer ?? 'https://soundcloud.com/'}`,
-			'-H',
-			'Accept: application/json, text/javascript, */*; q=0.01',
-		];
-		if (json !== undefined) {
-			args.push(
-				'-H',
-				'Content-Type: application/json',
-				'--data-binary',
-				JSON.stringify(json),
-			);
-		}
-
-		try {
-			const cookies = await loadCookies('soundcloud-cookies.json');
-			const datadome = cookies.find((c) => c.name === 'datadome')?.value;
-			if (cookies.length) {
-				const cookieHeader = cookies
-					.map((c) => `${c.name}=${c.value}`)
-					.join('; ');
-				configLines.push(
-					`header = "Cookie: ${escapeCurlConfig(cookieHeader)}"`,
-				);
-			}
-			if (datadome) {
-				configLines.push(
-					`header = "x-datadome-clientid: ${escapeCurlConfig(datadome)}"`,
-				);
-			}
-		} catch {
-			// optional
-		}
-
-		const proxy =
-			process.env.SC_API_PROXY?.trim() ||
-			process.env.CLOAKBROWSER_PROXY?.trim() ||
-			process.env.PROXY_URL?.trim();
-		if (proxy) {
-			args.push('-x', proxy);
-		}
-
-		args.push('--config', '-');
-
-		const result = await this.runCurl(
-			curlCommand,
-			args,
-			`${configLines.join('\n')}\n`,
-		);
-		return this.parseCurlHttpOutput(result);
+	): Promise<Answer> {
+		await this.refreshLogin();
+		const answer = await this.bunMutate(method, endpoint, json);
+		if (answer.status !== 403) return answer;
+		return (await this.chromeTlsMutate(method, endpoint, json)) ?? answer;
 	}
 
-	private async bunMutate(
+	private bunMutate(method: MutateMethod, endpoint: string, json?: unknown) {
+		return sendWithBun(
+			method,
+			this.apiUrl(endpoint),
+			this.soundcloud.api.headers,
+			json,
+		);
+	}
+
+	private chromeTlsMutate(
 		method: MutateMethod,
 		endpoint: string,
 		json?: unknown,
-	): Promise<{ status: number; body: string }> {
-		const clientId =
-			this.soundcloud.api.clientId ?? process.env.SC_CLIENT_ID ?? '';
-		const oauthToken =
-			this.soundcloud.api.oauthToken ?? process.env.SC_OAUTH_TOKEN ?? '';
-		const path = endpoint.startsWith('/') ? endpoint.slice(1) : endpoint;
-		const url = new URL(`https://api-v2.soundcloud.com/${path}`);
-		url.searchParams.set('client_id', clientId);
-		url.searchParams.set('oauth_token', oauthToken);
-		const response = await fetch(url, {
+	) {
+		return sendWithChrome(
 			method,
-			headers: {
+			this.apiUrl(endpoint),
+			{
 				...this.soundcloud.api.headers,
-				...(json === undefined ? {} : { 'Content-Type': 'application/json' }),
+				Accept: 'application/json, text/javascript, */*; q=0.01',
 			},
-			body: json === undefined ? undefined : JSON.stringify(json),
-			signal: AbortSignal.timeout(30_000),
+			json,
+		);
+	}
+
+	private apiUrl(endpoint: string): string {
+		const params = new URLSearchParams({
+			client_id: this.clientId,
+			oauth_token: this.soundcloud.api.oauthToken ?? '',
 		});
-		return {
-			status: response.status,
-			body: await response.text().catch(() => ''),
-		};
+		return `https://api-v2.soundcloud.com/${endpoint}?${params}`;
 	}
 
 	/** True if this account follows the user with [userId]. */
 	async isFollowing(userId: number | string): Promise<boolean> {
 		const meId = this.getMeId(await this.getMe());
-		const ids = await this.paginateCollection<number | { id?: number }>(
+		const ids = await this.paginateCollection<number>(
 			`users/${meId}/followings/ids`,
-			{ limit: 5000, offset: 0 },
+			5000,
 		);
-		return ids.some((entry) => idOf(entry) === Number(userId));
+		return ids.includes(Number(userId));
 	}
 
 	/** True if this account likes the track with [trackId]. */
 	async isTrackLiked(trackId: number | string): Promise<boolean> {
 		await this.refreshLogin();
-		const ids = await this.paginateCollection<number | { id?: number }>(
-			'me/track_likes/ids',
-			{ limit: 200, offset: 0 },
-		);
-		return ids.some((entry) => idOf(entry) === Number(trackId));
+		const ids = await this.paginateCollection<number>('me/track_likes/ids');
+		return ids.includes(Number(trackId));
 	}
 
 	/** True if this account has commented on the track with [trackId]. */
 	async hasCommentedOn(trackId: number | string): Promise<boolean> {
 		const meId = this.getMeId(await this.getMe());
-		const comments = await this.paginateCollection<{ track_id?: number }>(
-			`users/${meId}/comments`,
-			{ limit: 200, offset: 0 },
-		);
+		const comments = await this.getComments(meId);
 		return comments.some(
 			(comment) => Number(comment.track_id) === Number(trackId),
 		);
@@ -751,23 +509,13 @@ export class SoundcloudClient {
 		});
 	}
 
-	/**
-	 * Sends an engagement write. SoundCloud's bot shield (DataDome) guards
-	 * these much harder than deletes and often refuses Bun's own request with
-	 * 403, so a refused one is sent again the way Chrome sends it.
-	 */
 	private async engage(
 		method: MutateMethod,
 		endpoint: string,
 		json?: unknown,
 	): Promise<void> {
-		await this.refreshLogin();
-		let { status, body } = await this.bunMutate(method, endpoint, json);
-		if (status === 403) {
-			({ status, body } = await this.chromeTlsMutate(method, endpoint, json));
-		}
-		if (status >= 200 && status < 300) return;
-		throw refusedError(status, body);
+		const answer = await this.write(method, endpoint, json);
+		if (!isOk(answer.status)) throw await refusedError(answer);
 	}
 
 	async getMe(): Promise<Record<string, unknown>> {
@@ -791,12 +539,6 @@ export class SoundcloudClient {
 			gate.url,
 		);
 		return gate;
-	}
-
-	/** @deprecated Prefer getGateURL */
-	async getHypedditURL(track: SoundcloudTrack) {
-		const gate = await this.getGateURL(track);
-		return gate?.provider === 'hypeddit' ? gate.url : null;
 	}
 
 	getArtworkUrl(track: SoundcloudTrack): string {
@@ -832,87 +574,15 @@ export class SoundcloudClient {
 		return { buffer: Bun.concatArrayBuffers(chunks), fileName };
 	}
 
-	async cleanup(prompt = true): Promise<CleanupResult | undefined> {
-		if (prompt) {
-			const cleanupSoundcloudConfirm = await confirm({
-				message:
-					'Do you want to cleanup your SoundCloud account (unfollow all users, unlike all tracks, delete all comments and reposts)?',
-				default: true,
-			});
-
-			if (!cleanupSoundcloudConfirm) {
-				return;
-			}
-		}
-
-		const me = await this.getMe();
-		if (!me) {
-			throw new Error(
-				'Failed to fetch your SoundCloud account. Please check your SoundCloud credentials.',
-			);
-		}
-		const meId = this.getMeId(me);
-		const failures: string[] = [];
-
-		const following = await this.getAllFollowedUsers(meId);
-		const unfollowed = await this.deleteEach(
-			{ items: 'users to unfollow', verb: 'unfollow', done: 'Unfollowed' },
-			following.map((user) => ({
-				endpoint: `me/followings/${user.id}`,
-				label: `${user.username} (${user.id})`,
-			})),
-			failures,
-		);
-		const likes = await this.getAllLikedTracks(meId);
-		const unliked = await this.deleteEach(
-			{ items: 'tracks to unlike', verb: 'unlike', done: 'Unliked' },
-			likes.map((track) => ({
-				endpoint: `users/${meId}/track_likes/${track.id}`,
-				label: `${track.title} (${track.id})`,
-			})),
-			failures,
-		);
-		const comments = await this.paginateCollection<{ id: number }>(
-			`users/${meId}/comments`,
-			{ limit: 200, offset: 0 },
-		);
-		const deletedComments = await this.deleteEach(
-			{
-				items: 'comments to delete',
-				verb: 'delete comment',
-				done: 'Deleted comment',
-			},
-			comments.map((comment) => ({
-				endpoint: `comments/${comment.id}`,
-				label: String(comment.id),
-			})),
-			failures,
-		);
-		const reposts = await this.paginateCollection<number>(
-			'me/track_reposts/ids',
-			{ limit: 200, offset: 0 },
-		);
-		const deletedReposts = await this.deleteEach(
-			{
-				items: 'reposts to delete',
-				verb: 'delete repost',
-				done: 'Deleted repost',
-			},
-			reposts.map((repost) => ({
-				endpoint: `me/track_reposts/${repost}`,
-				label: String(repost),
-			})),
-			failures,
-		);
-
-		return {
-			unfollowed,
-			unliked,
-			deletedComments,
-			deletedReposts,
-			failed: failures.length,
-			firstError: failures[0] ?? null,
-		};
+	/** Unfollows and unlikes everything, and deletes all comments and reposts. */
+	async cleanup(): Promise<CleanupResult> {
+		const meId = this.getMeId(await this.getMe());
+		return this.undo(meId, {
+			users: await this.getAllFollowedUsers(meId),
+			tracks: await this.getAllLikedTracks(meId),
+			comments: await this.getComments(meId),
+			reposts: await this.paginateCollection<number>('me/track_reposts/ids'),
+		});
 	}
 
 	/** The users this account follows, to tell later which a gate added. */
@@ -933,58 +603,77 @@ export class SoundcloudClient {
 		trackUrl: string,
 		gate: { accountId: string | null; followed: Set<number> | null },
 	): Promise<CleanupResult> {
-		const me = await this.getMe();
-		const meId = this.getMeId(me);
+		const meId = this.getMeId(await this.getMe());
 		if (gate.accountId !== null && gate.accountId !== meId) {
 			throw new Error(
 				'This download ran on another SoundCloud account than the one signed in now, so it was not undone.',
 			);
 		}
 		const track = await this.getTrack(trackUrl);
-		const failures: string[] = [];
-
 		const added = gate.followed;
 		if (!added) {
 			console.log('Not unfollowing anyone: whom this gate followed is unknown');
 		}
 		const following = added ? await this.getAllFollowedUsers(meId) : [];
+		const comments = await this.getComments(meId);
+		const result = await this.undo(
+			meId,
+			{
+				users: following.filter((user) => added?.has(Number(user.id))),
+				tracks: [track],
+				comments: comments.filter(
+					(comment) => Number(comment.track_id) === Number(track.id),
+				),
+				reposts: [track.id],
+			},
+			false,
+		);
+		return { ...result, unfollowsSkipped: !added };
+	}
+
+	/**
+	 * Deletes the given account items. Without [countGone], a like or repost
+	 * that was already gone is not counted: one track's may never have been
+	 * there.
+	 */
+	private async undo(
+		meId: string,
+		items: {
+			users: SoundcloudUser[];
+			tracks: SoundcloudTrack[];
+			comments: { id: number }[];
+			reposts: number[];
+		},
+		countGone = true,
+	): Promise<CleanupResult> {
+		const failures: Error[] = [];
 		const unfollowed = await this.deleteEach(
 			{ items: 'users to unfollow', verb: 'unfollow', done: 'Unfollowed' },
-			following
-				.filter((user) => added?.has(Number(user.id)))
-				.map((user) => ({
-					endpoint: `me/followings/${user.id}`,
-					label: `${user.username} (${user.id})`,
-				})),
+			items.users.map((user) => ({
+				endpoint: `me/followings/${user.id}`,
+				label: `${user.username} (${user.id})`,
+			})),
 			failures,
 		);
 		const unliked = await this.deleteEach(
 			{ items: 'tracks to unlike', verb: 'unlike', done: 'Unliked' },
-			[
-				{
-					endpoint: `users/${meId}/track_likes/${track.id}`,
-					label: `${track.title} (${track.id})`,
-				},
-			],
+			items.tracks.map((track) => ({
+				endpoint: `users/${meId}/track_likes/${track.id}`,
+				label: `${track.title} (${track.id})`,
+			})),
 			failures,
-			false,
+			countGone,
 		);
-		const comments = await this.paginateCollection<{
-			id: number;
-			track_id?: number;
-		}>(`users/${meId}/comments`, { limit: 200, offset: 0 });
 		const deletedComments = await this.deleteEach(
 			{
 				items: 'comments to delete',
 				verb: 'delete comment',
 				done: 'Deleted comment',
 			},
-			comments
-				.filter((comment) => Number(comment.track_id) === Number(track.id))
-				.map((comment) => ({
-					endpoint: `comments/${comment.id}`,
-					label: String(comment.id),
-				})),
+			items.comments.map(({ id }) => ({
+				endpoint: `comments/${id}`,
+				label: String(id),
+			})),
 			failures,
 		);
 		const deletedReposts = await this.deleteEach(
@@ -993,31 +682,31 @@ export class SoundcloudClient {
 				verb: 'delete repost',
 				done: 'Deleted repost',
 			},
-			[{ endpoint: `me/track_reposts/${track.id}`, label: String(track.id) }],
+			items.reposts.map((id) => ({
+				endpoint: `me/track_reposts/${id}`,
+				label: String(id),
+			})),
 			failures,
-			false,
+			countGone,
 		);
-
 		return {
 			unfollowed,
 			unliked,
 			deletedComments,
 			deletedReposts,
 			failed: failures.length,
-			firstError: failures[0] ?? null,
-			unfollowsSkipped: !added,
+			firstError: failures[0] ? errorMessage(failures[0]) : null,
 		};
 	}
 
 	/**
-	 * Deletes each item, logs how it went and adds failures to [failures].
-	 * Without [countGone], an item that was already gone is not counted: one
-	 * track's like or repost may never have been there.
+	 * Deletes each item, logs how it went and adds failures to [failures]. After
+	 * a rate limit the rest fails unsent, as more requests would only prolong it.
 	 */
 	private async deleteEach(
 		what: { items: string; verb: string; done: string },
 		items: { endpoint: string; label: string }[],
-		failures: string[],
+		failures: Error[],
 		countGone = true,
 	): Promise<number> {
 		if (!items.length) {
@@ -1028,6 +717,11 @@ export class SoundcloudClient {
 
 		let count = 0;
 		for (const item of items) {
+			const last = failures.at(-1);
+			if (last instanceof SoundcloudRateLimitError) {
+				failures.push(last);
+				continue;
+			}
 			try {
 				const note = await this.deleteIfPresent(item.endpoint);
 				if (countGone || !note) {
@@ -1037,9 +731,13 @@ export class SoundcloudClient {
 					console.log(`· Nothing to ${what.verb}: ${item.label}`);
 				}
 			} catch (error) {
-				const message = errorMessage(error);
-				console.error(`✗ Failed to ${what.verb} ${item.label}:`, message);
-				failures.push(message);
+				console.error(
+					`✗ Failed to ${what.verb} ${item.label}:`,
+					errorMessage(error),
+				);
+				failures.push(
+					error instanceof Error ? error : new Error(errorMessage(error)),
+				);
 			}
 		}
 		return count;
@@ -1047,22 +745,20 @@ export class SoundcloudClient {
 
 	/**
 	 * Deletes an account item. A 404 means it is already gone, such as a
-	 * repost of a track its owner removed, which counts as done. SoundCloud's
-	 * bot shield (DataDome) often refuses Bun's own requests with 403, so
-	 * those are sent again the way Chrome sends them.
+	 * repost of a track its owner removed, which counts as done.
 	 */
 	private async deleteIfPresent(endpoint: string): Promise<string> {
-		try {
-			await this.soundcloud.api.deleteV2(endpoint);
-			return '';
-		} catch (error) {
-			if (isNotFound(error)) return ' (already gone)';
-			if (!/\b403\b/.test(errorMessage(error))) throw error;
+		let answer = await this.write('DELETE', endpoint);
+		if (answer.status === 429) {
+			answer = await this.readQueue.run(async () => {
+				const retried = await this.write('DELETE', endpoint);
+				if (retried.status === 429) throw new Error('Status code 429');
+				return retried;
+			});
 		}
-		const { status, body } = await this.chromeTlsMutate('DELETE', endpoint);
-		if (status >= 200 && status < 300) return '';
-		if (status === 404) return ' (already gone)';
-		throw refusedError(status, body);
+		if (isOk(answer.status)) return '';
+		if (answer.status === 404) return ' (already gone)';
+		throw await refusedError(answer);
 	}
 
 	async exportManagedAccountData(): Promise<ManagedAccountExport> {
@@ -1106,103 +802,72 @@ export class SoundcloudClient {
 	private async getAllFollowedUsers(meId: string): Promise<SoundcloudUser[]> {
 		return await this.paginateCollection<SoundcloudUser>(
 			`users/${meId}/followings`,
-			{ limit: 50, offset: 0 },
+			50,
 		);
 	}
 
 	private async getAllLikedTracks(meId: string): Promise<SoundcloudTrack[]> {
 		const likes = await this.paginateCollection<{ track?: SoundcloudTrack }>(
 			`users/${meId}/likes`,
-			{ limit: 50, offset: 0 },
+			50,
 		);
 		return likes.flatMap((like) => (like.track ? [like.track] : []));
+	}
+
+	private getComments(
+		meId: string,
+	): Promise<{ id: number; track_id?: number }[]> {
+		return this.paginateCollection(`users/${meId}/comments`);
 	}
 
 	private async getRepostedTracks(): Promise<SoundcloudTrack[]> {
 		const trackIds = await this.paginateCollection<number>(
 			'me/track_reposts/ids',
-			{
-				limit: 200,
-				offset: 0,
-			},
 		);
-
-		if (!trackIds.length) {
-			return [];
-		}
-
+		if (!trackIds.length) return [];
 		return await this.soundcloud.tracks.getArray(trackIds, true);
 	}
 
 	private async getOwnedPlaylists(meId: string): Promise<SoundcloudPlaylist[]> {
 		const playlists = await this.paginateCollection<SoundcloudPlaylist>(
 			`users/${meId}/playlists`,
-			{ limit: 50, offset: 0 },
+			50,
 		);
-
-		if (!playlists.length) {
-			return [];
-		}
-
-		return await Promise.all(
-			playlists.map((playlist) => this.soundcloud.playlists.get(playlist.id)),
-		);
+		return await Promise.all(playlists.map(({ id }) => this.getPlaylist(id)));
 	}
 
 	private async getRepostedPlaylists(): Promise<SoundcloudPlaylist[]> {
 		const playlistIds = await this.paginateCollection<number>(
 			'me/playlist_reposts/ids',
-			{ limit: 200, offset: 0 },
 		);
-
-		if (!playlistIds.length) {
-			return [];
-		}
-
-		return await Promise.all(
-			playlistIds.map((playlistId) =>
-				this.soundcloud.playlists.get(playlistId),
-			),
-		);
+		return await Promise.all(playlistIds.map((id) => this.getPlaylist(id)));
 	}
 
+	/** Every page of an account list, [limit] entries at a time. */
 	private async paginateCollection<T>(
 		endpoint: string,
-		params: Record<string, string | number>,
+		limit = 200,
 	): Promise<T[]> {
-		const response = await this.soundcloud.api.getV2(endpoint, params);
-		const collection = Array.isArray(response?.collection)
-			? [...response.collection]
-			: [];
-		let nextHref = response?.next_href as string | null | undefined;
+		const collection: T[] = [];
 		const seen = new Set<string>();
-		const maxPages = 500;
-		let pages = 0;
-
-		while (nextHref) {
-			if (seen.has(nextHref) || ++pages > maxPages) {
-				console.warn(
-					`Stopped paginating ${endpoint} after ${pages} pages (repeated or excessive cursor).`,
-				);
-				break;
+		let page = await this.soundcloud.api.getV2(endpoint, { limit, offset: 0 });
+		for (;;) {
+			if (!Array.isArray(page?.collection)) {
+				throw new Error(`SoundCloud answered ${endpoint} without a list`);
 			}
-			seen.add(nextHref);
-			const url = new URL(nextHref);
-			const nextParams: Record<string, string> = {};
-			for (const [key, value] of url.searchParams.entries()) {
-				nextParams[key] = value;
+			collection.push(...page.collection);
+			const next: string | null | undefined = page.next_href;
+			if (!next) return collection;
+			if (seen.has(next)) {
+				console.warn(`Stopped reading ${endpoint} at a repeated page.`);
+				return collection;
 			}
-
-			const nextPage = await this.soundcloud.api.getURL(
+			seen.add(next);
+			const url = new URL(next);
+			page = await this.soundcloud.api.getURL(
 				`${url.origin}${url.pathname}`,
-				nextParams,
+				Object.fromEntries(url.searchParams),
 			);
-			if (Array.isArray(nextPage?.collection)) {
-				collection.push(...nextPage.collection);
-			}
-			nextHref = nextPage?.next_href as string | null | undefined;
 		}
-
-		return collection as T[];
 	}
 }

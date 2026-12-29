@@ -1,8 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { GateFollows } from './gateFollows';
 import { isIdleJob } from './jobStore';
-import type { Job } from './types';
+import type { GateFollows, Job } from './types';
 
 const SAVED_FIELDS = [
 	'id',

@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser, HTTPRequest, Page } from 'puppeteer';
-import { launchAppBrowser } from './browserLaunch';
+import { describe, expect, test } from 'bun:test';
+import type { HTTPRequest, Page } from 'puppeteer-core';
 import { PumpyoursoundDownloader } from './pumpyoursound';
+import { useTestBrowser } from './testBrowser';
 
 // Offline replay of the fangate markup from pumpyoursound.com/f/pys/…/239012
 // (Facebook like modal + share) and …/198809 (Spotify follow + Facebook like
@@ -9,6 +9,7 @@ import { PumpyoursoundDownloader } from './pumpyoursound';
 // main.min.js handlers; external popups point at about:blank.
 const ORIGIN = 'https://pumpyoursound.com';
 const GATE_PATH = '/f/pys/fixture/1';
+const FILE_URL = 'https://files.example.test/track.mp3';
 
 type Slot =
 	| 'soundcloud'
@@ -134,15 +135,9 @@ ${likeModal}
 
 type SpotifyMode = 'consent' | 'authorized' | 'login';
 
-describe('PumpYourSound gate steps', () => {
-	let browser: Browser;
-	beforeAll(async () => {
-		browser = await launchAppBrowser({ headless: true, humanize: false });
-	}, 30_000);
-	afterAll(async () => {
-		await browser?.close();
-	});
+const browser = useTestBrowser();
 
+describe('PumpYourSound gate steps', () => {
 	async function runGate({
 		slots,
 		like = 'modal',
@@ -158,7 +153,7 @@ describe('PumpYourSound gate steps', () => {
 	}) {
 		const done = new Set<string>(['soundcloud', 'comment']);
 		const requests: string[] = [];
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const page = await context.newPage();
 		await page.setRequestInterception(true);
 
@@ -210,6 +205,16 @@ describe('PumpYourSound gate steps', () => {
 				);
 				return json(backToGate);
 			}
+			if (request.method() === 'POST') {
+				return redirect(
+					`${ORIGIN}/fangate/download/1${like === 'modal' ? `?downloadLink=${encodeURIComponent(FILE_URL)}` : ''}`,
+				);
+			}
+			if (url.pathname === '/fangate/download/1') {
+				return html(
+					`<div class="fangateDownload" ${like === 'auth' ? `data-redirect-link="${FILE_URL}"` : ''}></div>`,
+				);
+			}
 			if (url.pathname === GATE_PATH) {
 				return html(gateHtml(slots, done, like));
 			}
@@ -246,17 +251,18 @@ describe('PumpYourSound gate steps', () => {
 		});
 		Object.assign(downloader, {
 			browser: { pages: () => context.pages() },
-			spotifyCookiesLoaded: spotifyCookies,
+			hasSpotifyCookies: spotifyCookies,
 		});
-		const completeGateSteps = (
-			downloader as unknown as {
-				completeGateSteps(page: Page): Promise<void>;
-			}
-		).completeGateSteps.bind(downloader);
+		const internals = downloader as unknown as {
+			completeGateSteps(page: Page): Promise<void>;
+			submitAndReadDownloadLink(page: Page): Promise<string>;
+		};
 		try {
 			await page.goto(`${ORIGIN}${GATE_PATH}`);
-			await completeGateSteps(page);
+			await internals.completeGateSteps(page);
 			const pages = await context.pages();
+			// The download page names the link in its URL or in its markup.
+			expect(await internals.submitAndReadDownloadLink(page)).toBe(FILE_URL);
 			return {
 				done,
 				requests,
@@ -370,31 +376,24 @@ describe('PumpYourSound fast pages', () => {
 			},
 		});
 		try {
-			const browser = await launchAppBrowser({
-				headless: true,
-				humanize: false,
+			const page = await browser().newPage();
+			const downloader = new PumpyoursoundDownloader({
+				comment: 'nice',
+				browserMode: 'headless',
 			});
-			try {
-				const page = await browser.newPage();
-				const downloader = new PumpyoursoundDownloader({
-					comment: 'nice',
-					browserMode: 'headless',
-				});
-				await (
-					downloader as unknown as {
-						blockHeavyAssets(page: Page): Promise<unknown>;
-					}
-				).blockHeavyAssets(page);
-				await page.goto(`http://localhost:${server.port}/`, {
-					waitUntil: 'load',
-				});
-				expect(await page.title()).toBe('scripts ran');
-				expect(served).toContain('/main.js');
-				expect(served).toContain('/site.css');
-				expect(served).not.toContain('/cover.jpg');
-			} finally {
-				await browser.close();
-			}
+			await (
+				downloader as unknown as {
+					blockHeavyAssets(page: Page): Promise<unknown>;
+				}
+			).blockHeavyAssets(page);
+			await page.goto(`http://localhost:${server.port}/`, {
+				waitUntil: 'load',
+			});
+			expect(await page.title()).toBe('scripts ran');
+			expect(served).toContain('/main.js');
+			expect(served).toContain('/site.css');
+			expect(served).not.toContain('/cover.jpg');
+			await page.close();
 		} finally {
 			server.stop(true);
 		}

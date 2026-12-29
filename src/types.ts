@@ -133,8 +133,6 @@ export type JobStage =
 export interface BandcampAlbumTrackChoice {
 	title: string;
 	url: string;
-	/** 0–1 fuzzy score against the SoundCloud title (0 when no title to match). */
-	score: number;
 }
 
 export interface JobProgress {
@@ -280,4 +278,30 @@ export interface HistoryEntry {
 	error: string | null;
 	/** ISO time the job finished. */
 	finishedAt: string;
+}
+
+/** The account a job's gates ran on and the users they made it follow. */
+export interface GateFollows {
+	accountId: string | null;
+	/** Null when an attempt could not tell whom its gate followed. */
+	followed: Set<number> | null;
+}
+
+/** `feed` is the user's own SoundCloud account; see `managedAccount.ts`. */
+export type LoginProvider = 'soundcloud' | 'feed' | 'spotify';
+export type SoundcloudLoginState =
+	'valid' | 'missing' | 'invalid' | 'unverifiable';
+export type SpotifyLoginState = 'present' | 'missing' | 'invalid' | 'expired';
+
+/** What an account cleanup did, and how many items SoundCloud refused. */
+export interface CleanupResult {
+	unfollowed: number;
+	unliked: number;
+	deletedComments: number;
+	deletedReposts: number;
+	failed: number;
+	/** Why the first refused item failed. */
+	firstError: string | null;
+	/** One track's cleanup could not tell whom its gate followed, so it unfollowed nobody. */
+	unfollowsSkipped?: boolean;
 }

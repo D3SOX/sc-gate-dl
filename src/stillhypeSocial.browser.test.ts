@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser, BrowserContext, Page } from 'puppeteer';
-import { launchAppBrowser } from './browserLaunch';
+import { describe, expect, test } from 'bun:test';
+import type { BrowserContext, Page } from 'puppeteer-core';
 import { StillhypeDownloader, type StillhypeSocialHandles } from './stillhype';
+import { useTestBrowser } from './testBrowser';
 
 const GATE_URL = 'https://www.stillhype.io/g/fixture';
 const FILE_URL = 'https://files.example.test/track.wav';
@@ -20,12 +20,14 @@ interface Step {
 // one renders controls; follow and website buttons open a noopener tab; with
 // enhancedFollow a follow needs a countdown, the fan's own handle and
 // "I've followed" (POST /api/gate/mark-complete), which rejects the artist's
-// own account. Finishing every step POSTs /api/gate/unlock.
-function gatePage(steps: Step[], enhanced: boolean) {
-	return `<div id="app"></div>
+// own account. Connecting SoundCloud leaves the tab for OAuth. Finishing every
+// step POSTs /api/gate/unlock; the button to ask again shows when that fails.
+function gatePage(steps: Step[], enhanced: boolean, connected: boolean) {
+	return `<h1>If you're into house, grab this</h1><div id="app"></div>
 <script>
 const steps = ${JSON.stringify(steps)};
 const enhanced = ${enhanced};
+const connected = ${connected};
 const names = { instagram_follow: 'Instagram', tiktok_follow: 'TikTok', twitter_follow: 'X', youtube_follow: 'YouTube' };
 const done = new Set();
 const pending = {};
@@ -41,9 +43,11 @@ function clicked(unit) { post('/api/gate/mark-complete', { unit_id: unit }); com
 async function complete(...ids) {
   for (const id of ids) { done.add(id); delete pending[id]; }
   render();
-  if (!steps.every(stepDone)) return;
+  if (steps.every(stepDone)) await unlock();
+}
+async function unlock() {
   const response = await post('/api/gate/unlock', { completed_steps: [...done] });
-  document.body.dataset.unlocked = (await response.json()).download_url;
+  if (!response.ok) document.querySelector('#app').replaceChildren(el('button', 'Unlock download', { onclick: unlock }));
 }
 function render() {
   const app = document.querySelector('#app');
@@ -60,6 +64,10 @@ function render() {
 function controls(s, card) {
   if (s.type === 'email_capture') {
     card.append(el('input', '', { type: 'text', placeholder: 'Your name' }), el('input', '', { type: 'email', placeholder: 'your@email.com' }), el('button', 'Continue'));
+  } else if (s.type === 'soundcloud_bundle') {
+    card.append(connected
+      ? el('button', 'Tap to confirm — already connected', { onclick: () => complete(s.id) })
+      : el('button', 'Connect', { onclick: () => { location.href = 'https://secure.soundcloud.com/authorize?client_id=x'; } }));
   } else if (s.type === 'website_visit') {
     card.append(el('button', 'Visit website ↗', { onclick: () => { visit(s.target_user_id); clicked(s.id); } }));
   } else {
@@ -100,41 +108,50 @@ render();
 </script>`;
 }
 
-describe('StillHype social and website steps', () => {
-	let browser: Browser;
-	beforeAll(async () => {
-		browser = await launchAppBrowser({ headless: true, humanize: false });
-	}, 30_000);
-	afterAll(async () => {
-		await browser?.close();
-	});
+describe('StillHype steps', () => {
+	const browser = useTestBrowser();
 
 	async function runGate(
 		context: BrowserContext,
 		steps: Step[],
 		options: {
-			enhanced: boolean;
+			enhanced?: boolean;
+			unlockError?: string;
 			handles?: StillhypeSocialHandles;
 			onAttention?: (page: Page) => Promise<void>;
 		},
 	) {
 		const page = await context.newPage();
 		const posts: { path: string; body: unknown }[] = [];
+		let connected = false;
 		await page.setRequestInterception(true);
 		page.on('request', (request) => {
 			const url = new URL(request.url());
+			if (url.hostname === 'secure.soundcloud.com') {
+				void request.respond({
+					status: 200,
+					contentType: 'text/html',
+					body: `<button id="submit_approval" onclick="location.href='https://www.stillhype.io/api/oauth/soundcloud?code=fixture'">Allow</button>`,
+				});
+				return;
+			}
+			if (url.pathname === '/api/oauth/soundcloud') {
+				connected = true;
+				void request.respond({ status: 302, headers: { location: GATE_URL } });
+				return;
+			}
 			if (url.pathname.startsWith('/api/')) {
 				posts.push({
 					path: url.pathname,
 					body: JSON.parse(request.postData() ?? '{}'),
 				});
+				const refused =
+					url.pathname === '/api/gate/unlock' && options.unlockError;
 				void request.respond({
-					status: 200,
+					status: refused ? 403 : 200,
 					contentType: 'application/json',
 					body: JSON.stringify(
-						url.pathname === '/api/gate/unlock'
-							? { download_url: FILE_URL }
-							: { ok: true },
+						refused ? { error: refused } : { download_url: FILE_URL },
 					),
 				});
 				return;
@@ -142,7 +159,7 @@ describe('StillHype social and website steps', () => {
 			void request.respond({
 				status: 200,
 				contentType: 'text/html; charset=utf-8',
-				body: gatePage(steps, options.enhanced),
+				body: gatePage(steps, options.enhanced ?? false, connected),
 			});
 		});
 		const downloader = new StillhypeDownloader(
@@ -161,7 +178,7 @@ describe('StillHype social and website steps', () => {
 				newPage: async () => page,
 				pages: () => context.pages(),
 			},
-			saveFileFromUrl: async (url: string) => {
+			downloadFile: async (url: string) => {
 				saved = url;
 				return 'track.wav';
 			},
@@ -180,7 +197,7 @@ describe('StillHype social and website steps', () => {
 		!(await context.pages()).some((p) => p.url().includes('-visit'));
 
 	test('skips optional email, visits the website and each X account, then unlocks', async () => {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const unrelated = await context.newPage();
 		await unrelated.goto('about:blank#x-visit-existing');
 		try {
@@ -242,6 +259,36 @@ describe('StillHype social and website steps', () => {
 		}
 	}, 60_000);
 
+	const soundcloud: Step = {
+		id: 'sc',
+		type: 'soundcloud_bundle',
+		label: 'Support on SoundCloud',
+		required: true,
+	};
+
+	test('allows SoundCloud in the gate tab, confirms the step and unlocks', async () => {
+		const context = await browser().createBrowserContext();
+		try {
+			const gate = await runGate(context, [soundcloud], {});
+			expect(await gate.run).toBe('track.wav');
+			expect(gate.posts.map((post) => post.path)).toEqual(['/api/gate/unlock']);
+		} finally {
+			await context.close();
+		}
+	}, 60_000);
+
+	test('says why the site refused to unlock the file', async () => {
+		const context = await browser().createBrowserContext();
+		try {
+			const gate = await runGate(context, [soundcloud], {
+				unlockError: 'Download limit reached',
+			});
+			await expect(gate.run).rejects.toThrow('Download limit reached');
+		} finally {
+			await context.close();
+		}
+	}, 60_000);
+
 	const instagram: Step = {
 		id: 'ig',
 		type: 'instagram_follow',
@@ -253,7 +300,7 @@ describe('StillHype social and website steps', () => {
 	};
 
 	test('confirms an enhanced follow with the configured handle after the countdown', async () => {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		try {
 			const gate = await runGate(context, [instagram], {
 				enhanced: true,
@@ -277,7 +324,7 @@ describe('StillHype social and website steps', () => {
 	}, 60_000);
 
 	test('reports a handle the site rejects', async () => {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		try {
 			const gate = await runGate(context, [instagram], {
 				enhanced: true,
@@ -292,7 +339,7 @@ describe('StillHype social and website steps', () => {
 	}, 60_000);
 
 	test('without a handle it asks for the remote browser and waits for the confirmation', async () => {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		try {
 			const gate = await runGate(context, [instagram], {
 				enhanced: true,

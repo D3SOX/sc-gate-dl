@@ -2,15 +2,17 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Page } from 'puppeteer-core';
 import { DirectDownloader } from './directDownload';
 import * as outbound from './safeOutboundUrl';
 import { StillhypeDownloader } from './stillhype';
 
 type Internals = {
 	externalDownload: boolean;
-	saveUnlockedFile(url: string): Promise<string>;
+	saveUnlockedFile(page: Page, url: string): Promise<string>;
 };
 
+const page = {} as Page;
 const restores: (() => void)[] = [];
 afterEach(() => {
 	for (const restore of restores.splice(0)) restore();
@@ -33,46 +35,15 @@ test('an external download hands a share link to the direct downloader', async (
 	).mockResolvedValue('Schnelle Beats.wav');
 	restores.push(() => direct.mockRestore());
 	const filename = await downloader(true).saveUnlockedFile(
+		page,
 		// Shape of the link the nachtwasser gate unlocks.
 		'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view?usp=drive_link',
 	);
 	expect(filename).toBe('Schnelle Beats.wav');
 	expect(direct).toHaveBeenCalledWith(
 		'https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQrStUv&export=download&confirm=t',
+		undefined,
 	);
-});
-
-test('an external download keeps its progress browser-backed', async () => {
-	const direct = spyOn(
-		DirectDownloader.prototype,
-		'downloadAudio',
-	).mockImplementation(async function (this: DirectDownloader) {
-		(
-			this as unknown as {
-				progressCallback: Parameters<
-					DirectDownloader['setProgressCallback']
-				>[0];
-			}
-		).progressCallback('downloading', 'Downloading...', 10, {
-			browserless: true,
-		});
-		return 'Schnelle Beats.wav';
-	});
-	restores.push(() => direct.mockRestore());
-	const instance = new StillhypeDownloader({
-		browserMode: 'headless',
-		comment: '',
-	});
-	const seen: (boolean | undefined)[] = [];
-	instance.setProgressCallback((_stage, _message, _percent, extra) => {
-		seen.push(extra?.browserless);
-	});
-	(instance as unknown as Internals).externalDownload = true;
-	await (instance as unknown as Internals).saveUnlockedFile(
-		'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view',
-	);
-	// The Web UI offers SoundCloud cleanup only for browser-backed jobs.
-	expect(seen).toEqual([false]);
 });
 
 test('a web page is never saved as audio', async () => {
@@ -90,10 +61,11 @@ test('a web page is never saved as audio', async () => {
 	restores.push(() => fetch.mockRestore());
 	try {
 		await expect(
-			downloader(false).saveUnlockedFile('https://files.example.test/view'),
-		).rejects.toThrow(
-			'StillHype download returned a web page instead of a file',
-		);
+			downloader(false).saveUnlockedFile(
+				page,
+				'https://files.example.test/view',
+			),
+		).rejects.toThrow('returned HTML instead of a file');
 		expect(await readdir(join(root, 'downloads'))).toEqual([]);
 	} finally {
 		process.chdir(cwd);

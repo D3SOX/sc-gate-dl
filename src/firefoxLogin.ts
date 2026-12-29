@@ -3,9 +3,10 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CookieData } from 'puppeteer';
+import type { CookieData } from 'puppeteer-core';
 import { processTree } from './atspi';
-import { timeout } from './utils';
+import { browserProxy, fetchProxy } from './proxy';
+import { errorMessage, timeout } from './utils';
 import { X11Input } from './x11Input';
 
 /**
@@ -21,25 +22,16 @@ export function firefoxDisabled(
 	return setting?.trim().toLowerCase() === 'off';
 }
 
-/**
- * Where the Windows installer puts Firefox. The installer does not add it to
- * the PATH, so `firefox` alone finds nothing there.
- */
-export function windowsFirefoxPaths(
-	env: Record<string, string | undefined> = process.env,
-): string[] {
-	return [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA]
-		.filter((dir): dir is string => Boolean(dir?.trim()))
-		.map((dir) => join(dir, 'Mozilla Firefox', 'firefox.exe'));
-}
-
-/** Firefox from its default install folder on Windows, else null. */
-export function installedWindowsFirefox(
-	platform: NodeJS.Platform = process.platform,
-	exists: (path: string) => boolean = existsSync,
-): string | null {
-	if (platform !== 'win32') return null;
-	return windowsFirefoxPaths().find((path) => exists(path)) ?? null;
+/** Where the Windows installer puts Firefox without adding it to the PATH. */
+function installedWindowsFirefox(): string | null {
+	if (process.platform !== 'win32') return null;
+	const { ProgramFiles, 'ProgramFiles(x86)': x86, LOCALAPPDATA } = process.env;
+	return (
+		[ProgramFiles, x86, LOCALAPPDATA]
+			.filter((dir) => dir?.trim())
+			.map((dir) => join(dir as string, 'Mozilla Firefox', 'firefox.exe'))
+			.find((path) => existsSync(path)) ?? null
+	);
 }
 
 /**
@@ -75,7 +67,7 @@ export async function removeTemporaryProfile(profile: string): Promise<void> {
 				continue;
 			}
 			console.warn(
-				`Could not delete the temporary browser profile ${profile}: ${error instanceof Error ? error.message : String(error)}`,
+				`Could not delete the temporary browser profile ${profile}: ${errorMessage(error)}`,
 			);
 			return;
 		}
@@ -95,6 +87,49 @@ const PROFILE_PREFS = [
 	// No first-run requests to Windows to pin Firefox to the taskbar.
 	'user_pref("browser.bypassAutoTriggerActions", true);',
 ].join('\n');
+
+const pref = (name: string, value: string | number | boolean) =>
+	`user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});`;
+
+/**
+ * Firefox settings for the gate browser's proxy (`CLOAKBROWSER_PROXY` or
+ * `PROXY_URL`): none without one, null when Firefox cannot use it. Its
+ * settings have no place for a proxy login.
+ */
+export function firefoxProxyPrefs(
+	proxy: string | undefined = browserProxy(),
+): string[] | null {
+	if (!proxy) return [];
+	let url: URL;
+	try {
+		url = new URL(proxy);
+	} catch {
+		return null;
+	}
+	if (url.username || url.password || !url.hostname || !url.port) return null;
+	const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
+	const port = Number(url.port);
+	const socks = /^socks(4|5)h?:$/.exec(url.protocol);
+	if (socks) {
+		return [
+			pref('network.proxy.type', 1),
+			pref('network.proxy.socks', host),
+			pref('network.proxy.socks_port', port),
+			pref('network.proxy.socks_version', Number(socks[1])),
+			pref('network.proxy.socks_remote_dns', true),
+		];
+	}
+	if (url.protocol === 'http:') {
+		return [
+			pref('network.proxy.type', 1),
+			pref('network.proxy.http', host),
+			pref('network.proxy.http_port', port),
+			pref('network.proxy.ssl', host),
+			pref('network.proxy.ssl_port', port),
+		];
+	}
+	return null;
+}
 
 /** A fresh, empty Firefox profile; the caller deletes it. */
 export async function createFirefoxProfile(
@@ -273,20 +308,6 @@ export function soundcloudClientIdFromPage(html: string): string | null {
 	);
 }
 
-/**
- * The configured proxy, when Bun's fetch can use it: it takes HTTP(S)
- * proxies but not SOCKS.
- */
-export function fetchProxy(
-	env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
-	const proxy =
-		env.SC_API_PROXY?.trim() ||
-		env.CLOAKBROWSER_PROXY?.trim() ||
-		env.PROXY_URL?.trim();
-	return proxy && /^https?:\/\//i.test(proxy) ? proxy : undefined;
-}
-
 export async function fetchSoundcloudClientId(
 	fetchPage: (url: string) => Promise<Response> = (url) =>
 		fetch(url, {
@@ -300,7 +321,7 @@ export async function fetchSoundcloudClientId(
 		: null;
 	if (!clientId) {
 		throw new Error(
-			`Could not read the SoundCloud client id from soundcloud.com (HTTP ${response.status}).`,
+			`soundcloud.com did not name one (HTTP ${response.status}).`,
 		);
 	}
 	return clientId;
@@ -333,6 +354,7 @@ export interface FirefoxSignInOptions<T> {
 	profileRoot?: string;
 	/** Defaults to `focusFirefoxWindow`. */
 	focusWindow?: (pid: number) => boolean;
+	signal?: AbortSignal;
 }
 
 /** How long a new Firefox gets to show its window before focusing stops. */
@@ -343,7 +365,7 @@ const FOCUS_WINDOW_MS = 30_000;
  * The remote browser's X display has no window manager, so clicking a window
  * does not focus it, and typing would reach the gate browser behind Firefox.
  */
-export function focusFirefoxWindow(pid: number): boolean {
+function focusFirefoxWindow(pid: number): boolean {
 	const input = X11Input.open();
 	// No X display, so nothing to focus.
 	if (!input) return true;
@@ -369,9 +391,16 @@ export async function signInWithFirefox<T>(
 		pollMs = 1_000,
 		profileRoot = firefoxProfileRoot(),
 		focusWindow = focusFirefoxWindow,
+		signal,
 	}: FirefoxSignInOptions<T>,
 ): Promise<{ result: T; cookies: CookieData[] }> {
-	const profile = await createFirefoxProfile(profileRoot);
+	const proxyPrefs = firefoxProxyPrefs();
+	if (!proxyPrefs) {
+		console.warn(
+			'Firefox cannot use the configured proxy, so it connects without it.',
+		);
+	}
+	const profile = await createFirefoxProfile(profileRoot, proxyPrefs ?? []);
 	let firefoxProcess: ReturnType<typeof Bun.spawn> | null = null;
 	try {
 		firefoxProcess = Bun.spawn(firefoxCommand(firefox, profile, [url]), {
@@ -382,7 +411,9 @@ export async function signInWithFirefox<T>(
 		const deadline = Date.now() + timeoutMs;
 		const focusUntil = Date.now() + FOCUS_WINDOW_MS;
 		let focused = false;
+		let readError: unknown;
 		for (;;) {
+			signal?.throwIfAborted();
 			const exited = hasExited(firefoxProcess);
 			if (!focused && !exited && Date.now() < focusUntil) {
 				try {
@@ -391,7 +422,12 @@ export async function signInWithFirefox<T>(
 					focused = true;
 				}
 			}
-			const cookies = await readFirefoxCookies(profile).catch(() => []);
+			readError = undefined;
+			const cookies = await readFirefoxCookies(profile).catch((error) => {
+				// Normal at first, until Firefox has created its database.
+				readError = error;
+				return [];
+			});
 			const result = done(cookies);
 			if (result !== null) {
 				await stopFirefox(firefoxProcess);
@@ -404,7 +440,9 @@ export async function signInWithFirefox<T>(
 				throw new Error(`Firefox closed before ${what} finished.`);
 			}
 			if (Date.now() > deadline) {
-				throw new Error(`Timed out waiting for ${what}.`);
+				throw new Error(
+					`Timed out waiting for ${what}.${readError ? ` Firefox's cookies could not be read: ${readError}` : ''}`,
+				);
 			}
 			await timeout(pollMs);
 		}

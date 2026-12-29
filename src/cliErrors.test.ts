@@ -54,6 +54,18 @@ describe('classifyError', () => {
 		['fetch failed', 'NETWORK', EXIT.transient, true],
 		['The operation timed out.', 'NETWORK', EXIT.transient, true],
 		['Hypeddit step 3 never finished', 'FAILED', EXIT.failure, false],
+		[
+			'Timed out waiting for SoundCloud OAuth Allow / StillHype callback.',
+			'FAILED',
+			EXIT.failure,
+			false,
+		],
+		[
+			'SoundCloud blocked this browser or network.',
+			'FAILED',
+			EXIT.failure,
+			false,
+		],
 	])('%p is %p', (message, code, exitCode, transient) => {
 		const info = classifyError(new Error(message));
 		expect(info).toMatchObject({ code, exitCode, transient, message });
@@ -65,6 +77,9 @@ describe('classifyError', () => {
 			code: 'ECONNRESET',
 		});
 		expect(classifyError(error).code).toBe('NETWORK');
+		expect(
+			classifyError(new Error('Could not open a.test', { cause: error })).code,
+		).toBe('NETWORK');
 	});
 
 	test('takes non-Error values', () => {

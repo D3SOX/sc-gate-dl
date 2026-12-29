@@ -11,173 +11,107 @@ import { PumpyoursoundDownloader } from './pumpyoursound';
 import { StillhypeDownloader } from './stillhype';
 import type { GateConfig } from './types';
 
-const config: GateConfig = {
-	comment: '',
-	browserMode: 'headless',
-};
+const config: GateConfig = { comment: '', browserMode: 'headless' };
 
-type ClosableDownloader = {
-	close(): Promise<void>;
-};
-
-async function expectPendingWaitCancelled(
-	downloader: ClosableDownloader,
-): Promise<void> {
-	let rejectPending = (_error: Error) => {};
-	const pending = new Promise<void>((_resolve, reject) => {
-		rejectPending = reject;
-	});
-	const settled = pending.catch((error: unknown) => error);
-	const events: string[] = [];
-
-	Object.assign(downloader, {
-		cancelPendingDownloadWait: () => {
-			events.push('cancel');
-			rejectPending(new Error('Download was canceled'));
-		},
-		browserLaunch: {
-			close: async () => {
-				events.push('close');
-			},
-		},
-	});
-
-	await downloader.close();
-
-	expect(events).toEqual(['cancel', 'close']);
-	expect(await settled).toEqual(new Error('Download was canceled'));
-}
-
-describe('browser gate cancellation', () => {
-	for (const [name, create] of [
-		['Droploud', () => new DroploudDownloader(config)],
-		['GateRush', () => new GaterushDownloader(config)],
-		['DownloadGater', () => new DownloadgaterDownloader(config)],
-		['StillHype', () => new StillhypeDownloader(config)],
-		['Hypeddit', () => new HypedditDownloader(config)],
-	] satisfies Array<[string, () => ClosableDownloader]>) {
-		test(`${name} rejects a pending download wait before closing`, async () => {
-			await expectPendingWaitCancelled(create());
+describe('closing a gate', () => {
+	for (const Downloader of [
+		ArtistfyDownloader,
+		BackyardmixDownloader,
+		DownloadgaterDownloader,
+		DroploudDownloader,
+		FangateDownloader,
+		GaterushDownloader,
+		HypedditDownloader,
+		MypresskitDownloader,
+		PumpyoursoundDownloader,
+		StillhypeDownloader,
+	]) {
+		test(`${Downloader.name} aborts its waits, then the file download and the browser`, async () => {
+			const downloader = new Downloader(config);
+			const events: string[] = [];
+			const closable = (name: string) => ({
+				close: async () => {
+					events.push(name);
+				},
+			});
+			// biome-ignore lint/complexity/useLiteralKeys: the signal is protected.
+			downloader['signal'].addEventListener('abort', () =>
+				events.push('abort'),
+			);
+			Object.assign(downloader, {
+				fileDownloader: closable('file'),
+				browserLaunch: closable('browser'),
+			});
+			await downloader.close();
+			expect(events).toEqual(['abort', 'file', 'browser']);
 		});
 	}
 
-	test('MyPressKit aborts its direct file transfer before closing', async () => {
-		const downloader = new MypresskitDownloader(config);
-		const downloadAbortController = new AbortController();
-		const events: string[] = [];
-		downloadAbortController.signal.addEventListener('abort', () => {
-			events.push('abort');
+	for (const Downloader of [ArtistfyDownloader, DroploudDownloader]) {
+		test(`${Downloader.name} waits until Firefox has closed`, async () => {
+			const firefox = Promise.withResolvers<void>();
+			const downloader = new Downloader(config);
+			Object.assign(downloader, { firefoxRun: firefox.promise });
+			let closed = false;
+			const closing = downloader.close().then(() => {
+				closed = true;
+			});
+			await Bun.sleep(10);
+			expect(closed).toBeFalse();
+			firefox.reject(new Error('Download cancelled'));
+			await closing;
 		});
-		Object.assign(downloader, {
-			downloadAbortController,
-			browserLaunch: {
-				close: async () => {
-					events.push('close');
-				},
-			},
+	}
+});
+
+// A closed page answers like one that is not ready yet, so these loops used to
+// keep a cancelled job in its queue slot until their own time limit.
+describe('cancelling a gate ends its poll loops', () => {
+	const page = {
+		isClosed: () => false,
+		url: () => 'https://gate.test/',
+		evaluate: async () => {
+			throw new Error('Execution context was destroyed');
+		},
+		setRequestInterception: async () => {},
+		on: () => {},
+		off: () => {},
+	};
+	for (const [Downloader, loop, args] of [
+		[GaterushDownloader, 'completeSoundcloudOauth', [page]],
+		[
+			GaterushDownloader,
+			'readRewardLink',
+			[{ ...page, evaluate: async () => {} }, 'slug'],
+		],
+		[StillhypeDownloader, 'completeSoundcloudOauth', []],
+		[StillhypeDownloader, 'waitForGateReady', [page]],
+		[
+			MypresskitDownloader,
+			'approveSoundcloudOauth',
+			['test', async () => false],
+		],
+		[PumpyoursoundDownloader, 'waitForStepDone', [page, 0, 'test']],
+	] as const) {
+		test(`${Downloader.name}.${loop}`, async () => {
+			const downloader = new Downloader(config);
+			Object.assign(downloader, { browser: { pages: async () => [] } });
+			const run = (
+				downloader as unknown as Record<
+					string,
+					(...args: readonly unknown[]) => Promise<unknown>
+				>
+			)[loop]?.(...args);
+			const settled = Promise.race([
+				run?.then(
+					() => 'finished',
+					() => 'stopped',
+				),
+				Bun.sleep(2_000).then(() => 'still running'),
+			]);
+			await Bun.sleep(10);
+			await downloader.close();
+			expect(await settled).toBe('stopped');
 		});
-
-		await downloader.close();
-
-		expect(events).toEqual(['abort', 'close']);
-	});
-
-	test('PumpYourSound closes its direct downloader before the browser', async () => {
-		const downloader = new PumpyoursoundDownloader(config);
-		const events: string[] = [];
-		Object.assign(downloader, {
-			directDownloader: {
-				close: async () => {
-					events.push('direct');
-				},
-			},
-			browserLaunch: {
-				close: async () => {
-					events.push('close');
-				},
-			},
-		});
-
-		await downloader.close();
-
-		expect(events).toEqual(['direct', 'close']);
-	});
-
-	test('Fangate aborts its API calls and file download before closing', async () => {
-		const downloader = new FangateDownloader(config);
-		const abortController = new AbortController();
-		const events: string[] = [];
-		abortController.signal.addEventListener('abort', () => {
-			events.push('abort');
-		});
-		Object.assign(downloader, {
-			abortController,
-			fileDownloader: {
-				close: async () => {
-					events.push('file');
-				},
-			},
-			browserLaunch: {
-				close: async () => {
-					events.push('close');
-				},
-			},
-		});
-
-		await downloader.close();
-
-		expect(events).toEqual(['abort', 'file', 'close']);
-	});
-
-	test('Backyard Mix aborts its API calls and file download before closing', async () => {
-		const downloader = new BackyardmixDownloader(config);
-		const abortController = new AbortController();
-		const events: string[] = [];
-		abortController.signal.addEventListener('abort', () => {
-			events.push('abort');
-		});
-		Object.assign(downloader, {
-			abortController,
-			fileDownloader: {
-				close: async () => {
-					events.push('file');
-				},
-			},
-			browserLaunch: {
-				close: async () => {
-					events.push('close');
-				},
-			},
-		});
-
-		await downloader.close();
-
-		expect(events).toEqual(['abort', 'file', 'close']);
-	});
-
-	test('Artistfy aborts its API calls and file download before closing', async () => {
-		const downloader = new ArtistfyDownloader(config);
-		const abortController = new AbortController();
-		const events: string[] = [];
-		abortController.signal.addEventListener('abort', () => {
-			events.push('abort');
-		});
-		Object.assign(downloader, {
-			abortController,
-			fileDownloader: {
-				close: async () => {
-					events.push('file');
-				},
-			},
-			browserLaunch: {
-				close: async () => {
-					events.push('close');
-				},
-			},
-		});
-
-		await downloader.close();
-
-		expect(events).toEqual(['abort', 'file', 'close']);
-	});
+	}
 });

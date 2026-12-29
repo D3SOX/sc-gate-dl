@@ -1,41 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { mkdtempDisposable, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
 	canAccessSoundcloudOriginalDownload,
 	parseYtDlpProgressLine,
-	readProcessLines,
+	YtDlpDownloader,
 } from './ytdlp';
-
-const streamChunks = (...chunks: string[]) =>
-	new ReadableStream<Uint8Array>({
-		start(controller) {
-			for (const chunk of chunks) {
-				controller.enqueue(new TextEncoder().encode(chunk));
-			}
-			controller.close();
-		},
-	});
-
-describe('readProcessLines', () => {
-	test('splits chunked output and filters handled progress lines', async () => {
-		const handled: string[] = [];
-		const output = await readProcessLines(
-			streamChunks('SC_GATE_', 'PROGRESS\n./downloads/', 'track.flac\n'),
-			(line) => {
-				handled.push(line);
-				return !line.startsWith('SC_GATE_PROGRESS');
-			},
-		);
-
-		expect(handled).toEqual(['SC_GATE_PROGRESS', './downloads/track.flac']);
-		expect(output).toEqual(['./downloads/track.flac']);
-	});
-
-	test('preserves a final line without a newline', async () => {
-		expect(await readProcessLines(streamChunks('metadata json'))).toEqual([
-			'metadata json',
-		]);
-	});
-});
 
 describe('parseYtDlpProgressLine', () => {
 	test('calculates byte progress using the exact total', () => {
@@ -75,3 +46,22 @@ describe('canAccessSoundcloudOriginalDownload', () => {
 		).toBe(false);
 	});
 });
+
+test.skipIf(process.platform === 'win32')(
+	'stops yt-dlp for lack of output, not for a long run',
+	async () => {
+		await using dir = await mkdtempDisposable(join(tmpdir(), 'sc-gate-dl-'));
+		// Prints a line every 0.2 s for 1 s, or nothing for 5 s.
+		await writeFile(
+			join(dir.path, 'yt-dlp'),
+			'#!/bin/sh\n[ "$1" = hang ] && exec sleep 5\nfor i in 1 2 3 4 5; do echo "$i"; sleep 0.2; done\n',
+			{ mode: 0o755 },
+		);
+		spyOn(Bun, 'which').mockReturnValue(join(dir.path, 'yt-dlp'));
+		const downloader = new YtDlpDownloader('Test');
+		expect(await downloader.runYtDlp(['run'], 600)).toBe('1\n2\n3\n4\n5');
+		await expect(downloader.runYtDlp(['hang'], 300)).rejects.toThrow(
+			'yt-dlp made no progress for 0.3 seconds',
+		);
+	},
+);

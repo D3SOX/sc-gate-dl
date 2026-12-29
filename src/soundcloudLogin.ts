@@ -4,27 +4,40 @@ import type {
 	CookieData,
 	ElementHandle,
 	Page,
-} from 'puppeteer';
+} from 'puppeteer-core';
 import {
 	findFirefox,
 	firefoxDisabled,
 	signInWithFirefox,
 } from './firefoxLogin';
-import Selectors from './selectors';
-import { timeout, writeBrowserCookies } from './utils';
+import * as Selectors from './selectors';
+import type { ProgressCallback } from './types';
+import { errorMessage, timeout, writeBrowserCookies } from './utils';
 
 const SOUNDCLOUD_HOST_RE = /(^|\.)soundcloud\.com$/i;
 // SoundCloud has used both orders.
-export const LOGIN_COPY_RE =
+const LOGIN_COPY_RE =
 	/sign in or create an account|create an account or sign in/i;
 
 export const FIREFOX_MISSING_WARNING =
 	"⚠ Firefox was not found, so the SoundCloud sign-in happens in CloakBrowser instead. SoundCloud's bot protection (DataDome) blocks CloakBrowser more often; install Firefox (or point SC_GATE_DL_FIREFOX at it) for a more reliable sign-in.";
 
 /** Enough of a cookie for these checks; Puppeteer and Firefox cookies fit. */
-type CookieLike = { name: string; value: string; domain?: string };
-const isSoundcloudCookie = (cookie: CookieLike) =>
+export type CookieLike = { name: string; value: string; domain?: string };
+export const isSoundcloudCookie = (cookie: CookieLike) =>
 	SOUNDCLOUD_HOST_RE.test((cookie.domain ?? '').replace(/^\./, ''));
+
+/**
+ * The gate browser's SoundCloud session for Firefox. DataDome's cookie belongs
+ * to the browser it was issued to, so it stays behind.
+ */
+export async function soundcloudCookiesForFirefox(
+	browser: Browser,
+): Promise<CookieData[]> {
+	return (await browser.defaultBrowserContext().cookies()).filter(
+		(cookie) => isSoundcloudCookie(cookie) && cookie.name !== 'datadome',
+	);
+}
 
 export function hasSoundcloudRefreshToken(cookies: CookieLike[]): boolean {
 	return cookies.some(
@@ -43,9 +56,9 @@ export function hasSoundcloudRefreshToken(cookies: CookieLike[]): boolean {
 export function pickSoundcloudSignInCookies<T extends CookieLike>(
 	cookies: T[],
 ): T[] {
-	const keep = new Set(['oauth_token', 'oauth_refresh_token', 'datadome']);
+	const dropped = new Set(['oauth_token', 'oauth_refresh_token', 'datadome']);
 	return cookies.filter(
-		(cookie) => isSoundcloudCookie(cookie) && !keep.has(cookie.name),
+		(cookie) => isSoundcloudCookie(cookie) && !dropped.has(cookie.name),
 	);
 }
 
@@ -57,6 +70,7 @@ export async function signInToSoundcloudInFirefox(
 	firefox: string,
 	signIn: typeof signInWithFirefox = signInWithFirefox,
 	log: (line: string) => void = console.log,
+	signal?: AbortSignal,
 ): Promise<CookieData[]> {
 	log(
 		'Sign in to SoundCloud in the Firefox window that opens. If SoundCloud says "You have been blocked", reload the page.',
@@ -65,6 +79,7 @@ export async function signInToSoundcloudInFirefox(
 		url: 'https://soundcloud.com/signin',
 		what: 'the SoundCloud sign-in',
 		done: (cookies) => (hasSoundcloudRefreshToken(cookies) ? cookies : null),
+		signal,
 	});
 	// The read after closing Firefox is the most complete one.
 	return hasSoundcloudRefreshToken(cookies) ? cookies : result;
@@ -75,6 +90,8 @@ export interface FirefoxSignInOptions {
 	firefox?: () => string | null;
 	firefoxSignIn?: (firefox: string) => Promise<CookieData[]>;
 	log?: (line: string) => void;
+	/** Closes Firefox and rejects. */
+	signal?: AbortSignal;
 }
 
 /**
@@ -87,6 +104,7 @@ export async function soundcloudSessionFromFirefox({
 	firefox = findFirefox,
 	firefoxSignIn,
 	log = console.log,
+	signal,
 }: FirefoxSignInOptions = {}): Promise<CookieData[] | null> {
 	const path = firefox();
 	if (!path) {
@@ -97,12 +115,13 @@ export async function soundcloudSessionFromFirefox({
 		const cookies = await (
 			firefoxSignIn ??
 			((path: string) =>
-				signInToSoundcloudInFirefox(path, signInWithFirefox, log))
+				signInToSoundcloudInFirefox(path, signInWithFirefox, log, signal))
 		)(path);
 		return pickSoundcloudSignInCookies(cookies);
 	} catch (error) {
+		signal?.throwIfAborted();
 		log(
-			`The Firefox sign-in did not finish (${error instanceof Error ? error.message : String(error)}). Sign in in the browser window instead.`,
+			`The Firefox sign-in did not finish (${errorMessage(error)}). Sign in in the browser window instead.`,
 		);
 		return null;
 	}
@@ -137,7 +156,7 @@ function isDatadomeBlockFrame(frameUrl: string): boolean {
 	}
 }
 
-export function isSoundcloudBlocked(
+function isSoundcloudBlocked(
 	pageUrl: string,
 	text: string,
 	frameUrls: string[] = [],
@@ -149,7 +168,7 @@ export function isSoundcloudBlocked(
 	);
 }
 
-/** SoundCloud's block page never turns into a login, so stop instead of waiting. */
+/** For a gate; someone who is signing in gets `soundcloudBlockHint` instead. */
 export function throwIfSoundcloudBlocked(
 	pageUrl: string,
 	text: string,
@@ -175,12 +194,13 @@ export async function isSoundcloudPageBlocked(page: Page): Promise<boolean> {
 
 /**
  * For a sign-in someone is doing in the window: a block can clear when the
- * page is reloaded, so say that once per block and keep waiting.
+ * page is reloaded, so say that once per block and keep waiting. The returned
+ * check is true while the page is blocked.
  */
 export function soundcloudBlockHint(
 	page: Page,
 	log: (line: string) => void = console.log,
-): () => Promise<void> {
+): () => Promise<boolean> {
 	let shown = false;
 	return async () => {
 		const blocked = await isSoundcloudPageBlocked(page);
@@ -190,6 +210,7 @@ export function soundcloudBlockHint(
 			);
 		}
 		shown = blocked;
+		return blocked;
 	};
 }
 
@@ -228,16 +249,14 @@ const SOUNDCLOUD_SESSION_CHECK_URL =
 
 type SoundcloudLoginWaitOptions = FirefoxSignInOptions & {
 	interactive: boolean;
-	onWaiting: () => void;
+	onProgress: ProgressCallback | null;
 	timeoutMs?: number;
 };
 
 export async function saveSoundcloudLogin(
 	context: BrowserContext,
 ): Promise<void> {
-	const cookies = (await context.cookies()).filter((cookie) =>
-		SOUNDCLOUD_HOST_RE.test(cookie.domain.replace(/^\./, '')),
-	);
+	const cookies = (await context.cookies()).filter(isSoundcloudCookie);
 	if (cookies.length > 0) await writeBrowserCookies(cookies);
 }
 
@@ -247,14 +266,22 @@ export async function waitForSoundcloudLogin(
 	options: SoundcloudLoginWaitOptions,
 ): Promise<boolean> {
 	if (!(await isSoundcloudLoginPage(page))) return false;
+	// An authorize page can show the sign-in text before the session applies.
+	await timeout(1_500);
+	if (!(await isSoundcloudLoginPage(page))) return false;
 	if (!options.interactive) {
 		throw new Error(
-			'SoundCloud is not logged in. Use visible headed mode or run Initialize Logins first.',
+			'SoundCloud is not logged in. Sign in under Settings > Accounts in the Web UI or with `bun start --login`, or use the headed browser mode.',
 		);
 	}
 
 	const context = page.browserContext();
-	options.onWaiting();
+	options.onProgress?.(
+		'handling_gates',
+		'Log in to SoundCloud in the browser to continue...',
+		50,
+		{ currentGate: 'soundcloud', browserActive: true, requiresAttention: true },
+	);
 	// Sign in in Firefox and hand the session to this page; its own window
 	// stays usable when that does not work out.
 	const session = await soundcloudSessionFromFirefox(options);
@@ -264,8 +291,13 @@ export async function waitForSoundcloudLogin(
 	}
 	await page.bringToFront().catch(() => {});
 	const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
+	const hintIfBlocked = soundcloudBlockHint(page, options.log);
 	while (Date.now() < deadline) {
-		if (page.isClosed() || !(await isSoundcloudLoginPage(page))) {
+		options.signal?.throwIfAborted();
+		if (
+			page.isClosed() ||
+			!((await hintIfBlocked()) || (await isSoundcloudLoginPage(page)))
+		) {
 			await saveSoundcloudLogin(context);
 			return true;
 		}
@@ -280,12 +312,34 @@ async function hasSoundcloudSession(context: BrowserContext): Promise<boolean> {
 		(cookie) =>
 			cookie.name === 'oauth_token' &&
 			cookie.value !== '' &&
-			SOUNDCLOUD_HOST_RE.test(cookie.domain.replace(/^\./, '')),
+			isSoundcloudCookie(cookie),
 	);
 }
 
 /**
- * Initialize Logins: signs the browser in to SoundCloud and saves the cookies.
+ * Polls until `poll` answers something. A closed login window never finishes
+ * its login, so that ends the wait too.
+ */
+export async function waitFor<T>(
+	page: Page,
+	what: string,
+	poll: () => Promise<T | null | false>,
+	timeoutMs: number,
+): Promise<T> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (page.isClosed() || !page.browser().connected) {
+			throw new Error(`The browser window closed before ${what} finished.`);
+		}
+		const value = await poll().catch(() => null);
+		if (value) return value;
+		await timeout(1_000);
+	}
+	throw new Error(`Timed out waiting for ${what}.`);
+}
+
+/**
+ * Signs the gate browser in to SoundCloud and saves the cookies.
  *
  * Gates authorize through secure.soundcloud.com, which keeps its own session.
  * An old `oauth_token` cookie still makes soundcloud.com look logged in when
@@ -297,7 +351,6 @@ async function hasSoundcloudSession(context: BrowserContext): Promise<boolean> {
 export async function signInToSoundcloud(
 	browser: Browser,
 	options: FirefoxSignInOptions & {
-		solveCaptcha?: (page: Page) => Promise<void>;
 		timeoutMs?: number;
 		/** A session from an earlier sign-in; skips the Firefox sign-in. */
 		signInCookies?: CookieData[];
@@ -310,9 +363,7 @@ export async function signInToSoundcloud(
 		[];
 	const context = browser.defaultBrowserContext();
 	const staleSession = (await context.cookies()).filter(
-		(cookie) =>
-			cookie.name === 'oauth_token' &&
-			SOUNDCLOUD_HOST_RE.test(cookie.domain.replace(/^\./, '')),
+		(cookie) => cookie.name === 'oauth_token' && isSoundcloudCookie(cookie),
 	);
 	if (staleSession.length > 0) await context.deleteCookie(...staleSession);
 	if (session.length > 0) await context.setCookie(...session);
@@ -339,17 +390,6 @@ export async function signInToSoundcloud(
 		await page.goto('https://soundcloud.com/signin', {
 			waitUntil: 'domcontentloaded',
 		});
-		const captcha = await page
-			.waitForSelector(Selectors.SOUNDCLOUD_CAPTCHA_CONTAINER, {
-				timeout: 5_000,
-			})
-			.catch(() => null);
-		if (captcha) {
-			log(
-				'SoundCloud captcha present during login; solve it in the browser window if needed.',
-			);
-			await options.solveCaptcha?.(page);
-		}
 
 		// The page header links the library even when logged out, so wait for
 		// the session cookie that sign-in sets instead.
@@ -358,18 +398,22 @@ export async function signInToSoundcloud(
 				? 'Waiting for SoundCloud to sign in the browser with that session (sign in there only if it asks)...'
 				: 'Sign in to SoundCloud in the browser window...',
 		);
-		const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
 		const hintIfBlocked = soundcloudBlockHint(page, log);
-		while (!(await hasSoundcloudSession(context))) {
-			if (Date.now() > deadline) {
-				throw new Error('Timed out waiting for SoundCloud sign-in.');
-			}
-			await hintIfBlocked();
-			await timeout(1_000);
-		}
-		await page.goto('https://soundcloud.com/you/library', {
-			waitUntil: 'domcontentloaded',
-		});
+		await waitFor(
+			page,
+			'the SoundCloud sign-in',
+			async () => {
+				await hintIfBlocked();
+				return hasSoundcloudSession(context);
+			},
+			options.timeoutMs ?? 10 * 60_000,
+		);
+		// The sign-in is done; a slow page must not cost it.
+		await page
+			.goto('https://soundcloud.com/you/library', {
+				waitUntil: 'domcontentloaded',
+			})
+			.catch(() => {});
 		// Signing this browser in to soundcloud.com replaces the authorize
 		// session with one SoundCloud sometimes no longer accepts on
 		// secure.soundcloud.com, where gates connect; the next gate then asks

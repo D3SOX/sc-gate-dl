@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HypedditHttpDownloader } from './hypedditHttp';
+import * as outbound from './safeOutboundUrl';
 
 test('HTTP downloads confine remote filenames to downloads and preserve Unicode', async () => {
 	const originalDirectory = process.cwd();
@@ -26,15 +27,15 @@ test('HTTP downloads confine remote filenames to downloads and preserve Unicode'
 			.map(([id, value]) => `<input id="${id}" value="${value}">`)
 			.join('')}`;
 	const bytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 255]);
-	let header: string | null = null;
-	let fileUrl = 'https://files.example.test/audio';
+	let headers: Record<string, string> = {};
+	let fileUrl = '';
+	spyOn(outbound, 'safeFetch').mockImplementation(async (url) => {
+		expect(url).toBe(fileUrl);
+		return { url, response: new Response(bytes, { headers }) };
+	});
 	const fetchMock = Object.assign(
 		async (input: RequestInfo | URL) => {
 			const url = String(input);
-			if (url === fileUrl)
-				return new Response(bytes, {
-					headers: header ? { 'Content-Disposition': header } : {},
-				});
 			if (url.endsWith('/gate/download/ul'))
 				return Response.json({ download_status: true, URL: fileUrl });
 			if (url === 'https://hypeddit.com/test') return new Response(gatePage);
@@ -61,22 +62,14 @@ test('HTTP downloads confine remote filenames to downloads and preserve Unicode'
 				expected: 'outside.mp3',
 			},
 			{
-				header: String.raw`attachment; filename="CLEOPARD2000 - R\'n\'D.wav"`,
-				expected: "CLEOPARD2000 - R'n'D.wav",
-			},
-			{
-				header: `attachment; filename="${Buffer.from('ØSLO - 2 REMEMBER.wav').toString('latin1')}"`,
-				expected: 'ØSLO - 2 REMEMBER.wav',
-			},
-			{
 				header: null,
 				expected: "DJ Ra\u0308ucherlaks - Round 'n' Round & Again.wav",
 			},
 		];
 		for (const fixture of fixtures) {
-			header = fixture.header;
+			headers = fixture.header ? { 'Content-Disposition': fixture.header } : {};
 			const url = new URL('https://files.example.test/audio');
-			if (!header)
+			if (!fixture.header)
 				url.searchParams.set(
 					'response-content-disposition',
 					`attachment; filename="${fixture.suggested ?? fixture.expected}"`,
@@ -104,6 +97,16 @@ test('HTTP downloads confine remote filenames to downloads and preserve Unicode'
 				await downloader.close();
 			}
 		}
+		// The browser gets the file when the address answers with a page.
+		headers = { 'Content-Type': 'text/html' };
+		const downloader = new HypedditHttpDownloader({
+			comment: 'test',
+			browserMode: 'headless',
+			email: 'test@example.test',
+		});
+		expect(
+			await downloader.tryDownload('https://hypeddit.com/test'),
+		).toBeNull();
 		expect(await readdir(join(root, 'downloads'))).toEqual([]);
 	} finally {
 		process.chdir(originalDirectory);

@@ -1,11 +1,5 @@
 import type { AccountFollowings } from './soundcloud';
-
-/** The account a job's gates ran on and the users they made it follow. */
-export interface GateFollows {
-	accountId: string | null;
-	/** Null when an attempt could not tell whom its gate followed. */
-	followed: Set<number> | null;
-}
+import type { GateFollows } from './types';
 
 /**
  * Adds one gate attempt to a job's record. [before] and [after] are the
@@ -13,7 +7,7 @@ export interface GateFollows {
  * follows made between attempts never count as the gate's.
  */
 export function addGateFollows(
-	previous: GateFollows | undefined,
+	previous: GateFollows | null,
 	before: AccountFollowings | null,
 	after: AccountFollowings | null,
 ): GateFollows {

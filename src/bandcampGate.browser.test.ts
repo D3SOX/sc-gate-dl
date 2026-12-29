@@ -1,21 +1,14 @@
-import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
-import type { Browser } from 'puppeteer';
+import { expect, spyOn, test } from 'bun:test';
 import { BandcampGateDownloader } from './bandcampGate';
-import { launchAppBrowser } from './browserLaunch';
 import { DirectDownloader } from './directDownload';
+import { useTestBrowser } from './testBrowser';
 
-let browser: Browser;
-beforeAll(async () => {
-	browser = await launchAppBrowser({ headless: true, humanize: false });
-}, 30_000);
-afterAll(async () => {
-	await browser?.close();
-});
+const browser = useTestBrowser();
 
 // Local browser replay of the actual Bandcamp controls. No email is sent,
 // no public gate is submitted, and the file fetch is replaced by a spy.
 test('free Bandcamp UI keeps MP3 320 and waits for its regenerated download link', async () => {
-	const context = await browser.createBrowserContext();
+	const context = await browser().createBrowserContext();
 	const page = await context.newPage();
 	await page.setRequestInterception(true);
 	page.on('request', (request) => {
@@ -55,10 +48,8 @@ document.querySelector('#complete').onclick=()=>location.href='/download/test';
 	).mockResolvedValue('recording.mp3');
 	try {
 		expect(
-			await downloader.downloadAudio('https://artist.bandcamp.com/track/test', {
-				originalOnly: true,
-			}),
-		).toEqual({ filename: 'recording.mp3', method: 'gate' });
+			await downloader.downloadAudio('https://artist.bandcamp.com/track/test'),
+		).toBe('recording.mp3');
 		await completedForm;
 		expect(direct).toHaveBeenCalledWith(
 			'https://t4.bcbits.com/download/test/mp3-320/123',

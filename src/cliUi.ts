@@ -2,8 +2,7 @@
  * Small terminal styling helpers for the CLI: colors that turn themselves off
  * where they would show up as garbage, boxes, badges and number formats.
  */
-import type { SoundcloudLoginState } from './soundcloud';
-import type { SearchResult, SearchSource } from './types';
+import type { SearchResult, SearchSource, SoundcloudLoginState } from './types';
 
 const CODES = {
 	bold: [1, 22],

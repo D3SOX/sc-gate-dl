@@ -13,16 +13,16 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-	fetchProxy,
 	fetchSoundcloudClientId,
 	findFirefox,
 	firefoxCommand,
 	firefoxProfileRoot,
-	installedWindowsFirefox,
 	readFirefoxCookies,
+	removeTemporaryProfile,
 	signInWithFirefox,
 	soundcloudClientIdFromPage,
 } from './firefoxLogin';
+import { fetchProxy } from './proxy';
 
 const MOZ_COOKIES = `CREATE TABLE moz_cookies (
 	id INTEGER PRIMARY KEY, originAttributes TEXT NOT NULL DEFAULT '',
@@ -35,10 +35,7 @@ let dir: string;
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), 'sc-gate-firefox-'));
 });
-// Windows can hold a closed browser's files for a moment.
-afterEach(() =>
-	rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
-);
+afterEach(() => removeTemporaryProfile(dir));
 
 describe('readFirefoxCookies', () => {
 	test('reads cookies Firefox still holds in its write-ahead log', async () => {
@@ -171,11 +168,6 @@ test('findFirefox falls back to the Windows install folder', () => {
 	).toBeNull();
 });
 
-test('installedWindowsFirefox only looks on Windows', () => {
-	expect(installedWindowsFirefox('linux', () => true)).toBeNull();
-	expect(installedWindowsFirefox('win32', () => false)).toBeNull();
-});
-
 describe('signInWithFirefox', () => {
 	/** A stand-in for Firefox that writes a sign-in cookie into its profile. */
 	const FAKE_FIREFOX = `import { Database } from 'bun:sqlite';
@@ -291,6 +283,27 @@ setInterval(() => {}, 1000);
 		// The temporary profile is gone again; the folder Snap uses stays.
 		expect(existsSync(profile)).toBe(false);
 		expect(existsSync(profileRoot)).toBe(true);
+	});
+
+	test('a cancel closes Firefox and deletes the profile', async () => {
+		const cancel = new AbortController();
+		const signIn = signInWithFirefox(await fakeFirefox('sign in'), {
+			url: 'https://soundcloud.com/signin',
+			what: 'the test sign-in',
+			done: (cookies) => {
+				if (cookies.length > 0) cancel.abort(new Error('Download cancelled'));
+				return null;
+			},
+			pollMs: 50,
+			focusWindow: () => true,
+			signal: cancel.signal,
+		});
+		await expect(signIn).rejects.toThrow('Download cancelled');
+		const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
+		expect(() => process.kill(pid, 0)).toThrow();
+		expect(existsSync(await readFile(join(dir, 'profile'), 'utf8'))).toBe(
+			false,
+		);
 	});
 
 	test('stops when Firefox is closed before the sign-in', async () => {

@@ -1,12 +1,6 @@
-export const NO_HYPEDDIT_DOWNLOAD = 'Hypeddit page has no download link';
-
-export class NoHypedditDownloadError extends Error {
-	constructor() {
-		super(
-			`${NO_HYPEDDIT_DOWNLOAD}; this smartlink only offers listening or purchase links.`,
-		);
-		this.name = 'NoHypedditDownloadError';
-	}
+/** A result that a retry in the browser would only repeat. */
+export class HypedditGateError extends Error {
+	override name = 'HypedditGateError';
 }
 
 /** Inspect the links the page actually offers; missing gate markup alone is inconclusive. */
@@ -44,11 +38,14 @@ export function inspectHypedditPage(
 		}
 	}
 	if (downloads.size > 1)
-		throw new Error(
+		throw new HypedditGateError(
 			'Multiple Hypeddit download links are available. Choose the recording manually.',
 		);
 	const destination = [...downloads][0];
 	if (destination) return destination;
-	if (links && !otherDownload) throw new NoHypedditDownloadError();
+	if (links && !otherDownload)
+		throw new HypedditGateError(
+			'Hypeddit page has no download link; this smartlink only offers listening or purchase links.',
+		);
 	return null;
 }

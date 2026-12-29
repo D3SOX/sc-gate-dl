@@ -1,6 +1,6 @@
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
-import type { CookieData } from 'puppeteer';
-import { loadCookies } from './utils';
+import { readFile } from 'node:fs/promises';
+import type { CookieData } from 'puppeteer-core';
+import { errorMessage, loadCookies, writePrivateFile } from './utils';
 
 const TOKEN_URL = 'https://secure.soundcloud.com/oauth/token';
 export const SOUNDCLOUD_TOKEN_FILE = 'soundcloud-token.json';
@@ -179,8 +179,11 @@ export class SoundcloudTokenRefresher {
 			) {
 				return stored as StoredTokens;
 			}
-		} catch {
-			// No saved chain yet.
+		} catch (error) {
+			// Without the file there is no saved chain yet.
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+				console.warn(`Ignoring ${this.file}: ${errorMessage(error)}`);
+			}
 		}
 		return {
 			accessToken: this.options.accessToken ?? '',
@@ -191,15 +194,7 @@ export class SoundcloudTokenRefresher {
 
 	private async save(tokens: StoredTokens): Promise<void> {
 		if (this.retired) return;
-		const temporary = `${this.file}.${crypto.randomUUID()}.tmp`;
-		try {
-			await writeFile(temporary, `${JSON.stringify(tokens, null, 2)}\n`, {
-				mode: 0o600,
-			});
-			if (!this.retired) await rename(temporary, this.file);
-		} finally {
-			await rm(temporary, { force: true }).catch(() => {});
-		}
+		await writePrivateFile(this.file, `${JSON.stringify(tokens, null, 2)}\n`);
 	}
 }
 
@@ -318,7 +313,10 @@ export async function envSoundcloudAccessToken(): Promise<string | undefined> {
 			refreshToken,
 			oauthToken,
 		).accessToken();
-	} catch {
+	} catch (error) {
+		console.warn(
+			`Could not renew the SoundCloud login: ${errorMessage(error)}`,
+		);
 		return fallback;
 	}
 }
@@ -338,45 +336,35 @@ export function authorizeSessionToken(value: string): string {
 	return Buffer.from(sealed, 'base64').toString();
 }
 
-/** A `Set-Cookie` header as a cookie of `host`; `deleted` for `Max-Age=0`. */
-function parseSetCookie(
-	header: string,
-	host: string,
-): { cookie: CookieData; deleted: boolean } | null {
-	const [pair = '', ...attributes] = header.split(';');
-	const eq = pair.indexOf('=');
-	if (eq <= 0) return null;
-	const cookie: CookieData = {
-		name: pair.slice(0, eq).trim(),
-		value: pair.slice(eq + 1).trim(),
-		domain: host,
-		path: '/',
-	};
-	let deleted = false;
-	for (const attribute of attributes) {
-		const [key = '', value = ''] = attribute
-			.split('=', 2)
-			.map((part) => part.trim());
-		switch (key.toLowerCase()) {
-			case 'domain':
-				cookie.domain = `.${value.replace(/^\./, '')}`;
-				break;
-			case 'path':
-				cookie.path = value;
-				break;
-			case 'max-age':
-				deleted = Number(value) <= 0;
-				cookie.expires = Date.now() / 1000 + Number(value);
-				break;
-			case 'secure':
-				cookie.secure = true;
-				break;
-			case 'httponly':
-				cookie.httpOnly = true;
-				break;
+/** The cookies an answer of api-auth sets and deletes, without unreadable ones. */
+function readSetCookies(
+	headers: string[],
+): { cookie: CookieData; deleted: boolean }[] {
+	return headers.flatMap((header) => {
+		let parsed: Bun.Cookie;
+		try {
+			parsed = Bun.Cookie.parse(header);
+		} catch {
+			return [];
 		}
-	}
-	return { cookie, deleted };
+		const { name, value, domain, path, secure, httpOnly, maxAge } = parsed;
+		const expires =
+			maxAge === undefined
+				? parsed.expires && parsed.expires.getTime() / 1000
+				: Date.now() / 1000 + maxAge;
+		return {
+			deleted: parsed.isExpired(),
+			cookie: {
+				name,
+				value,
+				domain: domain ? `.${domain.replace(/^\./, '')}` : AUTHORIZE_HOST,
+				path,
+				secure,
+				httpOnly,
+				...(expires && { expires }),
+			},
+		};
+	});
 }
 
 export interface LoadSoundcloudCookiesOptions {
@@ -440,10 +428,7 @@ export async function loadSoundcloudCookies(
 			},
 		);
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-		const answer = response.headers
-			.getSetCookie()
-			.map((header) => parseSetCookie(header, AUTHORIZE_HOST))
-			.filter((parsed) => parsed !== null);
+		const answer = readSetCookies(response.headers.getSetCookie());
 		const renewed = answer
 			.filter(({ deleted }) => !deleted)
 			.map(({ cookie }) => cookie);
@@ -458,7 +443,7 @@ export async function loadSoundcloudCookies(
 		];
 	} catch (error) {
 		log(
-			`Could not renew the SoundCloud gate session (${error instanceof Error ? error.message : String(error)}); a gate may ask to sign in.`,
+			`Could not renew the SoundCloud gate session (${errorMessage(error)}); a gate may ask to sign in.`,
 		);
 		return cookies;
 	}

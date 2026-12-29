@@ -1,6 +1,9 @@
-import { rename, rm } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
 import { Presets, SingleBar } from 'cli-progress';
+import type { Page } from 'puppeteer-core';
 import { AUDIO_OR_ARCHIVE_EXT_RE } from './directLinkRules';
+import { reserveDownloadFilename } from './downloadRename';
 import type { JobProgress, ProgressCallback } from './types';
 
 /** Cap for streamed downloads (audio files and zip packages). */
@@ -48,11 +51,6 @@ export interface DownloadBar {
 
 const mb = (bytes: number) => Number((bytes / 1024 / 1024).toFixed(2));
 
-/**
- * Terminal progress for a streamed download. Without a known size (no
- * Content-Length) a bar cannot show a percentage, so it prints a throttled MB
- * line instead; either way a long download no longer looks like a hang.
- */
 let quietProgress = false;
 
 /** --quiet: download bars draw nothing from now on. */
@@ -64,12 +62,17 @@ export function silenceProgressBars(): void {
  * Where download bars draw. cli-progress draws only on a TTY, so a quiet run
  * gets a stream that says it is none.
  */
-export function progressBarStream(): NodeJS.WritableStream {
+function progressBarStream(): NodeJS.WritableStream {
 	return quietProgress
 		? ({ isTTY: false, write: () => true } as unknown as NodeJS.WritableStream)
 		: process.stderr;
 }
 
+/**
+ * Terminal progress for a streamed download. Without a known size (no
+ * Content-Length) a bar cannot show a percentage, so it prints a throttled MB
+ * line instead; either way a long download no longer looks like a hang.
+ */
 export function createDownloadBar(
 	totalBytes: number,
 	write: (line: string) => void = (line) => console.log(line),
@@ -247,4 +250,105 @@ export async function saveDownloadStream(
 		}
 	}
 	return received;
+}
+
+/**
+ * Saves the file that `click` makes the page download and returns its name in
+ * `./downloads`. Aborting `signal` ends the wait with the signal's reason.
+ */
+export async function captureBrowserDownload(
+	page: Page,
+	{
+		label,
+		click,
+		signal,
+		onProgress,
+		startTimeoutMs = 60_000,
+		idleTimeoutMs = 60_000,
+	}: {
+		/** The gate's name, for errors. */
+		label: string;
+		click: () => Promise<unknown>;
+		signal: AbortSignal;
+		onProgress: ProgressCallback | null;
+		startTimeoutMs?: number;
+		/** Fails when no bytes arrive for this long. */
+		idleTimeoutMs?: number;
+	},
+): Promise<string> {
+	const client = await page.createCDPSession();
+	// Only this download writes here, so nothing is overwritten and a partial
+	// file goes with the folder.
+	const folder = resolve('./downloads', `.browser-${crypto.randomUUID()}`);
+	await mkdir(folder, { recursive: true });
+
+	const finished = Promise.withResolvers<{ guid: string; name: string }>();
+	// It can reject before it is awaited; the await still throws.
+	finished.promise.catch(() => {});
+	const onAbort = () => finished.reject(signal.reason);
+	signal.addEventListener('abort', onAbort);
+	let limit: ReturnType<typeof setTimeout> | undefined;
+	const failAfter = (ms: number, reason: string) => {
+		clearTimeout(limit);
+		limit = setTimeout(
+			() => finished.reject(new Error(`${label} download ${reason}`)),
+			ms,
+		);
+	};
+	const retry = setTimeout(() => {
+		console.log('Download not started after 10 seconds, clicking again...');
+		click().catch(() => {});
+	}, 10_000);
+
+	const report = downloadProgressReporter(onProgress);
+	let download = null as { guid: string; name: string } | null;
+	let bar = null as DownloadBar | null;
+	let received = 0;
+	let completed = false;
+	client.on('Browser.downloadWillBegin', ({ guid, suggestedFilename }) => {
+		// A second click can start the file again.
+		if (download) return;
+		clearTimeout(retry);
+		download = { guid, name: basename(suggestedFilename) };
+		console.log('Download started:', download.name);
+		onProgress?.('downloading', `Downloading ${download.name}...`, 0);
+		failAfter(idleTimeoutMs, 'stalled');
+	});
+	client.on('Browser.downloadProgress', (event) => {
+		if (!download || event.guid !== download.guid) return;
+		if (event.state === 'completed') {
+			finished.resolve(download);
+		} else if (event.state === 'canceled') {
+			finished.reject(new Error(`${label} download was canceled`));
+		} else if (event.receivedBytes > received) {
+			received = event.receivedBytes;
+			failAfter(idleTimeoutMs, 'stalled');
+			bar ??= createDownloadBar(event.totalBytes);
+			bar.update(received);
+			report(received, event.totalBytes);
+		}
+	});
+	try {
+		signal.throwIfAborted();
+		await client.send('Browser.setDownloadBehavior', {
+			behavior: 'allowAndName',
+			downloadPath: folder,
+			eventsEnabled: true,
+		});
+		failAfter(startTimeoutMs, 'did not start');
+		const [{ guid, name }] = await Promise.all([finished.promise, click()]);
+		const filename = await reserveDownloadFilename('./downloads', name);
+		await rename(join(folder, guid), join('./downloads', filename));
+		completed = true;
+		console.log(`Saved ${filename}`);
+		onProgress?.('downloading', 'Download complete', 100);
+		return filename;
+	} finally {
+		signal.removeEventListener('abort', onAbort);
+		clearTimeout(limit);
+		clearTimeout(retry);
+		bar?.stop(completed);
+		await client.detach().catch(() => {});
+		await rm(folder, { recursive: true, force: true }).catch(() => {});
+	}
 }

@@ -1,24 +1,17 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser } from 'puppeteer';
-import { launchAppBrowser } from './browserLaunch';
+import { describe, expect, test } from 'bun:test';
 import {
 	clickSoundcloudAllow,
 	findSoundcloudAuthorizePage,
 	isSoundcloudPageBlocked,
 } from './soundcloudLogin';
+import { useTestBrowser } from './testBrowser';
 
-let browser: Browser;
-beforeAll(async () => {
-	browser = await launchAppBrowser({ headless: true, humanize: false });
-}, 30_000);
-afterAll(async () => {
-	await browser?.close();
-});
+const browser = useTestBrowser();
 
 // Local replay of a sign-in page whose form frame shows DataDome's hard block,
 // as seen on soundcloud.com/signin. Every request is answered locally.
 test('sees a DataDome block shown in a frame inside the sign-in form', async () => {
-	const context = await browser.createBrowserContext();
+	const context = await browser().createBrowserContext();
 	const page = await context.newPage();
 	await page.setRequestInterception(true);
 	page.on('request', (request) => {
@@ -46,7 +39,7 @@ describe("SoundCloud's authorize page", () => {
 	const allowed = '<h1>Allowed</h1>';
 	/** Opens SoundCloud's authorize page showing [body], next to the gate's tab. */
 	async function openAuthorize(body: string) {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const gate = await context.newPage();
 		const page = await context.newPage();
 		await page.setRequestInterception(true);
@@ -71,12 +64,12 @@ describe("SoundCloud's authorize page", () => {
 	])('grants access through %s', async (body) => {
 		const { context, gate, page } = await openAuthorize(body);
 		try {
-			expect(await findSoundcloudAuthorizePage(browser)).toBe(page);
+			expect(await findSoundcloudAuthorizePage(browser())).toBe(page);
 			expect(await clickSoundcloudAllow(gate)).toBeFalse();
 			expect(await clickSoundcloudAllow(page)).toBeTrue();
 			await page.waitForFunction(() => document.body.innerText === 'Allowed');
 			expect(await clickSoundcloudAllow(page)).toBeFalse();
-			expect(await findSoundcloudAuthorizePage(browser)).toBeNull();
+			expect(await findSoundcloudAuthorizePage(browser())).toBeNull();
 		} finally {
 			await context.close();
 		}
@@ -87,7 +80,7 @@ describe("SoundCloud's authorize page", () => {
 			'<h1>Sign in or create an account</h1><form action="/allowed"><input><button>Continue</button></form>',
 		);
 		try {
-			expect(await findSoundcloudAuthorizePage(browser)).toBe(page);
+			expect(await findSoundcloudAuthorizePage(browser())).toBe(page);
 			expect(await clickSoundcloudAllow(page)).toBeFalse();
 			expect(page.url()).toContain('/authorize');
 			// Nor on SoundCloud's other pages, whose cookie banner has an Accept.

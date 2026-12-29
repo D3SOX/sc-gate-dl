@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { Readable } from 'node:stream';
 
 const BLOCKED_IPV4_SUBNETS: [string, number][] = [
 	['0.0.0.0', 8],
@@ -36,30 +37,12 @@ for (const [network, prefix] of BLOCKED_IPV4_SUBNETS) {
 }
 
 function isPrivateOrLocalIp(ip: string): boolean {
-	const normalized = ip.toLowerCase().replace(/^\[|\]$/g, '');
-	const family = isIP(normalized);
+	const family = isIP(ip);
 	if (family === 0) return true;
-	return blockedAddresses.check(normalized, family === 4 ? 'ipv4' : 'ipv6');
+	return blockedAddresses.check(ip, family === 4 ? 'ipv4' : 'ipv6');
 }
 
-function isBlockedHostname(hostname: string): boolean {
-	const host = hostname
-		.toLowerCase()
-		.replace(/^\[|\]$/g, '')
-		.replace(/\.$/, '');
-	if (
-		host === 'localhost' ||
-		host === '0.0.0.0' ||
-		host === '::1' ||
-		host === 'metadata.google.internal' ||
-		host.endsWith('.localhost') ||
-		host.endsWith('.local') ||
-		host.endsWith('.internal')
-	) {
-		return true;
-	}
-	return false;
-}
+const BLOCKED_HOSTNAME_RE = /(?:^|\.)(?:localhost|local|internal)\.?$/i;
 
 export type SafeConnectTarget = {
 	url: URL;
@@ -85,10 +68,10 @@ export async function resolveSafeConnectTarget(
 		throw new Error(`Refusing non-http(s) URL: ${urlString}`);
 	}
 
-	// URL.hostname is usually unbracketed for IPv6, but strip defensively so
-	// isIP / blocklist / connect address never see "[::1]".
+	// URL.hostname keeps the brackets of an IPv6 address; isIP and the TCP
+	// connection need it without them.
 	const host = url.hostname.replace(/^\[|\]$/g, '');
-	if (isBlockedHostname(host)) {
+	if (BLOCKED_HOSTNAME_RE.test(host)) {
 		throw new Error(`Refusing to fetch non-public host: ${host}`);
 	}
 
@@ -112,7 +95,6 @@ export async function resolveSafeConnectTarget(
 }
 
 export type SafeFetchInit = {
-	method?: string;
 	headers?: Record<string, string>;
 	signal?: AbortSignal;
 };
@@ -132,82 +114,88 @@ export async function safeFetch(
 	urlString: string,
 	init: SafeFetchInit = {},
 ): Promise<SafeFetchResult> {
-	const { url, address } = await resolveSafeConnectTarget(urlString);
+	return fetchFromTarget(await resolveSafeConnectTarget(urlString), init);
+}
+
+/** The request behind safeFetch. It trusts the address, so call safeFetch. */
+export function fetchFromTarget(
+	{ url, address }: SafeConnectTarget,
+	init: SafeFetchInit = {},
+): Promise<SafeFetchResult> {
 	const isHttps = url.protocol === 'https:';
 	const transport = isHttps ? https : http;
-	const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
-	const path = `${url.pathname}${url.search}`;
-	const headers: Record<string, string> = {
-		...(init.headers ?? {}),
-		host: url.host,
-	};
 
-	return await new Promise<SafeFetchResult>((resolve, reject) => {
+	return new Promise<SafeFetchResult>((resolve, reject) => {
 		const req = transport.request(
 			{
 				hostname: address,
-				port,
-				path,
-				method: init.method ?? 'GET',
-				headers,
+				port: url.port ? Number(url.port) : isHttps ? 443 : 80,
+				path: `${url.pathname}${url.search}`,
+				headers: { ...init.headers, host: url.host },
 				servername: isHttps ? url.hostname : undefined,
 				signal: init.signal,
 			},
 			(res) => {
-				const responseHeaders = new Headers();
-				for (const [key, value] of Object.entries(res.headers)) {
-					if (value === undefined) continue;
-					if (Array.isArray(value)) {
-						for (const item of value) responseHeaders.append(key, item);
-					} else {
-						responseHeaders.set(key, value);
+				// Response rejects statuses such as 999. Thrown from this callback,
+				// that would end the whole process.
+				try {
+					const headers = new Headers();
+					for (const [key, value] of Object.entries(res.headers)) {
+						for (const item of [value ?? []].flat()) headers.append(key, item);
 					}
+					resolve({
+						url: url.toString(),
+						response: new Response(
+							Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>,
+							{
+								status: res.statusCode,
+								statusText: res.statusMessage,
+								headers,
+							},
+						),
+					});
+				} catch (error) {
+					res.destroy();
+					reject(error);
 				}
-
-				const body = new ReadableStream<Uint8Array>({
-					start(controller) {
-						res.on('data', (chunk: Buffer | string) => {
-							const bytes =
-								typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-							controller.enqueue(new Uint8Array(bytes));
-							// Pause the socket when the consumer is behind so progress
-							// callbacks can run against live download progress.
-							if (
-								controller.desiredSize !== null &&
-								controller.desiredSize <= 0
-							) {
-								res.pause();
-							}
-						});
-						res.on('end', () => {
-							try {
-								controller.close();
-							} catch {
-								// already closed
-							}
-						});
-						res.on('error', (err) => controller.error(err));
-					},
-					pull() {
-						res.resume();
-					},
-					cancel() {
-						res.destroy();
-					},
-				});
-
-				resolve({
-					url: url.toString(),
-					response: new Response(body, {
-						status: res.statusCode ?? 0,
-						statusText: res.statusMessage,
-						headers: responseHeaders,
-					}),
-				});
 			},
 		);
 
+		// A `101 Switching Protocols` never reaches the callback above.
+		req.on('upgrade', (_res, socket) => {
+			socket.destroy();
+			reject(new Error(`${url.host} switched protocols instead of answering`));
+		});
 		req.on('error', reject);
 		req.end();
 	});
+}
+
+/** A URL for logs and errors, without the query that may hold a token. */
+export function withoutQuery(url: string): string {
+	const { origin, pathname } = new URL(url);
+	return `${origin}${pathname}`;
+}
+
+/** Follows redirects; `request` fetches one hop with `safeFetch`. */
+export async function safeFetchFollowing(
+	url: string,
+	request: (url: string) => Promise<SafeFetchResult>,
+	maxRedirects = 10,
+): Promise<SafeFetchResult> {
+	let current = url;
+	for (let hop = 0; hop <= maxRedirects; hop++) {
+		const result = await request(current);
+		const { status, headers, body } = result.response;
+		if (status < 300 || status >= 400) return result;
+		await body?.cancel().catch(() => {});
+		const location = headers.get('location');
+		if (!location) {
+			throw new Error(
+				`Redirect without a target from ${withoutQuery(current)}`,
+			);
+		}
+		current = new URL(location, current).toString();
+	}
+	throw new Error(`Too many redirects from ${withoutQuery(url)}`);
 }
