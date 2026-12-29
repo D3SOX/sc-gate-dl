@@ -312,6 +312,8 @@ export class YtDlpDownloader {
 			const args = [
 				...(bandcamp ? BANDCAMP_IMPERSONATION_ARGS : []),
 				'--no-mtime',
+				// The user's config may keep the source of an extracted audio file.
+				'--no-keep-video',
 				'--no-playlist',
 				'--quiet',
 				'--newline',
