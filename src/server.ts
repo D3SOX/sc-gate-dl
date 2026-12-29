@@ -3,7 +3,11 @@ import { basename, extname, join } from 'node:path';
 import type { SoundcloudTrack } from 'soundcloud.ts';
 import { apiPortFromEnv } from './apiPort';
 import { resolveDownloadedAudio } from './archiveAudio';
-import { AudioProcessor, outputBitrateFromEnv } from './audioProcessor';
+import {
+	AudioProcessor,
+	isLosslessCodec,
+	outputBitrateFromEnv,
+} from './audioProcessor';
 import { isListedInQueue, parseBatchRequest, toQueueItem } from './batch';
 import { hasDisplay, isXvfbSupported } from './browserLaunch';
 import { attachmentContentDisposition } from './contentDisposition';
@@ -17,7 +21,7 @@ import {
 	removeStaleTemporaryFiles,
 } from './downloadCleanup';
 import { DownloadHistory } from './downloadHistory';
-import { renameToFreeDownloadName } from './downloadRename';
+import { freeDownloadName, renameToFreeDownloadName } from './downloadRename';
 import { streamWithSuccessfulDownloadCleanup } from './downloadRetention';
 import { setEnvValues } from './envFile';
 import { FeedSignInError, parseFeedQuery, readFeed } from './feed';
@@ -36,14 +40,22 @@ import {
 } from './jobOptions';
 import { JobQueue } from './jobQueue';
 import { isFinishedStage, isIdleJob, jobStore } from './jobStore';
-import { libraryDirFromEnv, moveIntoLibrary } from './libraryDestination';
+import {
+	freeLibraryName,
+	libraryDirFromEnv,
+	moveIntoLibrary,
+} from './libraryDestination';
 import {
 	checkManagedLogin,
 	forgetManagedLogin,
 	MANAGED_NOT_SIGNED_IN,
 	managedLogin,
 } from './managedAccount';
-import { artistTitleFilename, isMp3Format } from './outputFormat';
+import {
+	artistTitleFilename,
+	isMp3Format,
+	previewProcessedFilename,
+} from './outputFormat';
 import { QueueFile } from './queueFile';
 import {
 	isSoundcloudPlaylistUrl,
@@ -73,7 +85,7 @@ import {
 import { checkCreatorDownload } from './soundcloudDownload';
 import { FIREFOX_MISSING_WARNING } from './soundcloudLogin';
 import { downloadSource } from './sourceDownload';
-import { cleanMetadataFields } from './tagCleanup';
+import { cleanEditedMetadata, cleanMetadataFields } from './tagCleanup';
 import {
 	type StreamCredentials,
 	TrackStreamError,
@@ -236,6 +248,7 @@ async function finalizeJobFile(
 				losslessHandling: 'always',
 				outputFormat: job.outputFormat,
 				sourceUrl: job.soundcloudUrl,
+				id: job.id,
 			},
 		);
 		outputFilename = basename(outputPath);
@@ -699,9 +712,11 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 
 		const downloadedPath = join('./downloads', downloadFilename);
 		const isMp3 = isMp3Format(downloadFilename);
+		const sourceCodec = await audioProcessor.audioCodec(downloadedPath);
 		jobStore.update(jobId, {
 			// The Web UI needs it to preview the output name and warn about FLAC.
-			sourceIsLossless: await audioProcessor.isLosslessAudio(downloadedPath),
+			sourceIsLossless: sourceCodec ? isLosslessCodec(sourceCodec) : null,
+			sourceCodec,
 			existingMetadata: isMp3
 				? ((await audioProcessor.readMp3Metadata(downloadedPath)) ?? {})
 				: null,
@@ -964,6 +979,122 @@ async function cancelJob(job: Job): Promise<boolean> {
 		);
 	}
 	return teardownCompleted;
+}
+
+interface TagForm {
+	sourceFilename: string;
+	metadata: Metadata;
+	preserveMetadata: boolean;
+	nameAsArtistTitle: boolean;
+	customArtwork: Artwork | null;
+}
+
+/** The tags a client sends for a job, or the answer to a request that cannot work. */
+async function readTagForm(
+	job: Job,
+	req: Request,
+): Promise<TagForm | Response> {
+	const contentType = req.headers.get('content-type') || '';
+	let metadata: Metadata;
+	let preserveMetadata = false;
+	// Unattended jobs keep their `Artist - Title` name unless told otherwise.
+	let nameAsArtistTitle = job.destination !== null;
+	let customArtwork: Artwork | null = null;
+
+	if (contentType.includes('multipart/form-data')) {
+		const formData = await req.formData();
+		metadata = {
+			title: formData.get('title')?.toString(),
+			artist: formData.get('artist')?.toString(),
+			album: formData.get('album')?.toString(),
+			genre: formData.get('genre')?.toString(),
+		};
+		preserveMetadata = formData.get('preserveMetadata') === 'true';
+		const nameField = formData.get('nameAsArtistTitle');
+		if (nameField !== null) nameAsArtistTitle = nameField === 'true';
+
+		const artworkFile = formData.get('artwork');
+		if (artworkFile instanceof File) {
+			customArtwork = {
+				buffer: await artworkFile.arrayBuffer(),
+				fileName: artworkFile.name,
+			};
+		}
+	} else {
+		const body = await readJsonObject(req);
+		if (body instanceof Response) return body;
+		const text = (value: unknown) =>
+			typeof value === 'string' ? value : undefined;
+		metadata = {
+			title: text(body.title),
+			artist: text(body.artist),
+			album: text(body.album),
+			genre: text(body.genre),
+		};
+		preserveMetadata = body.preserveMetadata === true;
+		if (typeof body.nameAsArtistTitle === 'boolean') {
+			nameAsArtistTitle = body.nameAsArtistTitle;
+		}
+	}
+
+	const sourceFilename = job.outputFilename || job.downloadFilename;
+	if (!sourceFilename) {
+		return jsonResponse(
+			{ error: 'No downloaded file available' },
+			{ status: 400 },
+		);
+	}
+	if (preserveMetadata && !isMp3Format(sourceFilename)) {
+		return jsonResponse(
+			{ error: 'Existing metadata can only be preserved for MP3 files' },
+			{ status: 400 },
+		);
+	}
+	return {
+		sourceFilename,
+		metadata,
+		preserveMetadata,
+		nameAsArtistTitle,
+		customArtwork,
+	};
+}
+
+/**
+ * Jobs accept tags once: unattended jobs while they wait for them, Web UI jobs
+ * once their download is ready.
+ */
+function isWaitingForTags(job: Job): boolean {
+	return (
+		!job.tagsSubmitted &&
+		job.progress.stage === (job.destination ? 'waiting_metadata' : 'ready')
+	);
+}
+
+const notWaitingForTags = () =>
+	jsonResponse({ error: 'Job is not waiting for tags' }, { status: 409 });
+
+/** The name finalizeJobFile and the move into the library will give the file. */
+function predictFilename(
+	job: Job,
+	{ sourceFilename, metadata, preserveMetadata, nameAsArtistTitle }: TagForm,
+): string {
+	const filename = freeDownloadName(
+		'./downloads',
+		sourceFilename,
+		previewProcessedFilename(sourceFilename, {
+			nameAsArtistTitle,
+			artist: metadata.artist,
+			title: metadata.title,
+			// Preserved tags leave the file as it is, like original output.
+			outputFormat: preserveMetadata ? 'original' : job.outputFormat,
+			sourceIsLossless: job.sourceIsLossless,
+			sourceCodec: job.sourceCodec,
+		}),
+		{ id: job.id },
+	);
+	return job.destination === 'library' && LIBRARY_DIR
+		? freeLibraryName(LIBRARY_DIR, filename)
+		: filename;
 }
 
 type JobRequest = Request & { params: { id: string } };
@@ -1816,80 +1947,14 @@ const server = Bun.serve({
 
 		'/api/job/:id/metadata': {
 			POST: withJob(async (job, req) => {
-				// Jobs accept tags once: unattended jobs while they wait for them,
-				// Web UI jobs once their download is ready.
-				const notWaiting = () =>
-					job.tagsSubmitted ||
-					job.progress.stage !==
-						(job.destination ? 'waiting_metadata' : 'ready');
-				if (notWaiting()) {
-					return jsonResponse(
-						{ error: 'Job is not waiting for tags' },
-						{ status: 409 },
-					);
-				}
+				if (!isWaitingForTags(job)) return notWaitingForTags();
 
 				// A long conversion outlasts idleTimeout.
 				server.timeout(req, 0);
-				const contentType = req.headers.get('content-type') || '';
-				let metadata: Metadata;
-				let preserveMetadata = false;
-				// Unattended jobs keep their `Artist - Title` name unless told otherwise.
-				let nameAsArtistTitle = job.destination !== null;
-				let customArtwork: Artwork | null = null;
-
-				if (contentType.includes('multipart/form-data')) {
-					const formData = await req.formData();
-					metadata = {
-						title: formData.get('title')?.toString(),
-						artist: formData.get('artist')?.toString(),
-						album: formData.get('album')?.toString(),
-						genre: formData.get('genre')?.toString(),
-					};
-					preserveMetadata = formData.get('preserveMetadata') === 'true';
-					const nameField = formData.get('nameAsArtistTitle');
-					if (nameField !== null) nameAsArtistTitle = nameField === 'true';
-
-					const artworkFile = formData.get('artwork');
-					if (artworkFile instanceof File) {
-						customArtwork = {
-							buffer: await artworkFile.arrayBuffer(),
-							fileName: artworkFile.name,
-						};
-					}
-				} else {
-					const body = await readJsonObject(req);
-					if (body instanceof Response) return body;
-					const text = (value: unknown) =>
-						typeof value === 'string' ? value : undefined;
-					metadata = {
-						title: text(body.title),
-						artist: text(body.artist),
-						album: text(body.album),
-						genre: text(body.genre),
-					};
-					preserveMetadata = body.preserveMetadata === true;
-					if (typeof body.nameAsArtistTitle === 'boolean') {
-						nameAsArtistTitle = body.nameAsArtistTitle;
-					}
-				}
-
-				const sourceFilename = job.outputFilename || job.downloadFilename || '';
-				if (!sourceFilename) {
-					return jsonResponse(
-						{ error: 'No downloaded file available' },
-						{ status: 400 },
-					);
-				}
-
-				if (preserveMetadata && !isMp3Format(sourceFilename)) {
-					return jsonResponse(
-						{
-							error: 'Existing metadata can only be preserved for MP3 files',
-						},
-						{ status: 400 },
-					);
-				}
+				const form = await readTagForm(job, req);
+				if (form instanceof Response) return form;
+				const { metadata, preserveMetadata, nameAsArtistTitle, customArtwork } =
+					form;
 
 				const artwork =
 					customArtwork ||
@@ -1897,12 +1962,7 @@ const server = Bun.serve({
 					(job.destination ? job.existingArtwork : null);
 
 				// A concurrent submit or cancel may have won while the body was read.
-				if (notWaiting()) {
-					return jsonResponse(
-						{ error: 'Job is not waiting for tags' },
-						{ status: 409 },
-					);
-				}
+				if (!isWaitingForTags(job)) return notWaitingForTags();
 				jobStore.update(job.id, { tagsSubmitted: true });
 
 				if (job.destination) {
@@ -1963,6 +2023,19 @@ const server = Bun.serve({
 					success: true,
 					outputFilename,
 					fileSize: await downloadedFileSize(outputFilename),
+				});
+			}),
+		},
+
+		/** What the server would make of the tags, without changing the job. */
+		'/api/job/:id/metadata/preview': {
+			POST: withJob(async (job, req) => {
+				if (!isWaitingForTags(job)) return notWaitingForTags();
+				const form = await readTagForm(job, req);
+				if (form instanceof Response) return form;
+				return jsonResponse({
+					cleanedMetadata: cleanEditedMetadata(form.metadata),
+					filename: predictFilename(job, form),
 				});
 			}),
 		},

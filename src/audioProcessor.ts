@@ -37,6 +37,8 @@ export type ProcessAudioOptions = {
 	outputFormat?: Exclude<OutputFormat, 'original'>;
 	/** Written to the comment tag so the file links back to the track. */
 	sourceUrl?: string;
+	/** Goes into the file name when the plain one is taken. */
+	id?: string;
 };
 
 type Cover = {
@@ -131,7 +133,7 @@ export function outputBitrateFromEnv(value: string | undefined): number {
 	return kbps;
 }
 
-function isLosslessCodec(codecName: string | null): boolean {
+export function isLosslessCodec(codecName: string | null): boolean {
 	const codec = codecName?.toLowerCase() ?? '';
 	return (
 		['alac', 'flac', 'wavpack', 'ape', 'tta'].includes(codec) ||
@@ -277,6 +279,7 @@ export class AudioProcessor {
 			losslessHandling = 'prompt',
 			outputFormat = 'mp3-320',
 			sourceUrl,
+			id,
 		} = options;
 		const inputPath = join('./downloads', filename);
 		const probe = await this.runFfprobe(inputPath);
@@ -334,7 +337,7 @@ export class AudioProcessor {
 				}
 			}
 			const tags = { metadata, sourceUrl, cover };
-			if (plan === 'retag') return await this.retag(inputPath, tags);
+			if (plan === 'retag') return await this.retag(inputPath, tags, id);
 
 			if (lossless === false && plan === 'flac') {
 				console.warn(
@@ -386,6 +389,7 @@ export class AudioProcessor {
 				inputPath,
 				replaceExtension(filename, extension),
 				losslessHandling,
+				id,
 			);
 		} finally {
 			await rm(artworkPath, { force: true });
@@ -424,6 +428,7 @@ export class AudioProcessor {
 		inputPath: string,
 		desiredFilename: string,
 		losslessHandling: 'prompt' | 'always' | 'never',
+		id?: string,
 	): Promise<string> {
 		const sourceFilename = basename(inputPath);
 		try {
@@ -440,7 +445,7 @@ export class AudioProcessor {
 					'./downloads',
 					basename(convertedPath),
 					desiredFilename,
-					{ mayReplace: removeSource ? sourceFilename : undefined },
+					{ id, mayReplace: removeSource ? sourceFilename : undefined },
 				),
 			);
 			if (removeSource && outputPath !== inputPath) {
@@ -461,7 +466,11 @@ export class AudioProcessor {
 	}
 
 	/** Rewrite the tags of an MP3 or AAC file without re-encoding it. */
-	private async retag(inputPath: string, tags: TagOptions): Promise<string> {
+	private async retag(
+		inputPath: string,
+		tags: TagOptions,
+		id?: string,
+	): Promise<string> {
 		const mp3 = isMp3Format(inputPath);
 		const extension = mp3 ? '.mp3' : '.m4a';
 		console.log(`Retagging ${mp3 ? 'MP3' : 'M4A'}...`);
@@ -483,6 +492,7 @@ export class AudioProcessor {
 				? filename
 				: replaceExtension(filename, extension),
 			'always',
+			id,
 		);
 	}
 
@@ -504,12 +514,12 @@ export class AudioProcessor {
 		}
 	}
 
-	/** Detect whether the downloaded audio codec is lossless. */
-	async isLosslessAudio(inputPath: string): Promise<boolean | null> {
+	/** The downloaded file's audio codec, such as `aac` or `flac`. */
+	async audioCodec(inputPath: string): Promise<string | null> {
 		const probe = await this.runFfprobe(inputPath);
-		const codecName = probe?.streams?.find(
-			(stream) => stream.codec_type === 'audio',
-		)?.codec_name;
-		return codecName ? isLosslessCodec(codecName) : null;
+		return (
+			probe?.streams?.find((stream) => stream.codec_type === 'audio')
+				?.codec_name ?? null
+		);
 	}
 }

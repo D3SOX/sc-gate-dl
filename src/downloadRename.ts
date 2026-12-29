@@ -46,6 +46,26 @@ export function reserveDownloadFilename(
 	});
 }
 
+/** The name `renameToFreeDownloadName` would give the file now. */
+export function freeDownloadName(
+	downloadsDir: string,
+	from: string,
+	desired: string,
+	{
+		id = crypto.randomUUID(),
+		mayReplace,
+	}: { id?: string; mayReplace?: string } = {},
+): string {
+	return freeName(
+		desired,
+		id,
+		(name) =>
+			name !== from &&
+			name !== mayReplace &&
+			existsSync(join(downloadsDir, name)),
+	);
+}
+
 /**
  * Rename a downloads/ file without replacing another one, except `mayReplace`.
  * Returns the name it got.
@@ -54,20 +74,10 @@ export function renameToFreeDownloadName(
 	downloadsDir: string,
 	from: string,
 	desired: string,
-	{
-		id = crypto.randomUUID(),
-		mayReplace,
-	}: { id?: string; mayReplace?: string } = {},
+	options: { id?: string; mayReplace?: string } = {},
 ): Promise<string> {
 	return withDownloadRenameLock(async () => {
-		const filename = freeName(
-			desired,
-			id,
-			(name) =>
-				name !== from &&
-				name !== mayReplace &&
-				existsSync(join(downloadsDir, name)),
-		);
+		const filename = freeDownloadName(downloadsDir, from, desired, options);
 		await rename(join(downloadsDir, from), join(downloadsDir, filename));
 		return filename;
 	});

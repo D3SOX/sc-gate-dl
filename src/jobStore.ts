@@ -57,6 +57,7 @@ function newJob(
 		downloadFilename: null,
 		outputFilename: null,
 		sourceIsLossless: null,
+		sourceCodec: null,
 		artwork: null,
 		existingArtwork: null,
 		tagsSubmitted: false,
