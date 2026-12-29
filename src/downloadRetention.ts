@@ -1,7 +1,3 @@
-export function deleteAfterDownloadEnabled(value: string | undefined): boolean {
-	return value?.trim().toLowerCase() === 'true';
-}
-
 /**
  * Proxy a file stream and run cleanup only after every byte was consumed.
  * Cancelling or failing the response deliberately keeps the source file.
@@ -12,43 +8,25 @@ export function streamWithSuccessfulDownloadCleanup(
 	signal?: AbortSignal,
 ): ReadableStream<Uint8Array> {
 	const reader = source.getReader();
-	let sourceComplete = false;
-	let cancelled = signal?.aborted ?? false;
-	const markCancelled = () => {
-		cancelled = true;
-	};
-	signal?.addEventListener('abort', markCancelled, { once: true });
-	const detachAbortListener = () => {
-		signal?.removeEventListener('abort', markCancelled);
-	};
-
+	let cancelled = false;
 	return new ReadableStream<Uint8Array>({
 		async pull(controller) {
-			try {
-				const result = await reader.read();
-				if (!result.done) {
-					controller.enqueue(result.value);
-					return;
-				}
-				sourceComplete = true;
-				if (!cancelled && !signal?.aborted) {
-					try {
-						await cleanup();
-					} catch (error) {
-						console.error('Post-download cleanup failed:', error);
-					}
-				}
-				detachAbortListener();
-				controller.close();
-			} catch (error) {
-				detachAbortListener();
-				controller.error(error);
+			const { done, value } = await reader.read();
+			if (!done) {
+				controller.enqueue(value);
+				return;
 			}
+			if (!cancelled && !signal?.aborted) {
+				await cleanup().catch((error) =>
+					console.error('Post-download cleanup failed:', error),
+				);
+			}
+			controller.close();
 		},
 		async cancel(reason) {
+			// A read may still be waiting for the end of the source.
 			cancelled = true;
-			detachAbortListener();
-			if (!sourceComplete) await reader.cancel(reason);
+			await reader.cancel(reason);
 		},
 	});
 }

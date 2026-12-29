@@ -10,7 +10,7 @@ import {
 import { type FormEvent, useRef } from 'react';
 import { previewProcessedFilename } from '../../../src/outputFormat';
 import {
-	cleanMetadataFields,
+	cleanEditedMetadata,
 	metadataEquals,
 	metadataNeedsCleanup,
 } from '../../../src/tagCleanup';
@@ -306,7 +306,7 @@ export function TagsStep({ download }: { download: DownloadJob }) {
 						disabled={isLoading}
 						title="Remove promo text like [FREE DL] and artist names repeated in the title"
 						onClick={() => {
-							const cleaned = cleanMetadataFields(metadata);
+							const cleaned = cleanEditedMetadata(metadata);
 							setTagCleanup({ before: metadata, after: cleaned });
 							setMetadata(cleaned);
 						}}

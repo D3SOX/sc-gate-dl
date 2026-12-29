@@ -1,5 +1,6 @@
 import { dlopen, FFIType, JSCallback, type Pointer, ptr, read } from 'bun:ffi';
 import { DesktopInput, type Key, type Point } from './desktopInput';
+import { exportToNativeEnv, lazyNative } from './nativeLibrary';
 
 /**
  * Input through the X server (XTest). Works on X11 displays, such as the
@@ -7,6 +8,9 @@ import { DesktopInput, type Key, type Point } from './desktopInput';
  */
 
 type X11 = ReturnType<typeof loadX11>;
+
+/** Kept, because Xlib calls it whenever a request fails or a display is lost. */
+let ignoreError: JSCallback | undefined;
 
 function loadX11() {
 	const x11 = dlopen('libX11.so.6', {
@@ -55,6 +59,10 @@ function loadX11() {
 			args: [FFIType.ptr, FFIType.u64, FFIType.i32, FFIType.u64],
 			returns: FFIType.i32,
 		},
+		XGetInputFocus: {
+			args: [FFIType.ptr, FFIType.ptr, FFIType.ptr],
+			returns: FFIType.i32,
+		},
 		XSync: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
 		XSetErrorHandler: { args: [FFIType.ptr], returns: FFIType.ptr },
 		XFree: { args: [FFIType.ptr], returns: FFIType.i32 },
@@ -88,13 +96,17 @@ function loadX11() {
 			returns: FFIType.i32,
 		},
 	});
+	// By default Xlib ends the process when a request fails, such as one about
+	// a window that just closed.
+	ignoreError ??= new JSCallback(() => 0, {
+		args: [FFIType.ptr, FFIType.ptr],
+		returns: FFIType.i32,
+	});
+	x11.symbols.XSetErrorHandler(ignoreError.ptr);
 	return { ...x11.symbols, ...xtst.symbols };
 }
 
-let x11: X11 | null | undefined;
-
-/** Kept, because Xlib calls it whenever a display is lost. */
-let ignoreLostDisplay: JSCallback | undefined;
+const x11Library = lazyNative('X11 input', 'linux', loadX11);
 
 /**
  * Xlib ends the whole process when an X server goes away, unless both of its
@@ -110,55 +122,17 @@ function surviveLostDisplay(display: Pointer): void {
 				returns: FFIType.void,
 			},
 		});
-		ignoreLostDisplay ??= new JSCallback(() => 0, {
-			args: [FFIType.ptr, FFIType.ptr],
-			returns: FFIType.i32,
-		});
-		symbols.XSetIOErrorHandler(ignoreLostDisplay.ptr);
-		symbols.XSetIOErrorExitHandler(display, ignoreLostDisplay.ptr, null);
+		const ignore = ignoreError?.ptr ?? null;
+		symbols.XSetIOErrorHandler(ignore);
+		symbols.XSetIOErrorExitHandler(display, ignore, null);
 	} catch {
 		// An older libX11 still ends the process.
 	}
 }
 
-/**
- * Copies a variable into the C environment, where native libraries read it.
- * Values Bun loads from `.env` only reach `process.env`.
- */
-export function exportToNativeEnv(name: string): void {
-	const value = process.env[name];
-	if (process.platform !== 'linux' || value === undefined) return;
-	try {
-		const { symbols } = dlopen('libc.so.6', {
-			setenv: {
-				args: [FFIType.ptr, FFIType.ptr, FFIType.i32],
-				returns: FFIType.i32,
-			},
-		});
-		symbols.setenv(
-			ptr(Buffer.from(`${name}\0`, 'utf8')),
-			ptr(Buffer.from(`${value}\0`, 'utf8')),
-			1,
-		);
-	} catch {
-		// Not glibc; the variable keeps whatever the process started with.
-	}
-}
-
-function x11Library(): X11 | null {
-	if (x11 === undefined) {
-		try {
-			x11 = loadX11();
-		} catch {
-			x11 = null;
-		}
-	}
-	return x11;
-}
-
 /** Whether the X libraries are installed; there may still be no display. */
 export function x11InputAvailable(): boolean {
-	return process.platform === 'linux' && x11Library() !== null;
+	return x11Library() !== null;
 }
 
 const XK_SHIFT_L = 0xffe1;
@@ -202,6 +176,9 @@ export function keystrokes(
 }
 
 export class X11Input extends DesktopInput {
+	/** The window `raiseWindow` chose; clicks and keys go nowhere else. */
+	private window = 0n;
+
 	private constructor(
 		private readonly lib: X11,
 		private readonly display: Pointer,
@@ -224,13 +201,14 @@ export class X11Input extends DesktopInput {
 		this.lib.XCloseDisplay(this.display);
 	}
 
-	pointer(): Point {
+	/** The pointer's position, and the window inside `window` it is on. */
+	private queryPointer(window: bigint): Point & { child: bigint } {
 		const ints = new Int32Array(4);
 		const windows = new BigUint64Array(2);
 		const mask = new Uint32Array(1);
 		this.lib.XQueryPointer(
 			this.display,
-			this.lib.XDefaultRootWindow(this.display),
+			window,
 			ptr(windows),
 			ptr(windows, 8),
 			ptr(ints),
@@ -239,7 +217,14 @@ export class X11Input extends DesktopInput {
 			ptr(ints, 12),
 			ptr(mask),
 		);
-		return { x: ints[0] ?? 0, y: ints[1] ?? 0 };
+		return { x: ints[0] ?? 0, y: ints[1] ?? 0, child: windows[1] ?? 0n };
+	}
+
+	pointer(): Point {
+		const { x, y } = this.queryPointer(
+			this.lib.XDefaultRootWindow(this.display),
+		);
+		return { x, y };
 	}
 
 	protected move({ x, y }: Point): void {
@@ -268,6 +253,7 @@ export class X11Input extends DesktopInput {
 	}
 
 	private keysym(keysym: number, down: boolean): boolean {
+		if (down && !this.focused()) return false;
 		const code = this.lib.XKeysymToKeycode(this.display, keysym);
 		if (!code) return false;
 		this.lib.XTestFakeKeyEvent(this.display, code, down ? 1 : 0, 0);
@@ -292,29 +278,78 @@ export class X11Input extends DesktopInput {
 		);
 	}
 
-	/** Nothing covers Firefox on the server's display. */
-	raiseWindow(): boolean {
-		return true;
+	private parentAndChildren(window: bigint): {
+		parent: bigint;
+		children: bigint[];
+	} {
+		// Root, parent and the list of children.
+		const out = new BigUint64Array(3);
+		const count = new Uint32Array(1);
+		this.lib.XQueryTree(
+			this.display,
+			window,
+			ptr(out),
+			ptr(out, 8),
+			ptr(out, 16),
+			ptr(count),
+		);
+		const children: bigint[] = [];
+		if (out[2]) {
+			const list = Number(out[2]) as Pointer;
+			for (let i = 0; i < (count[0] ?? 0); i++) {
+				children.push(read.u64(list, i * 8));
+			}
+			this.lib.XFree(list);
+		}
+		return { parent: out[1] ?? 0n, children };
+	}
+
+	/** Someone may switch windows meanwhile; never type into theirs. */
+	private focused(): boolean {
+		const focus = new BigUint64Array(1);
+		this.lib.XGetInputFocus(this.display, ptr(focus), ptr(new Int32Array(1)));
+		// Firefox may focus a window inside its own. 0 and 1 mean no window.
+		let window = focus[0] ?? 0n;
+		while (window > 1n && window !== this.window) {
+			window = this.parentAndChildren(window).parent;
+		}
+		return window > 1n;
 	}
 
 	protected onWindow(): boolean {
+		// A window manager puts Firefox inside a frame of its own.
+		let window = this.lib.XDefaultRootWindow(this.display);
+		while (window && window !== this.window) {
+			window = this.queryPointer(window).child;
+		}
+		return window !== 0n;
+	}
+
+	raiseWindow(pids: Set<number>): boolean {
+		this.window = this.largestWindow(pids);
+		if (!this.window) return false;
+		this.lib.XRaiseWindow(this.display, this.window);
+		this.lib.XSync(this.display, 0);
 		return true;
 	}
 
 	focusWindow(pids: Set<number>): boolean {
-		const root = this.lib.XDefaultRootWindow(this.display);
+		if (!this.raiseWindow(pids)) return false;
+		// RevertToPointerRoot = 1, CurrentTime = 0
+		this.lib.XSetInputFocus(this.display, this.window, 1, 0);
+		this.lib.XSync(this.display, 0);
+		return this.focused();
+	}
+
+	/** The largest visible window owned by one of `pids`, or 0. */
+	private largestWindow(pids: Set<number>): bigint {
 		const pidAtom = this.lib.XInternAtom(
 			this.display,
 			ptr(Buffer.from('_NET_WM_PID\0', 'utf8')),
 			0,
 		);
-		let bestWin = 0n;
+		let best = 0n;
 		let bestArea = 0;
-
-		const rootOut = new BigUint64Array(1);
-		const parentOut = new BigUint64Array(1);
-		const childrenOut = new BigUint64Array(1);
-		const countOut = new Uint32Array(1);
 		const actualType = new BigUint64Array(1);
 		const actualFormat = new Int32Array(1);
 		const nitems = new BigUint64Array(1);
@@ -323,86 +358,42 @@ export class X11Input extends DesktopInput {
 		// LP64 XWindowAttributes (136 bytes): width @ 8, height @ 12, map_state @ 92.
 		const attrs = new Int32Array(34);
 
-		let hadError = false;
-		const onError = new JSCallback(
-			() => {
-				hadError = true;
-				return 0;
-			},
-			{ args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-		);
-		const previousHandler = this.lib.XSetErrorHandler(onError.ptr);
-
-		const walk = (win: bigint) => {
-			if (
-				this.lib.XGetWindowProperty(
-					this.display,
-					win,
-					pidAtom,
-					0,
-					1,
-					0,
-					6, // XA_CARDINAL
-					ptr(actualType),
-					ptr(actualFormat),
-					ptr(nitems),
-					ptr(bytesAfter),
-					ptr(propOut),
-				) === 0 &&
-				propOut[0]
-			) {
+		const walk = (window: bigint) => {
+			propOut[0] = 0n;
+			this.lib.XGetWindowProperty(
+				this.display,
+				window,
+				pidAtom,
+				0,
+				1,
+				0,
+				6, // XA_CARDINAL
+				ptr(actualType),
+				ptr(actualFormat),
+				ptr(nitems),
+				ptr(bytesAfter),
+				ptr(propOut),
+			);
+			if (propOut[0]) {
 				const propPtr = Number(propOut[0]) as Pointer;
-				const winPid = (nitems[0] ?? 0n) > 0n ? read.u32(propPtr, 0) : -1;
+				const pid = (nitems[0] ?? 0n) > 0n ? read.u32(propPtr, 0) : -1;
 				this.lib.XFree(propPtr);
 				if (
-					pids.has(winPid) &&
-					this.lib.XGetWindowAttributes(this.display, win, ptr(attrs)) !== 0 &&
+					pids.has(pid) &&
+					this.lib.XGetWindowAttributes(this.display, window, ptr(attrs)) !==
+						0 &&
 					attrs[23] === 2 // IsViewable
 				) {
 					const area = (attrs[2] ?? 0) * (attrs[3] ?? 0);
 					if (area > bestArea) {
 						bestArea = area;
-						bestWin = win;
+						best = window;
 					}
 				}
 			}
-			childrenOut[0] = 0n;
-			countOut[0] = 0;
-			if (
-				this.lib.XQueryTree(
-					this.display,
-					win,
-					ptr(rootOut),
-					ptr(parentOut),
-					ptr(childrenOut),
-					ptr(countOut),
-				) === 0 ||
-				!childrenOut[0]
-			) {
-				return;
-			}
-			const listPtr = Number(childrenOut[0]) as Pointer;
-			const children: bigint[] = [];
-			for (let i = 0; i < (countOut[0] ?? 0); i++) {
-				children.push(read.u64(listPtr, i * 8));
-			}
-			this.lib.XFree(listPtr);
-			for (const child of children) walk(child);
+			for (const child of this.parentAndChildren(window).children) walk(child);
 		};
-
-		try {
-			walk(root);
-			if (!bestWin) return false;
-			hadError = false;
-			this.lib.XRaiseWindow(this.display, bestWin);
-			// RevertToPointerRoot = 1, CurrentTime = 0
-			this.lib.XSetInputFocus(this.display, bestWin, 1, 0);
-			this.lib.XSync(this.display, 0);
-			return !hadError;
-		} finally {
-			this.lib.XSync(this.display, 0);
-			this.lib.XSetErrorHandler(previousHandler);
-			onError.close();
-		}
+		walk(this.lib.XDefaultRootWindow(this.display));
+		return best;
 	}
 }

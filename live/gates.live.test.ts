@@ -1,7 +1,7 @@
 /**
  * Live tests against real gates, Bandcamp, file hosts and SoundCloud.
  *
- * Run them from a checkout with a working setup (.env, cookies, config.json,
+ * Run them from a checkout with a working setup (.env, cookies,
  * browser-data with an initialized SoundCloud login), because they use it:
  *
  *   bun run test:live                       # everything
@@ -18,39 +18,38 @@
  *
  * Downloads go to ./downloads and are deleted afterwards. Browser gates follow,
  * like, repost and comment with the configured SoundCloud account and submit
- * GATE_EMAIL. When config.json enables cleanupSoundCloudAccount, the
+ * GATE_EMAIL. With SC_GATE_DL_CLI_CLEANUP=true, the
  * account is cleaned up after the run, like the CLI does.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveDownloadedAudio } from '../src/archiveAudio';
-import { isXvfbSupported } from '../src/browserLaunch';
-import { loadConfig } from '../src/config';
+import { hasDisplay, isXvfbSupported } from '../src/browserLaunch';
+import { savedAnswersFromEnv } from '../src/cliArgs';
 import { normalizeDirectDownloadUrl } from '../src/directDownload';
 import { firefoxRepostAvailable } from '../src/firefoxRepost';
 import { SoundcloudClient } from '../src/soundcloud';
 import { downloadSource } from '../src/sourceDownload';
 import { type BrowserMode, type GateConfig, isBrowserMode } from '../src/types';
-import { getFfprobeBin, resolveGateUrlOrFollow } from '../src/utils';
+import {
+	CHROME_USER_AGENT,
+	requireBin,
+	resolveGateUrlOrFollow,
+} from '../src/utils';
 import { LIVE_CASES, type LiveCase } from './cases';
 
 const DOWNLOADS_DIR = './downloads';
 const TIMEOUT_MS = 10 * 60_000;
 
-const config = await loadConfig();
 let browserGatesRan = false;
 let soundcloudClient: SoundcloudClient | undefined;
 
-/**
- * SoundCloud's bot protection rejects reposts from a headless browser, so run
- * headed on the display (on the Pi, the noVNC one, where you can watch), or
- * under Xvfb without one. LIVE_BROWSER_MODE overrides this.
- */
+/** The mode for browser gates, as described at the top of this file. */
 function browserMode(): BrowserMode {
 	const override = process.env.LIVE_BROWSER_MODE;
 	if (isBrowserMode(override)) return override;
-	if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) return 'headed';
+	if (hasDisplay()) return 'headed';
 	return isXvfbSupported() ? 'xvfb' : 'headless';
 }
 
@@ -58,8 +57,8 @@ function gateConfig(): GateConfig {
 	const comment = process.env.SC_COMMENT;
 	if (!comment) throw new Error('SC_COMMENT is required in .env');
 	return {
-		name: process.env.GATE_NAME || process.env.HYPEDDIT_NAME || undefined,
-		email: process.env.GATE_EMAIL || process.env.HYPEDDIT_EMAIL || undefined,
+		name: process.env.GATE_NAME || undefined,
+		email: process.env.GATE_EMAIL || undefined,
 		comment,
 		browserMode: browserMode(),
 	};
@@ -97,7 +96,7 @@ async function download(
 async function audioDuration(path: string): Promise<number> {
 	const proc = Bun.spawn(
 		[
-			await getFfprobeBin(),
+			requireBin('ffprobe'),
 			'-v',
 			'error',
 			'-select_streams',
@@ -126,9 +125,6 @@ async function audioDuration(path: string): Promise<number> {
 	return Number(probe.format?.duration ?? 0);
 }
 
-const BROWSER_UA =
-	'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
-
 function offline(liveCase: LiveCase, why: string): Error {
 	return new Error(
 		`LINK OFFLINE (${why}): ${liveCase.url}\nReplace this case in live/cases.ts with a live link that covers: ${liveCase.covers}`,
@@ -141,7 +137,7 @@ function offline(liveCase: LiveCase, why: string): Error {
  */
 async function assertOnline(liveCase: LiveCase) {
 	const response = await fetch(liveCase.url, {
-		headers: { 'User-Agent': BROWSER_UA },
+		headers: { 'User-Agent': CHROME_USER_AGENT },
 		redirect: 'follow',
 		signal: AbortSignal.timeout(30_000),
 	}).catch(() => null);
@@ -162,7 +158,7 @@ async function assertOnline(liveCase: LiveCase) {
 	// ask for the file itself.
 	if (finalUrl.hostname.endsWith('dropbox.com')) {
 		const file = await fetch(normalizeDirectDownloadUrl(response.url), {
-			headers: { 'User-Agent': BROWSER_UA },
+			headers: { 'User-Agent': CHROME_USER_AGENT },
 			signal: AbortSignal.timeout(30_000),
 		}).catch(() => null);
 		const page = file?.headers.get('content-type')?.includes('text/html')
@@ -201,7 +197,10 @@ async function runCase(liveCase: LiveCase) {
 		const filename = await download(liveCase, provider, url);
 		expect(filename, 'downloaded filename').toBeTruthy();
 		created.add(filename as string);
-		const audio = await resolveDownloadedAudio(filename as string);
+		const audio = await resolveDownloadedAudio(
+			filename as string,
+			liveCase.matchTitle,
+		);
 		created.add(audio);
 		const duration = await audioDuration(join(DOWNLOADS_DIR, audio));
 		console.log(`✓ ${liveCase.name}: ${audio} (${Math.round(duration)}s)`);
@@ -274,7 +273,8 @@ describe.skipIf(!process.env.LIVE_TESTS)('live', () => {
 	}
 
 	afterAll(async () => {
-		if (!browserGatesRan || !config?.cleanupSoundCloudAccount) return;
+		if (!browserGatesRan || !savedAnswersFromEnv().SC_GATE_DL_CLI_CLEANUP)
+			return;
 		soundcloudClient ??= new SoundcloudClient();
 		const result = await soundcloudClient.cleanup();
 		console.log('SoundCloud cleanup:', result);

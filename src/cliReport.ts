@@ -3,18 +3,19 @@
  * with --json, and the exit code. Pure, so scripts can rely on its shape.
  */
 import { type CliErrorInfo, EXIT } from './cliErrors';
+import type { GateProvider } from './gateProviders';
 
 export interface TrackResult {
 	url: string;
 	/** Where the finished file is; null when nothing was downloaded. */
 	path: string | null;
 	/** Set when the track failed. */
-	error?: Omit<CliErrorInfo, 'exitCode'> & { exitCode?: number };
+	error?: CliErrorInfo;
 	/** "Artist – Title", once the track was found. */
 	track?: string;
 	size?: number;
 	/** The gate the track goes through, once found. */
-	gate?: { provider: string; url: string } | null;
+	gate?: { provider: GateProvider; url: string } | null;
 	/** --dry-run: the gate was found and nothing was downloaded. */
 	planned?: boolean;
 }
@@ -26,22 +27,37 @@ export const succeeded = (result: TrackResult) =>
 export function runError(
 	results: TrackResult[],
 	retryCommand: string,
-): (CliErrorInfo & { exitCode: number }) | null {
+): CliErrorInfo | null {
 	const failed = results.filter((result) => !succeeded(result));
 	const [only] = failed;
 	if (!only) return null;
-	if (results.length === 1 && only.error) {
-		return { exitCode: EXIT.failure, ...only.error };
-	}
+	if (results.length === 1 && only.error) return only.error;
 	const transient = failed.every((result) => result.error?.transient);
+	const aborted = failed.some(
+		(result) => result.error?.exitCode === EXIT.aborted,
+	);
 	return {
 		code: 'TRACKS_FAILED',
 		message: `${failed.length} of ${results.length} tracks failed.`,
 		fix: `Retry the failed tracks: ${retryCommand}`,
 		transient,
-		exitCode: transient ? EXIT.transient : EXIT.failure,
+		exitCode: aborted
+			? EXIT.aborted
+			: transient
+				? EXIT.transient
+				: EXIT.failure,
 	};
 }
+
+type ScriptError = Omit<CliErrorInfo, 'exitCode'>;
+
+/** Spelled out, because a CliError's message is not enumerable. */
+const scriptError = ({
+	code,
+	message,
+	fix,
+	transient,
+}: CliErrorInfo): ScriptError => ({ code, message, fix, transient });
 
 export interface JsonTrack {
 	url: string;
@@ -51,12 +67,7 @@ export interface JsonTrack {
 	size_bytes: number | null;
 	format: string | null;
 	gate: { provider: string; url: string } | null;
-	error: {
-		code: string;
-		message: string;
-		fix: string;
-		transient: boolean;
-	} | null;
+	error: ScriptError | null;
 }
 
 /** The one JSON object `--json` prints on stdout. Fields are only ever added. */
@@ -65,13 +76,14 @@ export function jsonEnvelope({
 	format,
 	dryRun,
 	warnings,
-	retryCommand,
+	error,
 }: {
 	results: TrackResult[];
 	format: string;
 	dryRun: boolean;
 	warnings: string[];
-	retryCommand: string;
+	/** From runError. */
+	error: CliErrorInfo | null;
 }) {
 	const tracks: JsonTrack[] = results.map((result) => ({
 		url: result.url,
@@ -81,16 +93,8 @@ export function jsonEnvelope({
 		size_bytes: result.size ?? null,
 		format: result.path ? format : null,
 		gate: result.gate ?? null,
-		error: result.error
-			? {
-					code: result.error.code,
-					message: result.error.message,
-					fix: result.error.fix,
-					transient: result.error.transient,
-				}
-			: null,
+		error: result.error ? scriptError(result.error) : null,
 	}));
-	const error = runError(results, retryCommand);
 	return {
 		status: error ? ('error' as const) : ('ok' as const),
 		data: {
@@ -100,16 +104,7 @@ export function jsonEnvelope({
 			failed: tracks.filter((track) => track.status === 'failed').length,
 			tracks,
 		},
-		...(error
-			? {
-					error: {
-						code: error.code,
-						message: error.message,
-						fix: error.fix,
-						transient: error.transient,
-					},
-				}
-			: {}),
+		...(error ? { error: scriptError(error) } : {}),
 		warnings,
 	};
 }
@@ -118,23 +113,15 @@ export function jsonEnvelope({
 export function jsonError(error: CliErrorInfo, warnings: string[] = []) {
 	return {
 		status: 'error' as const,
-		error: {
-			code: error.code,
-			message: error.message,
-			fix: error.fix,
-			transient: error.transient,
-		},
+		error: scriptError(error),
 		warnings,
 	};
 }
 
 /** A command that opens a folder in the platform's file manager. */
-export function openFolderCommand(
-	dir: string,
-	platform: NodeJS.Platform = process.platform,
-): string[] {
-	if (platform === 'win32') return ['explorer', dir];
-	if (platform === 'darwin') return ['open', dir];
+export function openFolderCommand(dir: string): string[] {
+	if (process.platform === 'win32') return ['explorer', dir];
+	if (process.platform === 'darwin') return ['open', dir];
 	return ['xdg-open', dir];
 }
 

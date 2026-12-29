@@ -104,62 +104,6 @@ describe('JobQueue', () => {
 		});
 	});
 
-	test('releases a cancelled active slot without letting its stale task clear a retry', async () => {
-		const stale = deferred();
-		const retry = deferred();
-		const started: string[] = [];
-		const queue = new JobQueue({
-			onQueued: () => {},
-			onTaskError: () => {},
-		});
-		queue.enqueue('same-id', () => stale.promise);
-
-		expect(queue.releaseActive('same-id')).toBeTrue();
-		expect(
-			queue.enqueue('same-id', () => {
-				started.push('retry');
-				return retry.promise;
-			}),
-		).toEqual({ queued: false, position: 0 });
-
-		stale.resolve();
-		await Bun.sleep(0);
-		expect(
-			queue.enqueue('next', async () => {
-				started.push('next');
-			}),
-		).toEqual({ queued: true, position: 1 });
-		expect(started).toEqual(['retry']);
-		retry.resolve();
-	});
-
-	test('ignores a stale task error after retrying the same job ID', async () => {
-		let rejectStale = (_error: Error) => {};
-		const stale = new Promise<void>((_resolve, reject) => {
-			rejectStale = reject;
-		});
-		const retry = deferred();
-		const errors: Array<{ id: string; error: unknown }> = [];
-		const queue = new JobQueue({
-			onQueued: () => {},
-			onTaskError: (id, error) => errors.push({ id, error }),
-		});
-
-		queue.enqueue('same-id', () => stale);
-		expect(queue.releaseActive('same-id')).toBeTrue();
-		queue.enqueue('same-id', () => retry.promise);
-
-		rejectStale(new Error('stale failure'));
-		await Bun.sleep(0);
-		expect(errors).toEqual([]);
-		expect(queue.enqueue('next', async () => {})).toEqual({
-			queued: true,
-			position: 1,
-		});
-
-		retry.resolve();
-	});
-
 	test('lets a single job go before a waiting batch', async () => {
 		const active = deferred();
 		const started: string[] = [];

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isIdleJob } from './jobStore';
-import type { GateFollows, Job } from './types';
+import type { Job } from './types';
 
 const SAVED_FIELDS = [
 	'id',
@@ -51,7 +51,6 @@ export interface RestoredQueue {
 	interrupted: boolean;
 	/** Files the unfinished jobs left in `./downloads`. */
 	leftovers: string[];
-	follows: Map<string, GateFollows>;
 }
 
 /** A job that was running for this many crashes may well have caused them. */
@@ -71,7 +70,6 @@ export class QueueFile {
 
 	constructor(
 		private readonly jobs: () => Job[],
-		private readonly followsOf: (id: string) => GateFollows | undefined,
 		private readonly path = join('data', 'queue.json'),
 	) {}
 
@@ -117,7 +115,7 @@ export class QueueFile {
 		const saved = Object.fromEntries(
 			SAVED_FIELDS.map((field) => [field, job[field]]),
 		) as Pick<Job, (typeof SAVED_FIELDS)[number]>;
-		const follows = this.followsOf(job.id);
+		const follows = job.gateFollows;
 		const cancelling = job.progress.stage === 'cancelling';
 		const idle = isIdleJob(job) || cancelling;
 		return {
@@ -169,7 +167,6 @@ function restoreQueue(queue: SavedQueue): RestoredQueue {
 		unfinished: [],
 		interrupted: false,
 		leftovers: [],
-		follows: new Map(),
 	};
 	const waiting: { id: string; position: number }[] = [];
 	for (const { createdAt, updatedAt, follows, ...saved } of queue.jobs) {
@@ -181,16 +178,16 @@ function restoreQueue(queue: SavedQueue): RestoredQueue {
 		restored.jobs.push(job);
 		if (saved.openGate) {
 			// Whom the interrupted gate already followed was never recorded.
-			restored.follows.set(job.id, {
+			job.gateFollows = {
 				accountId: follows?.accountId ?? saved.openGate.accountId,
 				followed: null,
-			});
+			};
 			job.openGate = null;
 		} else if (follows) {
-			restored.follows.set(job.id, {
+			job.gateFollows = {
 				accountId: follows.accountId,
 				followed: follows.followed && new Set(follows.followed),
-			});
+			};
 		}
 		if (saved.progress.stage !== 'queued') continue;
 

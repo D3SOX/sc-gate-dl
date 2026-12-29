@@ -2,30 +2,18 @@
 node_modules
 
 # output
-out
 dist
-*.tgz
-
-# code coverage
-coverage
-*.lcov
+.astro/
 
 # logs
 logs
-_.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # dotenv environment variable files
-.env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env*
+!.env.example
 
-# caches
-.eslintcache
-.cache
-*.tsbuildinfo
+# half-written files that may hold logins
+*.tmp
 
 # IntelliJ based IDEs
 .idea
@@ -34,7 +22,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .DS_Store
 
 # browser data (cookies, login sessions)
-browser-data
 browser-data*
 downloads
 # soundcloud cookies and renewed login tokens

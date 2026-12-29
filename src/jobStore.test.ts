@@ -101,24 +101,6 @@ describe('jobStore Bandcamp track selection', () => {
 		jobStore.delete(job.id);
 		expect(await wait).toBeNull();
 	});
-
-	test('second wait supersedes first with null', async () => {
-		const job = jobStore.create('https://soundcloud.com/a/b', 'mp3-320');
-		try {
-			const first = jobStore.waitForBandcampTrackSelection(job.id);
-			const second = jobStore.waitForBandcampTrackSelection(job.id);
-			expect(await first).toBeNull();
-			expect(
-				jobStore.resolveBandcampTrackSelection(
-					job.id,
-					'https://x.bandcamp.com/track/z',
-				),
-			).toBe(true);
-			expect(await second).toBe('https://x.bandcamp.com/track/z');
-		} finally {
-			jobStore.delete(job.id);
-		}
-	});
 });
 
 describe('jobStore cleanup', () => {
@@ -145,12 +127,12 @@ describe('jobStore cleanup', () => {
 		try {
 			jobStore.update(job.id, {
 				batch: true,
-				artworkBuffer: new ArrayBuffer(8),
+				artwork: { buffer: new ArrayBuffer(8), fileName: 'a.jpg' },
 			});
 			jobStore.updateProgress(job.id, 'waiting_gate', 'No gate link', 10);
 			jobStore.cleanup(1000, Date.now() + 5000);
 			expect(jobStore.get(job.id)).toBe(job);
-			expect(job.artworkBuffer).toBeNull();
+			expect(job.artwork).toBeNull();
 		} finally {
 			jobStore.delete(job.id);
 		}

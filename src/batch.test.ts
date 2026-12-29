@@ -104,13 +104,13 @@ describe('the queue list', () => {
 	test('offers a file only once it is finished and not in the library', () => {
 		const job = create({ batch: true, downloadFilename: 'raw.wav' });
 		jobStore.updateProgress(job.id, 'processing_audio', '', 90);
-		expect(toQueueItem(job, false)).toMatchObject({
+		expect(toQueueItem(job)).toMatchObject({
 			title: 'Track',
 			filename: null,
 			downloadable: false,
 		});
 		jobStore.updateProgress(job.id, 'ready', '', 100);
-		expect(toQueueItem(job, false)).toMatchObject({
+		expect(toQueueItem(job)).toMatchObject({
 			filename: 'raw.wav',
 			downloadable: true,
 		});
@@ -118,7 +118,7 @@ describe('the queue list', () => {
 			downloadFilename: null,
 			libraryFilename: 'A - Track.mp3',
 		});
-		expect(toQueueItem(job, false)).toMatchObject({
+		expect(toQueueItem(job)).toMatchObject({
 			filename: 'A - Track.mp3',
 			downloadable: false,
 		});

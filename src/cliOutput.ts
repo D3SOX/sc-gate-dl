@@ -44,8 +44,8 @@ export function cliOutputFromEnv(
 
 	return {
 		format,
-		bitrateKbps: outputBitrateFromEnv(env.SC_GATE_DL_BITRATE ?? ''),
+		bitrateKbps: outputBitrateFromEnv(env.SC_GATE_DL_BITRATE),
 		dir,
-		reviewTags: reviewTagsFromEnv(env.SC_GATE_DL_REVIEW_TAGS ?? ''),
+		reviewTags: reviewTagsFromEnv(env.SC_GATE_DL_REVIEW_TAGS),
 	};
 }

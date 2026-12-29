@@ -18,7 +18,7 @@ describe('settingsView', () => {
 	test('reads switches the way the server does', () => {
 		const value = (env: Record<string, string>, key: string) =>
 			settingsView(env).find((v) => v.key === key)?.value;
-		// Off unless true or 1, as getGpuWorkaroundArgs reads it.
+		// Off unless true or 1.
 		expect(
 			value({ SC_GATE_DL_DISABLE_GPU: 'yes' }, 'SC_GATE_DL_DISABLE_GPU'),
 		).toBe(false);

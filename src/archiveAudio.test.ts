@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdtempDisposable } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -23,21 +23,63 @@ describe('ZIP audio resolution', () => {
 		).toBeFalse();
 	});
 
-	test('prefers a lossless audio member over lossy alternatives', () => {
-		expect(
-			selectArchiveAudioMember([
-				'cover.jpg',
-				'Track.mp3',
-				'__MACOSX/._Track.flac',
-				'Track.flac',
-			]),
-		).toBe('Track.flac');
+	test.each([
+		[
+			'a lossless file over its lossy copy',
+			['cover.jpg', 'Track.mp3', '__MACOSX/._Track.flac', 'Track.flac'],
+			{ member: 'Track.flac', matched: true, others: [] },
+		],
+		[
+			'supported lossy audio when there is no lossless file',
+			['notes.txt', 'audio/song.m4a'],
+			{ member: 'audio/song.m4a', matched: false, others: [] },
+		],
+		[
+			'the wanted track, whatever the format of the others',
+			['01 Other.wav', '02 Track.mp3'],
+			{ member: '02 Track.mp3', matched: true, others: ['01 Other.wav'] },
+		],
+		[
+			'any track when none has the title, and says so',
+			['01 Other.wav', '02 Another.wav'],
+			{
+				member: '01 Other.wav',
+				matched: false,
+				others: ['02 Another.wav'],
+			},
+		],
+		[
+			'the most similar name when only another version is there, and says so',
+			['01 Other.wav', '02 Track (Extended).mp3'],
+			{
+				member: '02 Track (Extended).mp3',
+				matched: false,
+				others: ['01 Other.wav'],
+			},
+		],
+		[
+			'one of two files that only share their name',
+			['CD1/Track.wav', 'CD2/Track.wav'],
+			{ member: 'CD1/Track.wav', matched: true, others: ['CD2/Track.wav'] },
+		],
+		[
+			'a format only listed as convertible',
+			['b.tta'],
+			{ member: 'b.tta', matched: false, others: [] },
+		],
+	])('picks %s', (_, members, expected) => {
+		expect(selectArchiveAudioMember(members, 'Artist - Track')).toEqual(
+			expected,
+		);
 	});
 
-	test('accepts supported lossy audio when no lossless member exists', () => {
-		expect(selectArchiveAudioMember(['notes.txt', 'audio/song.m4a'])).toBe(
-			'audio/song.m4a',
-		);
+	test('finds a title in another script', () => {
+		expect(
+			selectArchiveAudioMember(
+				['01 群青.wav', '02 夜に駆ける.mp3'],
+				'YOASOBI - 夜に駆ける',
+			),
+		).toMatchObject({ member: '02 夜に駆ける.mp3', matched: true });
 	});
 
 	test('returns null when the archive has no supported audio', () => {
@@ -78,136 +120,112 @@ describe('ZIP audio resolution', () => {
 				findZipExtractor((name) => (name === 'unzip' ? null : Bun.which(name))),
 		],
 	] as const;
+	const zipBin = Bun.which('zip');
 	describe.each(extractors)('with %s', (name, extractor) => {
-		const skip = extractor()?.kind !== name;
-		test('extracts the preferred audio from an extensionless ZIP', async () => {
-			const zipBin = Bun.which('zip');
-			if (!zipBin || skip) return;
+		const available = zipBin !== null && extractor()?.kind === name;
 
-			const directory = await mkdtemp(
+		/** Zips `files` as `archive` and resolves it. */
+		async function resolveZip(
+			files: Record<string, string>,
+			archive = 'download.zip',
+			title?: string,
+		) {
+			await using folder = await mkdtempDisposable(
 				join(tmpdir(), 'sc-gate-dl-archive-test-'),
 			);
-			const sourceDirectory = join(directory, 'source');
-			try {
-				await mkdir(sourceDirectory);
-				await Bun.write(join(sourceDirectory, 'song.mp3'), 'lossy');
-				await Bun.write(join(sourceDirectory, 'song.flac'), 'lossless');
-				const archivePath = join(directory, 'download.bin');
-				const zip = Bun.spawnSync(
-					[zipBin, '-q', archivePath, 'song.mp3', 'song.flac'],
-					{ cwd: sourceDirectory },
-				);
-				expect(zip.exitCode).toBe(0);
-
-				const extracted = await resolveDownloadedAudio(
-					'download.bin',
-					directory,
-					extractor(),
-				);
-				expect(extracted).toBe('song.flac');
-				expect(await Bun.file(join(directory, extracted)).text()).toBe(
-					'lossless',
-				);
-				expect(await Bun.file(archivePath).exists()).toBeFalse();
-			} finally {
-				await rm(directory, { recursive: true, force: true });
+			const source = join(folder.path, 'source');
+			for (const [member, content] of Object.entries(files)) {
+				await Bun.write(join(source, member), content);
 			}
-		});
-
-		test('does not overwrite a ZIP named like its audio member', async () => {
-			const zipBin = Bun.which('zip');
-			if (!zipBin || skip) return;
-
-			const directory = await mkdtemp(
-				join(tmpdir(), 'sc-gate-dl-archive-test-'),
+			const zip = Bun.spawnSync(
+				[
+					zipBin as string,
+					'-q',
+					join(folder.path, archive),
+					...Object.keys(files),
+				],
+				{ cwd: source },
 			);
-			const sourceDirectory = join(directory, 'source');
-			try {
-				await mkdir(sourceDirectory);
-				await Bun.write(join(sourceDirectory, 'track.flac'), 'lossless');
-				const archivePath = join(directory, 'track.flac');
-				const zip = Bun.spawnSync([zipBin, '-q', archivePath, 'track.flac'], {
-					cwd: sourceDirectory,
+			expect(zip.exitCode).toBe(0);
+			const audio = await resolveDownloadedAudio(
+				archive,
+				title,
+				folder.path,
+				extractor(),
+			);
+			return {
+				audio,
+				content: await Bun.file(join(folder.path, audio)).text(),
+				archiveKept: await Bun.file(join(folder.path, archive)).exists(),
+			};
+		}
+
+		test.skipIf(!available)(
+			'extracts the preferred audio from an extensionless ZIP',
+			async () => {
+				expect(
+					await resolveZip(
+						{ 'song.mp3': 'lossy', 'song.flac': 'lossless' },
+						'download.bin',
+					),
+				).toEqual({
+					audio: 'song.flac',
+					content: 'lossless',
+					archiveKept: false,
 				});
-				expect(zip.exitCode).toBe(0);
+			},
+		);
 
-				const extracted = await resolveDownloadedAudio(
+		test.skipIf(!available)(
+			'extracts the wanted track, and keeps a ZIP only when it had to guess',
+			async () => {
+				const files = { '01 Other.wav': 'other', '02 Wanted.wav': 'wanted' };
+				expect(await resolveZip(files, 'ep.zip', 'Artist - Wanted')).toEqual({
+					audio: '02 Wanted.wav',
+					content: 'wanted',
+					archiveKept: false,
+				});
+				expect(
+					await resolveZip(files, 'ep.zip', 'Artist - Third'),
+				).toMatchObject({
+					archiveKept: true,
+				});
+			},
+		);
+
+		test.skipIf(!available)(
+			'does not overwrite a ZIP named like its audio member',
+			async () => {
+				const { audio, ...rest } = await resolveZip(
+					{ 'track.flac': 'lossless' },
 					'track.flac',
-					directory,
-					extractor(),
 				);
-				expect(extracted).not.toBe('track.flac');
-				expect(await Bun.file(join(directory, extracted)).text()).toBe(
-					'lossless',
-				);
-				expect(await Bun.file(archivePath).exists()).toBeFalse();
-			} finally {
-				await rm(directory, { recursive: true, force: true });
-			}
-		});
+				expect(audio).not.toBe('track.flac');
+				expect(rest).toEqual({ content: 'lossless', archiveKept: false });
+			},
+		);
 
-		test('extracts a member whose name contains wildcard characters', async () => {
-			const zipBin = Bun.which('zip');
-			if (!zipBin || skip) return;
+		// Windows has no file names with these characters.
+		test.skipIf(!available || process.platform === 'win32')(
+			'extracts a member whose name contains wildcard characters',
+			async () => {
+				const { content } = await resolveZip({
+					'Track [Free DL] *?.wav': 'lossless',
+				});
+				expect(content).toBe('lossless');
+			},
+		);
 
-			const directory = await mkdtemp(
-				join(tmpdir(), 'sc-gate-dl-archive-test-'),
-			);
-			const sourceDirectory = join(directory, 'source');
-			try {
-				await mkdir(sourceDirectory);
-				const member = 'Track [Free DL] *?.wav';
-				await Bun.write(join(sourceDirectory, member), 'lossless');
-				const zip = Bun.spawnSync(
-					[zipBin, '-q', join(directory, 'download.zip'), member],
-					{ cwd: sourceDirectory },
-				);
-				expect(zip.exitCode).toBe(0);
-
-				const extracted = await resolveDownloadedAudio(
-					'download.zip',
-					directory,
-					extractor(),
-				);
-				expect(await Bun.file(join(directory, extracted)).text()).toBe(
-					'lossless',
-				);
-			} finally {
-				await rm(directory, { recursive: true, force: true });
-			}
-		});
-
-		test('extracts a deflated member with a Unicode name from a folder', async () => {
-			const zipBin = Bun.which('zip');
-			if (!zipBin || skip) return;
-
-			const directory = await mkdtemp(
-				join(tmpdir(), 'sc-gate-dl-archive-test-'),
-			);
-			const sourceDirectory = join(directory, 'source');
-			try {
+		test.skipIf(!available)(
+			'extracts a deflated member with a Unicode name from a folder',
+			async () => {
 				const content = 'lossless audio '.repeat(20_000);
-				await mkdir(join(sourceDirectory, 'Bài hát'), { recursive: true });
-				await Bun.write(
-					join(sourceDirectory, 'Bài hát', 'Ca khúc.wav'),
+				expect(await resolveZip({ 'Bài hát/Ca khúc.wav': content })).toEqual({
+					audio: 'Ca khúc.wav',
 					content,
-				);
-				const zip = Bun.spawnSync(
-					[zipBin, '-q', '-r', join(directory, 'download.zip'), 'Bài hát'],
-					{ cwd: sourceDirectory },
-				);
-				expect(zip.exitCode).toBe(0);
-
-				const extracted = await resolveDownloadedAudio(
-					'download.zip',
-					directory,
-					extractor(),
-				);
-				expect(extracted).toBe('Ca khúc.wav');
-				expect(await Bun.file(join(directory, extracted)).text()).toBe(content);
-			} finally {
-				await rm(directory, { recursive: true, force: true });
-			}
-		});
+					archiveKept: false,
+				});
+			},
+		);
 	});
 });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
 	parseBrowserMode,
-	parseUnattendedJobOptions,
+	parseJobOptions,
 	reviewTagsFromEnv,
 } from './jobOptions';
 import type { BrowserMode } from './types';
@@ -23,58 +23,45 @@ describe('parseBrowserMode', () => {
 	});
 });
 
-describe('parseUnattendedJobOptions', () => {
-	test('keeps the server defaults when both fields are omitted', () => {
-		expect(parseUnattendedJobOptions({}, 'library', linuxModes)).toEqual({
-			browserMode: undefined,
-			reviewTags: false,
-		});
+describe('parseJobOptions', () => {
+	const parse = (body: Record<string, unknown>, modes = linuxModes) =>
+		parseJobOptions(body, modes, true);
+
+	test('leaves what is omitted to the server defaults', () => {
+		expect(parse({})).toEqual({ reviewTags: false });
 	});
 
-	test('passes a browser mode and tag review through', () => {
-		expect(
-			parseUnattendedJobOptions(
-				{ browserMode: 'headed', reviewTags: true },
-				'client',
-				linuxModes,
-			),
-		).toEqual({ browserMode: 'headed', reviewTags: true });
+	test('passes every option through', () => {
+		const options = {
+			outputFormat: 'flac',
+			destination: 'client',
+			browserMode: 'headed',
+			reviewTags: true,
+		};
+		expect(parse(options)).toEqual(options as never);
 	});
 
-	test('rejects an invalid browser mode', () => {
-		expect(
-			parseUnattendedJobOptions({ browserMode: 'xvfb' }, 'library', [
-				'headless',
-				'headed',
-			]),
-		).toBe('Xvfb browser mode is only available on Linux');
+	test('rejects an unavailable browser mode', () => {
+		expect(parse({ browserMode: 'xvfb' }, ['headless', 'headed'])).toBe(
+			'Xvfb browser mode is only available on Linux',
+		);
 	});
 
 	test('rejects a non-boolean reviewTags', () => {
-		expect(
-			parseUnattendedJobOptions({ reviewTags: 'yes' }, 'library', linuxModes),
-		).toBe('reviewTags must be true or false');
+		expect(parse({ destination: 'library', reviewTags: 'yes' })).toBe(
+			'reviewTags must be true or false',
+		);
 	});
 
 	test('rejects tag review for Web UI jobs', () => {
-		expect(
-			typeof parseUnattendedJobOptions({ reviewTags: true }, null, linuxModes),
-		).toBe('string');
-		expect(
-			parseUnattendedJobOptions({ reviewTags: false }, null, linuxModes),
-		).toEqual({ browserMode: undefined, reviewTags: false });
+		expect(parse({ reviewTags: true })).toContain('needs a destination');
+		expect(parse({ reviewTags: false })).toEqual({ reviewTags: false });
 	});
 });
 
 describe('reviewTagsFromEnv', () => {
 	test('defaults to true when unset or blank', () => {
-		const saved = process.env.SC_GATE_DL_REVIEW_TAGS;
-		delete process.env.SC_GATE_DL_REVIEW_TAGS;
-		try {
-			expect(reviewTagsFromEnv()).toBeTrue();
-		} finally {
-			if (saved !== undefined) process.env.SC_GATE_DL_REVIEW_TAGS = saved;
-		}
+		expect(reviewTagsFromEnv(undefined)).toBeTrue();
 		expect(reviewTagsFromEnv(' ')).toBeTrue();
 	});
 

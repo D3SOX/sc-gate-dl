@@ -1,44 +1,20 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readdir, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { $ } from 'bun';
-import { cleanupCancelledDownloadArtifacts } from './downloadCleanup';
+import {
+	cleanupCancelledDownloadArtifacts,
+	removeStaleTemporaryFiles,
+} from './downloadCleanup';
+
+let downloadsDir: string;
+beforeEach(async () => {
+	downloadsDir = await mkdtemp(join(tmpdir(), 'sc-gate-dl-cleanup-'));
+});
+afterEach(() => rm(downloadsDir, { recursive: true, force: true }));
 
 describe('cleanupCancelledDownloadArtifacts', () => {
-	let dir: string;
-
-	afterEach(async () => {
-		if (!dir) return;
-		for await (const entry of new Bun.Glob('*').scan({
-			cwd: dir,
-			onlyFiles: true,
-		})) {
-			await Bun.file(join(dir, entry))
-				.delete()
-				.catch(() => {});
-		}
-		await $`rmdir ${dir}`.quiet().nothrow();
-	});
-
-	async function setup() {
-		dir = join(tmpdir(), `sc-gate-dl-cleanup-${crypto.randomUUID()}`);
-		await $`mkdir -p ${dir}`.quiet();
-		return dir;
-	}
-
-	async function readEntries(path: string): Promise<string[]> {
-		const entries: string[] = [];
-		for await (const entry of new Bun.Glob('*').scan({
-			cwd: path,
-			onlyFiles: true,
-		})) {
-			entries.push(entry);
-		}
-		return entries.sort();
-	}
-
 	test('removes known job files and matching incomplete temps', async () => {
-		const downloadsDir = await setup();
 		await Bun.write(join(downloadsDir, 'track.mp3'), 'done');
 		await Bun.write(join(downloadsDir, 'track.mp3.crdownload'), 'partial');
 		await Bun.write(join(downloadsDir, 'keep.mp3'), 'keep');
@@ -50,22 +26,20 @@ describe('cleanupCancelledDownloadArtifacts', () => {
 
 		expect(removed).toContain('track.mp3');
 		expect(removed).toContain('track.mp3.crdownload');
-		expect(await readEntries(downloadsDir)).toEqual(['keep.mp3']);
+		expect((await readdir(downloadsDir)).sort()).toEqual(['keep.mp3']);
 	});
 
 	test('sweeps orphan .crdownload and .part files', async () => {
-		const downloadsDir = await setup();
 		await Bun.write(join(downloadsDir, 'Unconfirmed 123.crdownload'), 'chrome');
 		await Bun.write(join(downloadsDir, 'song.flac.part'), 'ytdlp');
 		await Bun.write(join(downloadsDir, 'finished.wav'), 'ok');
 
 		await cleanupCancelledDownloadArtifacts({ downloadsDir });
 
-		expect(await readEntries(downloadsDir)).toEqual(['finished.wav']);
+		expect((await readdir(downloadsDir)).sort()).toEqual(['finished.wav']);
 	});
 
 	test('ignores path traversal in filenames', async () => {
-		const downloadsDir = await setup();
 		await Bun.write(join(downloadsDir, 'safe.mp3'), 'ok');
 
 		const removed = await cleanupCancelledDownloadArtifacts({
@@ -78,7 +52,6 @@ describe('cleanupCancelledDownloadArtifacts', () => {
 	});
 
 	test('can preserve unrelated incomplete files outside an active queue slot', async () => {
-		const downloadsDir = await setup();
 		await Bun.write(join(downloadsDir, 'cancelled.wav'), 'done');
 		await Bun.write(join(downloadsDir, 'other.crdownload'), 'active');
 
@@ -88,6 +61,37 @@ describe('cleanupCancelledDownloadArtifacts', () => {
 			sweepIncomplete: false,
 		});
 
-		expect(await readEntries(downloadsDir)).toEqual(['other.crdownload']);
+		expect((await readdir(downloadsDir)).sort()).toEqual(['other.crdownload']);
 	});
+});
+
+test('removes temporary files of a killed run once they are a day old', async () => {
+	const old = [
+		`.converting-${crypto.randomUUID()}.mp3`,
+		`.artwork-${crypto.randomUUID()}`,
+		`.existing-cover-${crypto.randomUUID()}.jpg`,
+		`.${crypto.randomUUID()}.mp3.partial`,
+	];
+	const recent = `.converting-${crypto.randomUUID()}.mp3`;
+	const users = [
+		'.artwork-mine',
+		'.converting-foo.flac',
+		'.gitkeep',
+		'song.mp3',
+	];
+	for (const name of [...old, recent, ...users]) {
+		await Bun.write(join(downloadsDir, name), 'x');
+	}
+	const run = `.yt-dlp-${crypto.randomUUID()}`;
+	await mkdir(join(downloadsDir, run));
+	await Bun.write(join(downloadsDir, run, 'song.part'), 'x');
+	const lastWeek = new Date(Date.now() - 7 * 24 * 60 * 60_000);
+	for (const name of [...old, run, ...users]) {
+		await utimes(join(downloadsDir, name), lastWeek, lastWeek);
+	}
+
+	await removeStaleTemporaryFiles(downloadsDir);
+	expect((await readdir(downloadsDir)).sort()).toEqual(
+		[recent, ...users].sort(),
+	);
 });

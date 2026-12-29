@@ -1,36 +1,25 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { switchIsOn } from './serverSettings';
 import type { HistoryEntry, SearchResult } from './types';
-
-export type { HistoryEntry } from './types';
+import { writePrivateFile } from './utils';
 
 /** Newest entries kept; older ones are dropped, and no longer marked in searches. */
-export const HISTORY_LIMIT = 2000;
+const HISTORY_LIMIT = 2000;
 
-/** `SC_GATE_DL_KEEP_HISTORY`: on unless set to 0, false, no or off. */
-export function historyEnabledFromEnv(
-	value = process.env.SC_GATE_DL_KEEP_HISTORY,
-): boolean {
-	return switchIsOn({ defaultOn: true }, value);
-}
-
-export function historyPathFromEnv(
-	value = process.env.SC_GATE_DL_HISTORY_FILE,
-): string {
-	return value?.trim() || join('data', 'download-history.json');
+export function historyPathFromEnv(): string {
+	return (
+		process.env.SC_GATE_DL_HISTORY_FILE?.trim() ||
+		join('data', 'download-history.json')
+	);
 }
 
 function isHistoryEntry(value: unknown): value is HistoryEntry {
-	if (!value || typeof value !== 'object') return false;
-	const entry = value as Record<string, unknown>;
+	const entry = value as Partial<HistoryEntry> | null;
 	return (
-		typeof entry.id === 'string' &&
+		typeof entry?.id === 'string' &&
 		typeof entry.soundcloudUrl === 'string' &&
 		typeof entry.finishedAt === 'string' &&
-		(entry.status === 'ready' ||
-			entry.status === 'error' ||
-			entry.status === 'cancelled')
+		['ready', 'error', 'cancelled'].includes(entry.status ?? '')
 	);
 }
 
@@ -69,15 +58,10 @@ export class DownloadHistory {
 
 	private async save(entries: HistoryEntry[]): Promise<void> {
 		await mkdir(dirname(this.path), { recursive: true });
-		const temp = `${this.path}.${crypto.randomUUID()}.tmp`;
-		try {
-			await writeFile(temp, `${JSON.stringify(entries, null, '\t')}\n`, {
-				mode: 0o600,
-			});
-			await rename(temp, this.path);
-		} finally {
-			await rm(temp, { force: true }).catch(() => {});
-		}
+		await writePrivateFile(
+			this.path,
+			`${JSON.stringify(entries, null, '\t')}\n`,
+		);
 		this.entries = entries;
 	}
 
@@ -122,8 +106,9 @@ export class DownloadHistory {
 	/** Removes one entry, or all of them without [id]. */
 	remove(id?: string): Promise<void> {
 		return this.run(async () => {
-			const entries = await this.load();
-			await this.save(id ? entries.filter((e) => e.id !== id) : []);
+			// Clearing all works on a damaged file too.
+			const kept = id ? (await this.load()).filter((e) => e.id !== id) : [];
+			await this.save(kept);
 		});
 	}
 }

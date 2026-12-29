@@ -3,7 +3,6 @@
 !package.json
 !bun.lock
 !tsconfig.json
-!config.example.json
 !.env.example
 !src
 !site/package.json

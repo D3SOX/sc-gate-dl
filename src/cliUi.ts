@@ -1,7 +1,8 @@
 /**
  * Small terminal styling helpers for the CLI: colors that turn themselves off
- * where they would show up as garbage, boxes, badges and number formats.
+ * where they would show up as garbage, boxes, and badges.
  */
+import { formatDuration } from './format';
 import type { SearchResult, SearchSource, SoundcloudLoginState } from './types';
 
 const CODES = {
@@ -10,7 +11,6 @@ const CODES = {
 	red: [31, 39],
 	green: [32, 39],
 	yellow: [33, 39],
-	blue: [34, 39],
 	magenta: [35, 39],
 	cyan: [36, 39],
 	gray: [90, 39],
@@ -45,13 +45,8 @@ export function createPalette(enabled: boolean): Palette {
 /** The palette the CLI prints with. */
 export const c = createPalette(colorEnabled());
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI escapes
-const ANSI_RE = /\x1b\[[0-9;]*m/g;
-
-export const stripAnsi = (text: string) => text.replace(ANSI_RE, '');
-
 /** Columns a string takes on screen, ignoring color codes. */
-export const visibleWidth = (text: string) => [...stripAnsi(text)].length;
+export const visibleWidth = (text: string) => Bun.stringWidth(text);
 
 /** Cuts text to `width` columns, ending it with an ellipsis when cut. */
 export function truncate(text: string, width: number): string {
@@ -60,15 +55,25 @@ export function truncate(text: string, width: number): string {
 	return `${chars.slice(0, Math.max(0, width - 1)).join('')}…`;
 }
 
-/** Frames lines in a rounded box, with an optional title in the top edge. */
+/**
+ * Frames lines in a rounded box, with an optional title in the top edge. Lines
+ * that do not fit into the terminal stay without a frame.
+ */
 export function box(
 	lines: string[],
-	{ title, color = (text: string) => text }: BoxOptions = {},
+	{
+		title,
+		color = (text: string) => text,
+		columns = process.stdout.columns,
+	}: BoxOptions = {},
 ): string {
 	const inner = Math.max(
 		...lines.map(visibleWidth),
 		title ? visibleWidth(title) + 2 : 0,
 	);
+	// A line that wraps would tear the frame, and a cut path could not be copied.
+	if (inner + 4 > columns)
+		return [...(title ? [title] : []), ...lines].join('\n');
 	const titlePart = title ? ` ${title} ` : '';
 	const top = color(
 		`╭─${titlePart}${'─'.repeat(inner - visibleWidth(titlePart) + 1)}╮`,
@@ -84,6 +89,8 @@ export function box(
 export interface BoxOptions {
 	title?: string;
 	color?: (text: string) => string;
+	/** Width of the terminal; without one, every box is framed. */
+	columns?: number;
 }
 
 /** Label: value rows with the values lined up. */
@@ -106,37 +113,13 @@ export function banner(palette: Palette = c): string {
 	);
 }
 
-/** `3:07`, or `1:02:03` past an hour. */
-export function formatDuration(ms: number): string {
-	if (!Number.isFinite(ms) || ms <= 0) return '0:00';
-	const total = Math.round(ms / 1000);
-	const hours = Math.floor(total / 3600);
-	const minutes = Math.floor((total % 3600) / 60);
-	const seconds = String(total % 60).padStart(2, '0');
-	return hours > 0
-		? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
-		: `${minutes}:${seconds}`;
-}
-
-export function formatBytes(bytes: number): string {
-	if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, bytes)} B`;
-	const units = ['KB', 'MB', 'GB'];
-	let value = bytes / 1024;
-	let unit = 0;
-	while (value >= 1024 && unit < units.length - 1) {
-		value /= 1024;
-		unit++;
-	}
-	return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
-}
-
 const SOURCE_BADGES: Record<SearchSource, [string, Style]> = {
 	download: ['FREE DL', 'green'],
 	gate: ['GATE', 'cyan'],
 	none: ['NO LINK', 'gray'],
 };
 
-export function sourceBadge(source: SearchSource, palette: Palette = c) {
+function sourceBadge(source: SearchSource, palette: Palette = c) {
 	const [label, style] = SOURCE_BADGES[source];
 	return palette[style](`[${label}]`);
 }

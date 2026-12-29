@@ -180,6 +180,20 @@ describe('TrackStreams', () => {
 		);
 	});
 
+	test('opens an expired stream once for several ranges', async () => {
+		const { state, get } = soundcloud();
+		await get('bytes=0-1');
+		state.version = 2;
+		await Promise.all(
+			[64, 65, 66].map(async (at) =>
+				(await get(`bytes=${HEAD.length + at}-`)).arrayBuffer(),
+			),
+		);
+		expect(
+			state.requests.filter((line) => line.endsWith('/resolve')),
+		).toHaveLength(2);
+	});
+
 	test('opens a stream anew once another account signed in', async () => {
 		const { state, streams, get } = soundcloud();
 		await get('bytes=0-1');

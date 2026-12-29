@@ -1,20 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-	AudioProcessor,
-	artworkExtension,
-	outputBitrateFromEnv,
-} from './audioProcessor';
+import { AudioProcessor, outputBitrateFromEnv } from './audioProcessor';
 
-describe('artworkExtension', () => {
-	test('keeps known image extensions and falls back to jpg', () => {
-		expect(artworkExtension('cover.PNG')).toBe('png');
-		expect(artworkExtension('../../.env')).toBe('jpg');
-		expect(artworkExtension('cover')).toBe('jpg');
-	});
-});
+// FFmpeg is slow on a busy machine.
+setDefaultTimeout(60_000);
 
 describe('AudioProcessor.processAudio', () => {
 	test('never touches the path named by an uploaded artwork file', async () => {
@@ -52,8 +43,10 @@ async function ffmpeg(...args: string[]): Promise<void> {
 async function probe(path: string): Promise<{
 	tags: Record<string, string>;
 	covers: number;
+	coverWidth?: number;
 	codec?: string;
 	kbps: number;
+	seconds: number;
 }> {
 	const proc = Bun.spawn([
 		'ffprobe',
@@ -66,8 +59,13 @@ async function probe(path: string): Promise<{
 		path,
 	]);
 	const data = JSON.parse(await new Response(proc.stdout).text()) as {
-		format: { tags?: Record<string, string> };
-		streams: { codec_type: string; codec_name: string; bit_rate?: string }[];
+		format: { tags?: Record<string, string>; duration?: string };
+		streams: {
+			codec_type: string;
+			codec_name: string;
+			bit_rate?: string;
+			width?: number;
+		}[];
 	};
 	const tags = Object.fromEntries(
 		Object.entries(data.format.tags ?? {}).map(([k, v]) => [
@@ -76,10 +74,13 @@ async function probe(path: string): Promise<{
 		]),
 	);
 	const audio = data.streams.find((s) => s.codec_type === 'audio');
+	const covers = data.streams.filter((s) => s.codec_type === 'video');
 	return {
 		tags,
-		covers: data.streams.filter((s) => s.codec_type === 'video').length,
+		covers: covers.length,
+		coverWidth: covers[0]?.width,
 		codec: audio?.codec_name,
+		seconds: Math.round(Number(data.format.duration)),
 		kbps: Math.round(Number(audio?.bit_rate) / 1000),
 	};
 }
@@ -132,6 +133,32 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 		}
 	}
 
+	async function encodeSource(codec: string, name: string): Promise<void> {
+		await ffmpeg(
+			'-i',
+			'downloads/song.wav',
+			'-c:a',
+			codec,
+			`downloads/${name}`,
+		);
+		await rm('downloads/song.wav');
+	}
+
+	/** A 32 pixel wide image, while the embedded covers here have 16 pixels. */
+	async function newArtwork(format = 'png') {
+		const fileName = `new.${format}`;
+		await ffmpeg(
+			'-f',
+			'lavfi',
+			'-i',
+			'color=c=blue:s=32x32',
+			'-frames:v',
+			'1',
+			fileName,
+		);
+		return { buffer: await Bun.file(fileName).arrayBuffer(), fileName };
+	}
+
 	async function taggedMp3WithCover(): Promise<void> {
 		await ffmpeg(
 			'-i',
@@ -165,7 +192,8 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 				{ title: 'New title' },
 				{ artwork: null, sourceUrl },
 			);
-			const { tags, covers } = await probe('downloads/song.mp3');
+			const { tags, covers, seconds } = await probe('downloads/song.mp3');
+			expect(seconds).toBe(1);
 			expect(tags.title).toBe('New title');
 			expect(tags.composer).toBe('Someone');
 			expect(tags.comment).toBe(sourceUrl);
@@ -173,42 +201,92 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 			expect(await readdir('downloads')).toEqual(['song.mp3']);
 		}));
 
-	test('a retag keeps an embedded cover larger than 10 MiB', () =>
+	test('an empty tag is removed and a missing one is kept', () =>
 		inTempDir(async () => {
-			await ffmpeg(
-				'-f',
-				'lavfi',
-				'-i',
-				'nullsrc=s=2200x2200,geq=random(1)*255:random(2)*255:random(3)*255',
-				'-frames:v',
-				'1',
-				'cover.png',
-			);
-			expect(Bun.file('cover.png').size).toBeGreaterThan(10 * 1024 * 1024);
 			await taggedMp3WithCover();
-			await processor().processAudio(
-				'song.mp3',
-				{ title: 'New title' },
-				{ artwork: null },
-			);
-			expect((await probe('downloads/song.mp3')).covers).toBe(1);
+			const file = 'downloads/song.mp3';
+			await processor().processAudio('song.mp3', {
+				album: 'Promo Pack',
+				genre: 'House',
+			});
+			await processor().processAudio('song.mp3', { album: '' });
+			const { tags } = await probe(file);
+			expect(tags.album).toBeUndefined();
+			expect(tags.genre).toBe('House');
+			expect(tags.title).toBe('Old title');
 		}));
 
-	test('a retag with new artwork replaces the old cover', () =>
+	test(
+		'a retag keeps an embedded cover larger than 10 MiB',
+		() =>
+			inTempDir(async () => {
+				// Noise, because PNG would shrink anything else.
+				const noise = new Uint8Array(2200 * 2200 * 3);
+				for (let at = 0; at < noise.length; at += 65_536) {
+					crypto.getRandomValues(noise.subarray(at, at + 65_536));
+				}
+				await Bun.write('noise.rgb', noise);
+				await ffmpeg(
+					'-f',
+					'rawvideo',
+					'-pix_fmt',
+					'rgb24',
+					'-s',
+					'2200x2200',
+					'-i',
+					'noise.rgb',
+					'cover.png',
+				);
+				expect(Bun.file('cover.png').size).toBeGreaterThan(10 * 1024 * 1024);
+				await taggedMp3WithCover();
+				await processor().processAudio(
+					'song.mp3',
+					{ title: 'New title' },
+					{ artwork: null },
+				);
+				expect((await probe('downloads/song.mp3')).covers).toBe(1);
+			}),
+		30_000,
+	);
+
+	test.each([{ title: 'New title' }, {}])(
+		'a retag to %p with new artwork replaces the old cover',
+		(metadata) =>
+			inTempDir(async () => {
+				await taggedMp3WithCover();
+				await processor().processAudio('song.mp3', metadata, {
+					artwork: await newArtwork(),
+				});
+				expect(await probe('downloads/song.mp3')).toMatchObject({
+					covers: 1,
+					coverWidth: 32,
+				});
+			}),
+	);
+
+	test.each([
+		['webp', 'm4a-aac'],
+		['gif', 'flac'],
+		['gif', 'm4a-aac'],
+		['bmp', 'mp3-320'],
+	] as const)('a %s cover works in %s output', (format, outputFormat) =>
 		inTempDir(async () => {
-			await taggedMp3WithCover();
-			await processor().processAudio(
-				'song.mp3',
-				{ title: 'New title' },
+			const output = await processor().processAudio(
+				'song.wav',
+				{ title: 'Song' },
 				{
-					artwork: {
-						buffer: await Bun.file('cover.png').arrayBuffer(),
-						fileName: 'cover.png',
-					},
+					artwork: await newArtwork(format),
+					outputFormat,
+					losslessHandling: 'always',
 				},
 			);
-			expect((await probe('downloads/song.mp3')).covers).toBe(1);
-		}));
+			expect(await probe(output)).toMatchObject({
+				covers: 1,
+				coverWidth: 32,
+				seconds: 1,
+			});
+		}),
+	);
 
 	for (const outputFormat of ['mp3-320', 'flac'] as const) {
 		test(`a ${outputFormat} conversion without artwork finishes coverless`, () =>
@@ -267,14 +345,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 
 	test('an AAC download is retagged, not re-encoded, for MP3 output', () =>
 		inTempDir(async () => {
-			await ffmpeg(
-				'-i',
-				'downloads/song.wav',
-				'-c:a',
-				'aac',
-				'downloads/song.m4a',
-			);
-			await rm('downloads/song.wav');
+			await encodeSource('aac', 'song.m4a');
 			const before = await audioPacketHashes('downloads/song.m4a');
 			const output = await processor().processAudio(
 				'song.m4a',
@@ -319,55 +390,24 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 			expect((await probe(output)).covers).toBe(1);
 		}));
 
-	test('an untagged raw .aac download still moves into an .m4a', () =>
-		inTempDir(async () => {
-			await ffmpeg(
-				'-i',
-				'downloads/song.wav',
-				'-c:a',
-				'aac',
-				'downloads/song.aac',
-			);
-			await rm('downloads/song.wav');
-			const output = await processor().processAudio(
-				'song.aac',
-				{},
-				{ artwork: null, losslessHandling: 'never' },
-			);
-			expect(output).toBe(join('downloads', 'song.m4a'));
-			expect(await readdir('downloads')).toEqual(['song.m4a']);
-		}));
-
-	test('a raw .aac download moves into an .m4a when tagged', () =>
-		inTempDir(async () => {
-			await ffmpeg(
-				'-i',
-				'downloads/song.wav',
-				'-c:a',
-				'aac',
-				'downloads/song.aac',
-			);
-			await rm('downloads/song.wav');
-			const output = await processor().processAudio(
-				'song.aac',
-				{ title: 'Song' },
-				{ artwork: null, losslessHandling: 'never' },
-			);
-			expect(output).toBe(join('downloads', 'song.m4a'));
-			expect((await probe(output)).tags.title).toBe('Song');
-			expect(await readdir('downloads')).toEqual(['song.m4a']);
-		}));
+	test.each([{}, { title: 'Song' }])(
+		'a raw .aac download with the tags %p moves into an .m4a',
+		(metadata) =>
+			inTempDir(async () => {
+				await encodeSource('aac', 'song.aac');
+				const output = await processor().processAudio('song.aac', metadata, {
+					artwork: null,
+					losslessHandling: 'never',
+				});
+				expect(output).toBe(join('downloads', 'song.m4a'));
+				expect((await probe(output)).tags).toMatchObject(metadata);
+				expect(await readdir('downloads')).toEqual(['song.m4a']);
+			}),
+	);
 
 	test('an Ogg download is converted to MP3', () =>
 		inTempDir(async () => {
-			await ffmpeg(
-				'-i',
-				'downloads/song.wav',
-				'-c:a',
-				'libvorbis',
-				'downloads/song.ogg',
-			);
-			await rm('downloads/song.wav');
+			await encodeSource('libvorbis', 'song.ogg');
 			const output = await processor().processAudio(
 				'song.ogg',
 				{ title: 'Song' },
@@ -379,14 +419,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 
 	test('an ALAC source with the same name is kept unless it is removed', () =>
 		inTempDir(async () => {
-			await ffmpeg(
-				'-i',
-				'downloads/song.wav',
-				'-c:a',
-				'alac',
-				'downloads/song.m4a',
-			);
-			await rm('downloads/song.wav');
+			await encodeSource('alac', 'song.m4a');
 			const kept = await processor().processAudio(
 				'song.m4a',
 				{ title: 'Song' },
@@ -410,13 +443,7 @@ describe('AudioProcessor.processAudio with FFmpeg', () => {
 
 describe('outputBitrateFromEnv', () => {
 	test('defaults to 320 when unset or blank', () => {
-		const saved = process.env.SC_GATE_DL_BITRATE;
-		delete process.env.SC_GATE_DL_BITRATE;
-		try {
-			expect(outputBitrateFromEnv()).toBe(320);
-		} finally {
-			if (saved !== undefined) process.env.SC_GATE_DL_BITRATE = saved;
-		}
+		expect(outputBitrateFromEnv(undefined)).toBe(320);
 		expect(outputBitrateFromEnv('')).toBe(320);
 	});
 

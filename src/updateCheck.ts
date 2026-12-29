@@ -1,6 +1,8 @@
 import { repository, version as runningVersion } from '../package.json';
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+/** After a failed check, such as one before the network was up. */
+const RETRY_INTERVAL_MS = 60 * 1000;
 
 export type ServerVersion = {
 	version: string;
@@ -26,7 +28,6 @@ export async function checkServerVersion(
 				signal: AbortSignal.timeout(15_000),
 			},
 		);
-		// 404 until the first release.
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
 		const release = (await response.json()) as {
 			tag_name: string;
@@ -46,11 +47,16 @@ export async function checkServerVersion(
 
 /** Looks for a newer release at most once an hour. */
 export function createVersionChecker() {
-	let cached: { at: number; version: Promise<ServerVersion> } | null = null;
+	let version: Promise<ServerVersion>;
+	let nextCheck = 0;
 	return (): Promise<ServerVersion> => {
-		if (!cached || Date.now() - cached.at > CHECK_INTERVAL_MS) {
-			cached = { at: Date.now(), version: checkServerVersion() };
+		if (Date.now() >= nextCheck) {
+			nextCheck = Date.now() + CHECK_INTERVAL_MS;
+			version = checkServerVersion().then((found) => {
+				if (!found.latestVersion) nextCheck = Date.now() + RETRY_INTERVAL_MS;
+				return found;
+			});
 		}
-		return cached.version;
+		return version;
 	};
 }

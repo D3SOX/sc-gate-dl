@@ -17,7 +17,6 @@ set -euo pipefail
 # Everything runs from main, so a download that breaks off runs nothing.
 main() {
 	local repo_url=https://github.com/D3SOX/sc-gate-dl.git
-	local novnc_version=v1.7.0
 	local websockify_version=v0.13.0
 	local app_dir=${SC_GATE_DL_DIR:-$HOME/sc-gate-dl}
 	local share_dir=$HOME/.local/share/sc-gate-dl
@@ -36,6 +35,8 @@ main() {
 
 	step "Installing packages"
 	install_packages "$share_dir/bin"
+	install_curl_impersonate "$share_dir/bin" ||
+		echo "Could not install curl-impersonate, continuing without it." >&2
 
 	if ! command -v bun >/dev/null && [ ! -x "$HOME/.bun/bin/bun" ]; then
 		step "Installing Bun"
@@ -74,21 +75,16 @@ main() {
 	set_env "$app_dir/.env" DISPLAY :99
 	set_env "$app_dir/.env" XAUTHORITY "$xauthority"
 	set_env "$app_dir/.env" XDG_SESSION_TYPE x11
-	set_env "$app_dir/.env" OZONE_PLATFORM x11
 	set_env "$app_dir/.env" SC_GATE_DL_DISABLE_GPU true
-	set_env "$app_dir/.env" SC_GATE_DL_DISABLE_DEV_SHM true
 	set_env "$app_dir/.env" BROWSER_VIEW_URL '"http://{host}:6080/vnc.html?autoconnect=true&resize=scale"'
 
-	if [ ! -d "$share_dir/noVNC" ]; then
-		step "Installing noVNC $novnc_version"
-		mkdir -p "$share_dir"
-		git clone --depth 1 --branch "$novnc_version" https://github.com/novnc/noVNC.git "$share_dir/noVNC"
-	fi
-	if [ ! -d "$share_dir/noVNC/utils/websockify" ]; then
-		# novnc_proxy uses this copy instead of cloning the newest one itself.
-		git clone --depth 1 --branch "$websockify_version" https://github.com/novnc/websockify.git \
-			"$share_dir/noVNC/utils/websockify"
-	fi
+	# The noVNC page, in the version the Web UI's own viewer uses.
+	local novnc_version
+	novnc_version=v$(cd "$app_dir" && "$bun" -p "require('./webui/package.json').dependencies['@novnc/novnc']")
+	clone_tag https://github.com/novnc/noVNC.git "$novnc_version" "$share_dir/noVNC"
+	# novnc_proxy uses this copy instead of cloning the newest one itself.
+	clone_tag https://github.com/novnc/websockify.git "$websockify_version" \
+		"$share_dir/noVNC/utils/websockify"
 	"$app_dir/tools/unblock-novnc.sh" "$share_dir/noVNC"
 
 	if [ ! -f "$HOME/.vnc/passwd" ]; then
@@ -137,7 +133,7 @@ main() {
 		wait_for "the virtual display" test -S /tmp/.X11-unix/X99
 		# bun start --login exits with 1 when SoundCloud is still not logged in.
 		if ! (cd "$app_dir" && env -u WAYLAND_DISPLAY DISPLAY=:99 XAUTHORITY="$xauthority" \
-			XDG_SESSION_TYPE=x11 OZONE_PLATFORM=x11 "$bun" start --login </dev/tty); then
+			XDG_SESSION_TYPE=x11 "$bun" start --login </dev/tty); then
 			fail "The SoundCloud login failed. Run this script again to retry, or sign in under Settings in the Web UI."
 		fi
 		systemctl --user restart sc-gate-app.service
@@ -207,7 +203,7 @@ install_packages() {
 		aarch64) ytdlp_asset=yt-dlp_linux_aarch64 ;;
 		esac
 		# libnss3 is the one CloakBrowser library firefox-esr doesn't pull in.
-		# Droploud's Firefox repost needs AT-SPI, XTest and a user session bus.
+		# SoundCloud steps in Firefox need AT-SPI, XTest and a user session bus.
 		local packages=(git curl unzip ffmpeg xvfb xauth x11vnc python3 libnss3 iproute2
 			firefox-esr at-spi2-core libxtst6 dbus-user-session)
 		[ -n "$ytdlp_asset" ] || packages+=(yt-dlp)
@@ -231,9 +227,33 @@ install_packages() {
 			mv "$1/yt-dlp.part" "$1/yt-dlp"
 		fi
 	else
-		printf 'Unknown package manager. Install git, curl, unzip, ffmpeg, yt-dlp, Firefox,\n'
-		printf 'Xvfb, xauth, x11vnc and python3 yourself, then press Enter.\n'
+		printf 'Unknown package manager. Install git, curl, unzip, ffmpeg, yt-dlp with curl_cffi,\n'
+		printf 'Firefox, Xvfb, xauth, x11vnc, python3, AT-SPI (at-spi2-core) and XTest (libXtst)\n'
+		printf 'yourself, then press Enter.\n'
 		read -r </dev/tty
+	fi
+}
+
+# SoundCloud often refuses writes that don't have a browser's TLS fingerprint.
+install_curl_impersonate() {
+	local arch tag releases=https://github.com/lexiforest/curl-impersonate/releases
+	arch=$(uname -m)
+	case $arch in x86_64 | aarch64) ;; *) return 0 ;; esac
+	tag=$(basename "$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest")")
+	# A download that breaks off must not damage the installed files.
+	local part=$1/curl-impersonate.part
+	rm -rf "$part" && mkdir -p "$part" &&
+		curl -fsSL "$releases/download/$tag/curl-impersonate-$tag.$arch-linux-gnu.tar.gz" | tar -xzf - -C "$part" &&
+		mv -f "$part"/* "$1" && rm -rf "$part"
+}
+
+# Clones one tag of a repository, replacing a copy of another version.
+clone_tag() {
+	local url=$1 tag=$2 dir=$3
+	if [ "$(git -C "$dir" describe --tags 2>/dev/null)" != "$tag" ]; then
+		step "Installing $(basename "$url" .git) $tag"
+		rm -rf "$dir"
+		git clone --depth 1 --branch "$tag" "$url" "$dir"
 	fi
 }
 
@@ -324,12 +344,11 @@ PartOf=sc-gate-dl.target
 [Service]
 Type=simple
 WorkingDirectory=$app_dir
-# $share_dir/bin holds the yt-dlp build the script installs on Debian.
+# $share_dir/bin holds curl-impersonate and, on Debian, the yt-dlp build.
 Environment=PATH=$(dirname "$bun"):$share_dir/bin:/usr/local/bin:/usr/bin
 Environment=DISPLAY=:99
 Environment=XAUTHORITY=$xauthority
 Environment=XDG_SESSION_TYPE=x11
-Environment=OZONE_PLATFORM=x11
 ExecStart=$bun run serve
 Restart=on-failure
 RestartSec=3

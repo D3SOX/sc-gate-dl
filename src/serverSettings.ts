@@ -1,6 +1,7 @@
 import { outputBitrateFromEnv } from './audioProcessor';
 import { formatEnvValue } from './envFile';
 import type { SettingField, SettingValue } from './types';
+import { envFlag } from './utils';
 
 /**
  * The `.env` settings the Web UI can change. Logins are not here (Accounts
@@ -95,24 +96,15 @@ const FIELDS = new Map(SETTING_FIELDS.map((field) => [field.key, field]));
 
 type Env = Record<string, string | undefined>;
 
-/**
- * Reads a switch the way the code that uses it does: an on-by-default switch
- * is off only for 0, false, no or off, any other only on for true or 1.
- */
-export function switchIsOn(
-	field: Pick<SettingField, 'defaultOn'>,
-	raw: string | undefined,
-): boolean {
-	const value = raw?.trim().toLowerCase() ?? '';
-	if (field.defaultOn) return !['0', 'false', 'no', 'off'].includes(value);
-	return value === 'true' || value === '1';
-}
-
 export function settingsView(env: Env): SettingValue[] {
 	return SETTING_FIELDS.map((field) => {
 		const raw = env[field.key]?.trim() ?? '';
 		if (field.kind === 'switch') {
-			return { key: field.key, value: switchIsOn(field, raw), set: raw !== '' };
+			return {
+				key: field.key,
+				value: envFlag(raw, field.defaultOn),
+				set: raw !== '',
+			};
 		}
 		if (field.kind === 'proxy') {
 			return { key: field.key, value: null, set: raw !== '' };
@@ -127,11 +119,8 @@ export function settingsView(env: Env): SettingValue[] {
  * null keeps its value.
  */
 export function parseSettingsUpdate(
-	input: unknown,
+	input: Record<string, unknown>,
 ): { values: Record<string, string> } | { error: string } {
-	if (!input || typeof input !== 'object' || Array.isArray(input)) {
-		return { error: 'Send the settings as an object.' };
-	}
 	const values: Record<string, string> = {};
 	for (const [key, raw] of Object.entries(input)) {
 		const field = FIELDS.get(key);

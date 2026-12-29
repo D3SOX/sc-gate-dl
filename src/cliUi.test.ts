@@ -3,18 +3,16 @@ import {
 	box,
 	colorEnabled,
 	createPalette,
-	formatBytes,
-	formatDuration,
 	keyValueLines,
 	loginStatusLine,
 	looksLikeUrl,
 	normalizeUrlInput,
 	searchResultLabel,
 	splitUrls,
-	stripAnsi,
 	truncate,
 	visibleWidth,
 } from './cliUi';
+import { formatBytes, formatDuration } from './format';
 import type { SearchResult } from './types';
 
 const plain = createPalette(false);
@@ -40,7 +38,7 @@ describe('palette', () => {
 	test('wraps text in ANSI codes only when enabled', () => {
 		expect(plain.red('x')).toBe('x');
 		expect(colored.red('x')).toBe('\x1b[31mx\x1b[39m');
-		expect(stripAnsi(colored.bold(colored.green('ok')))).toBe('ok');
+		expect(Bun.stripANSI(colored.bold(colored.green('ok')))).toBe('ok');
 		expect(visibleWidth(colored.cyan('héllo'))).toBe(5);
 	});
 });
@@ -48,12 +46,23 @@ describe('palette', () => {
 describe('box', () => {
 	test('pads every line to the widest one', () => {
 		const lines = box(['a', colored.red('three')], { title: 'T' }).split('\n');
-		expect(lines.map(stripAnsi)).toEqual([
+		expect(lines.map(Bun.stripANSI)).toEqual([
 			'╭─ T ───╮',
 			'│ a     │',
 			'│ three │',
 			'╰───────╯',
 		]);
+	});
+
+	test('lines up characters that take two columns', () => {
+		const lines = box(['東京 track', 'abc']).split('\n');
+		expect(new Set(lines.map(visibleWidth)).size).toBe(1);
+	});
+
+	test('leaves out the frame when a line does not fit', () => {
+		expect(box(['a', 'long line'], { title: 'T', columns: 12 })).toBe(
+			'T\na\nlong line',
+		);
 	});
 
 	test('grows to fit a long title', () => {

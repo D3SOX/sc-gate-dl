@@ -13,9 +13,6 @@ export const DEFAULT_RUN_LOG = 'logs/last-run.log';
 const LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 type Level = (typeof LEVELS)[number];
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matches ANSI escape sequences.
-const ANSI_RE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g;
-
 /** OAuth popup URLs can carry codes and tokens; the file never keeps them. */
 const SECRET_PARAM_RE =
 	/([?&#](?:code|state|secret_token|access_token|refresh_token|oauth_token|id_token|token|client_secret|password)=)[^&#\s"']+/gi;
@@ -26,8 +23,7 @@ const PRIVATE_LINK_RE =
 
 /** One console call as plain text: no colours, no secrets in URLs. */
 export function formatLogEntry(args: unknown[]): string {
-	return formatWithOptions({ colors: false, depth: 4 }, ...args)
-		.replace(ANSI_RE, '')
+	return Bun.stripANSI(formatWithOptions({ colors: false, depth: 4 }, ...args))
 		.replace(SECRET_PARAM_RE, '$1[redacted]')
 		.replace(PRIVATE_LINK_RE, '$1s-[redacted]');
 }

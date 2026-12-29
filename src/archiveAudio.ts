@@ -1,23 +1,20 @@
 import { basename, extname, join } from 'node:path';
 import { safeDownloadBasename } from './downloadCleanup';
 import { reserveDownloadFilename } from './downloadRename';
+import {
+	LOSSLESS_EXTENSIONS,
+	LOSSY_EXTENSIONS,
+	sanitizeFilenamePart,
+} from './outputFormat';
+import { titleMatchScore } from './titleMatch';
+import { runForText } from './utils';
 
 const MAX_EXTRACTED_AUDIO_BYTES = 512 * 1024 * 1024;
-const AUDIO_EXTENSION_PRIORITY = [
-	'.flac',
-	'.wav',
-	'.aiff',
-	'.aif',
-	'.ape',
-	'.wv',
-	'.alac',
+const AUDIO_EXTENSION_PRIORITY: string[] = [
+	...LOSSLESS_EXTENSIONS,
 	'.mp3',
-	'.m4a',
-	'.aac',
-	'.ogg',
-	'.opus',
-	'.webm',
-] as const;
+	...LOSSY_EXTENSIONS,
+];
 
 /** ZIP signatures for regular, empty, and spanned archives. */
 export function hasZipSignature(bytes: Uint8Array): boolean {
@@ -31,50 +28,57 @@ export function hasZipSignature(bytes: Uint8Array): boolean {
 	);
 }
 
-function audioPriority(member: string): number {
-	const extension = extname(member).toLowerCase();
-	return AUDIO_EXTENSION_PRIORITY.indexOf(
-		extension as (typeof AUDIO_EXTENSION_PRIORITY)[number],
-	);
-}
-
-/** Pick one audio payload, preferring known lossless formats. */
-export function selectArchiveAudioMember(members: string[]): string | null {
+/**
+ * Pick the wanted track's audio, preferring lossless formats. `others` are the
+ * remaining tracks, without copies of the picked one in another format.
+ */
+export function selectArchiveAudioMember(
+	members: string[],
+	title = '',
+): { member: string; matched: boolean; others: string[] } | null {
 	const candidates = members
-		.filter((member) => {
+		.map((member) => {
 			const parts = member.split(/[\\/]/);
-			const memberBase = parts.at(-1) ?? '';
-			return (
-				memberBase.length > 0 &&
-				!member.endsWith('/') &&
-				!parts.includes('__MACOSX') &&
-				!memberBase.startsWith('._')
-			);
+			const base = parts.at(-1) ?? '';
+			const extension = extname(base).toLowerCase();
+			const stem = basename(base, extname(base)).toLowerCase();
+			return {
+				member,
+				hidden: parts.includes('__MACOSX') || base.startsWith('._'),
+				depth: parts.length,
+				extension,
+				stem,
+				priority: AUDIO_EXTENSION_PRIORITY.indexOf(extension),
+				// Without the track number, `01 Title` is part of `Artist - Title`.
+				score: titleMatchScore(stem.replace(/^\d{1,3}[\s._-]+/, ''), title),
+			};
 		})
-		.map((member) => ({ member, priority: audioPriority(member) }))
-		.filter((candidate) => candidate.priority >= 0)
+		.filter(({ hidden, priority }) => !hidden && priority >= 0);
+	const best = Math.max(...candidates.map(({ score }) => score));
+	// The better format decides between files that match, and between equally
+	// good guesses when none does.
+	const wanted = Math.min(best, 1);
+	const [picked] = candidates
+		.filter(({ score }) => score >= wanted)
 		.sort(
 			(a, b) =>
 				a.priority - b.priority ||
-				a.member.split(/[\\/]/).length - b.member.split(/[\\/]/).length ||
+				b.score - a.score ||
+				a.depth - b.depth ||
 				a.member.localeCompare(b.member),
 		);
-	return candidates[0]?.member ?? null;
-}
-
-function safeExtractedFilename(member: string): string {
-	const memberBase = basename(member.replace(/\\/g, '/'));
-	const withoutControlCharacters = [...memberBase]
-		.filter((character) => {
-			const code = character.charCodeAt(0);
-			return code > 31 && code !== 127;
-		})
-		.join('');
-	const cleaned = withoutControlCharacters
-		.replace(/[<>:"/\\|?*]/g, '')
-		.replace(/\s+/g, ' ')
-		.trim();
-	return cleaned || `extracted-audio${extname(member)}`;
+	if (!picked) return null;
+	return {
+		member: picked.member,
+		matched: wanted === 1,
+		others: candidates
+			.filter(
+				(other) =>
+					other !== picked &&
+					(other.stem !== picked.stem || other.extension === picked.extension),
+			)
+			.map(({ member }) => member),
+	};
 }
 
 export interface ZipExtractor {
@@ -110,28 +114,6 @@ export function findZipExtractor(
 	if (bsdtar) return { kind: 'bsdtar', bin: bsdtar };
 	const tar = which('tar');
 	return tar && checkBsdtar(tar) ? { kind: 'bsdtar', bin: tar } : null;
-}
-
-async function runForText(
-	extractor: ZipExtractor,
-	args: string[],
-): Promise<string> {
-	const process = Bun.spawn([extractor.bin, ...args], {
-		stdin: 'ignore',
-		stdout: 'pipe',
-		stderr: 'pipe',
-	});
-	const [stdout, stderr, exitCode] = await Promise.all([
-		new Response(process.stdout).text(),
-		new Response(process.stderr).text(),
-		process.exited,
-	]);
-	if (exitCode !== 0) {
-		throw new Error(
-			stderr.trim() || `${extractor.kind} exited with code ${exitCode}`,
-		);
-	}
-	return stdout;
 }
 
 const BSDTAR_ESCAPES: Record<string, number> = {
@@ -247,10 +229,12 @@ async function extractMember(
 
 /**
  * Return the original filename for normal downloads. For a ZIP, extract the
- * best audio member and remove the archive only after extraction succeeds.
+ * audio of the track called [title]. The archive is removed after that, unless
+ * it holds other tracks and none of them clearly was the wanted one.
  */
 export async function resolveDownloadedAudio(
 	filename: string,
+	title: string | undefined,
 	downloadsDir = './downloads',
 	extractor: ZipExtractor | null = findZipExtractor(),
 ): Promise<string> {
@@ -268,20 +252,25 @@ export async function resolveDownloadedAudio(
 		);
 	}
 
-	const listing = await runForText(extractor, listArgs(extractor, archivePath));
-	const lines = listing.split(/\r?\n/);
-	const member = selectArchiveAudioMember(
-		extractor.kind === 'bsdtar' ? lines.map(decodeBsdtarName) : lines,
+	const listing = await runForText(
+		extractor.bin,
+		listArgs(extractor, archivePath),
 	);
-	if (!member) {
+	const lines = listing.split(/\r?\n/);
+	const selected = selectArchiveAudioMember(
+		extractor.kind === 'bsdtar' ? lines.map(decodeBsdtarName) : lines,
+		title,
+	);
+	if (!selected) {
 		throw new Error(
 			'The downloaded ZIP does not contain a supported audio file',
 		);
 	}
 
+	const { member, matched, others } = selected;
 	const outputFilename = await reserveDownloadFilename(
 		downloadsDir,
-		safeExtractedFilename(member),
+		sanitizeFilenamePart(basename(member.replace(/\\/g, '/'))),
 	);
 	await extractMember(
 		extractor,
@@ -289,8 +278,14 @@ export async function resolveDownloadedAudio(
 		member,
 		join(downloadsDir, outputFilename),
 	);
-	await Bun.file(archivePath).delete();
 	// JSON form: a decoded bsdtar name can hold terminal control characters.
 	console.log(`Extracted ${JSON.stringify(member)} from ${archiveFilename}`);
+	if (matched || others.length === 0) {
+		await Bun.file(archivePath).delete();
+	} else {
+		console.warn(
+			`It may be the wrong track. ${archiveFilename} stays in ${downloadsDir}, because it also contains ${others.map((other) => JSON.stringify(other)).join(', ')}`,
+		);
+	}
 	return outputFilename;
 }

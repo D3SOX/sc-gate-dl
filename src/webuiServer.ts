@@ -3,21 +3,20 @@ import { resolve, sep } from 'node:path';
 const WEBUI_PORT = 4321;
 const DIST_DIR = resolve(import.meta.dir, '../webui/dist');
 
-// The userscript embeds the Web UI on soundcloud.com, which Chrome treats as
-// a public page loading a private-network one.
-const BASE_HEADERS = { 'Access-Control-Allow-Private-Network': 'true' };
-
-/** Serves the built Web UI from `distDir`, like Astro's static hosting. */
-export function createWebuiHandler(distDir = DIST_DIR) {
+/**
+ * Serves the built Web UI from `distDir`, like Astro's static hosting. The page
+ * gets `apiBaseUrl` here, because the Docker image is built without it.
+ */
+export function createWebuiHandler(
+	distDir = DIST_DIR,
+	apiBaseUrl = process.env.PUBLIC_API_BASE_URL,
+) {
 	const root = resolve(distDir);
 	return async (request: Request): Promise<Response> => {
-		if (request.method === 'OPTIONS') {
-			return new Response(null, { status: 204, headers: BASE_HEADERS });
-		}
 		if (request.method !== 'GET' && request.method !== 'HEAD') {
 			return new Response('Method Not Allowed', {
 				status: 405,
-				headers: { ...BASE_HEADERS, Allow: 'GET, HEAD, OPTIONS' },
+				headers: { Allow: 'GET, HEAD' },
 			});
 		}
 
@@ -27,14 +26,22 @@ export function createWebuiHandler(distDir = DIST_DIR) {
 		} catch {
 			return new Response('Bad Request', {
 				status: 400,
-				headers: BASE_HEADERS,
 			});
 		}
 		if (pathname.endsWith('/')) pathname += 'index.html';
 		const path = resolve(root, `.${pathname}`);
-		const file = Bun.file(path);
-		if (!path.startsWith(root + sep) || !(await file.exists())) {
-			return new Response('Not Found', { status: 404, headers: BASE_HEADERS });
+		const asset = Bun.file(path);
+		if (!path.startsWith(root + sep) || !(await asset.exists())) {
+			return new Response('Not Found', { status: 404 });
+		}
+		let file: Blob = asset;
+		if (apiBaseUrl && pathname.endsWith('.html')) {
+			const meta = `<meta name="api-base-url" content="${Bun.escapeHTML(apiBaseUrl)}">`;
+			const html = (await asset.text()).replace(
+				'<head>',
+				(head) => head + meta,
+			);
+			file = new Blob([html], { type: asset.type });
 		}
 
 		// Astro puts a content hash in every file name under /_astro/.
@@ -43,7 +50,6 @@ export function createWebuiHandler(distDir = DIST_DIR) {
 			: 'no-cache';
 		return new Response(request.method === 'HEAD' ? null : file, {
 			headers: {
-				...BASE_HEADERS,
 				'Cache-Control': cacheControl,
 				'Content-Type': file.type,
 				'Content-Length': String(file.size),

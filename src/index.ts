@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { confirm, input, Separator, select } from '@inquirer/prompts';
@@ -7,18 +8,25 @@ import { resolveDownloadedAudio } from './archiveAudio';
 import { AudioProcessor } from './audioProcessor';
 import { hasDisplay } from './browserLaunch';
 import {
-	BROWSER_MODES,
 	browserModeFromEnv,
 	CLI_USAGE,
 	type CliArgs,
-	type CliBrowserMode,
 	type CliMode,
 	CliUsageError,
 	collectCliUrls,
 	parseCliArgs,
 	resolveCliMode,
+	SAVED_ANSWERS,
+	type SavedAnswers,
+	savedAnswersFromEnv,
 } from './cliArgs';
-import { CliError, classifyError, EXIT, GATE_FIX } from './cliErrors';
+import {
+	CliError,
+	classifyError,
+	EXIT,
+	GATE_FIX,
+	LOGIN_FIX,
+} from './cliErrors';
 import { CLI_FORMATS, type CliOutput, cliOutputFromEnv } from './cliOutput';
 import {
 	jsonEnvelope,
@@ -33,8 +41,6 @@ import {
 	banner,
 	box,
 	c,
-	formatBytes,
-	formatDuration,
 	keyValueLines,
 	loginStatusLine,
 	looksLikeUrl,
@@ -43,15 +49,11 @@ import {
 	splitUrls,
 	symbols,
 } from './cliUi';
-import { type AppConfig, loadConfig, saveConfig } from './config';
 import { silenceProgressBars } from './downloadStream';
-import { resolveGateIdentityEnv, setEnvValues } from './envFile';
+import { setEnvValues } from './envFile';
+import { formatBytes, formatDuration } from './format';
 import type { GateDownloader } from './gateDownloader';
-import {
-	GATE_NAMES,
-	type GateProvider,
-	PROVIDER_LABELS,
-} from './gateProviders';
+import { GATE_NAMES, PROVIDER_LABELS } from './gateProviders';
 import { prepareCliLogins } from './guidedLogin';
 import { moveIntoLibrary } from './libraryDestination';
 import { RUN_ID_ENV, type RunLog, startRunLog } from './runLog';
@@ -65,40 +67,41 @@ import { tokenAccount } from './soundcloudAuth';
 import { checkCreatorDownload } from './soundcloudDownload';
 import { soundcloudSessionFromFirefox } from './soundcloudLogin';
 import { downloadSource } from './sourceDownload';
-import type { CleanupResult } from './types';
+import { BROWSER_MODES, type BrowserMode } from './types';
 import {
+	errorMessage,
 	type GateUrlMatch,
 	getDefaultMetadata,
-	getFfmpegBin,
-	getFfprobeBin,
+	requireBin,
 	resolveGateUrlOrFollow,
 	resolveSoundcloudUrl,
 	validateSoundcloudUrl,
 } from './utils';
+
+/** Where a track's file comes from. */
+type Gate = Pick<GateUrlMatch, 'url' | 'provider'>;
 
 const SUPPORTED_SOURCES = `${GATE_NAMES}, Bandcamp, direct download, or smart-link URL`;
 
 /** Settings shared by every track of one run. */
 interface RunContext {
 	args: CliArgs;
-	config: AppConfig | null;
+	/** Answers saved in .env; the CLI asks for the others. */
+	answers: SavedAnswers;
 	output: CliOutput;
 	ffmpegBin: string;
 	ffprobeBin: string;
 	gateIdentity: { name?: string; email?: string; comment: string };
 	soundcloudClient: SoundcloudClient;
-	/** --browser, else SC_GATE_DL_CLI_BROWSER; undefined means config.json or ask. */
-	browserMode: CliBrowserMode | undefined;
+	/** --browser, else SC_GATE_DL_CLI_BROWSER; undefined means ask. */
+	browserMode: BrowserMode | undefined;
 	/** Browser answers, asked at most once per run. */
-	browser?: { mode: CliBrowserMode; initializeLogins: boolean };
+	browser?: { mode: BrowserMode; initializeLogins: boolean };
 	/** Set once the gate browser has signed in again in this run. */
 	loginsInitialized: boolean;
 	signInCookies?: CookieData[];
 	usedBrowser: boolean;
 }
-
-const errorMessage = (error: unknown) =>
-	error instanceof Error ? error.message : String(error);
 
 const isPromptAbort = (error: unknown) =>
 	error instanceof Error && error.name === 'ExitPromptError';
@@ -181,7 +184,8 @@ function configureConsole(current: CliMode): void {
 	}
 	const warn = console.warn.bind(console);
 	console.warn = (...args: unknown[]) => {
-		warnings.push(args.map(String).join(' '));
+		// Without the colors and the mark in front of it.
+		warnings.push(Bun.stripANSI(args.map(String).join(' ')).replace(/^! /, ''));
 		warn(...args);
 	};
 }
@@ -204,7 +208,14 @@ function versionText(): string {
 // Errors outside the awaited flow, such as from a browser event handler,
 // would otherwise end the run with output nobody can scroll back to.
 process.on('uncaughtException', exitWithError);
-process.on('unhandledRejection', exitWithError);
+// A stray browser promise, such as one for a page closed mid-step, must not
+// cost the run its other tracks and results.
+process.on('unhandledRejection', (error) => {
+	console.warn(
+		`${c.yellow(symbols.warn)} Something failed in the background: ${errorMessage(error)}`,
+	);
+	reportStack(error);
+});
 
 const configError = (message: string, fix: string) =>
 	new CliError(message, { code: 'CONFIG_INVALID', exitCode: EXIT.config, fix });
@@ -212,10 +223,20 @@ const configError = (message: string, fix: string) =>
 async function main(args: CliArgs): Promise<number> {
 	if (mode.terminal && !mode.quiet) console.log(banner());
 
-	const ffmpegBin = await getFfmpegBin();
-	const ffprobeBin = await getFfprobeBin();
+	// Read --input before logging in, so a typo fails right away.
+	const urls = await collectCliUrls(args);
+	// `bun start --login` without a URL only logs in.
+	if (args.login && urls.length === 0) return logIn();
+	if (urls.length === 0 && !mode.interactive) {
+		// Without a terminal there is nobody to answer a menu.
+		throw new CliUsageError(
+			'No track URL given. Pass one or more URLs, or --input <file>.',
+		);
+	}
 
-	const SC_COMMENT = process.env.SC_COMMENT;
+	const ffmpegBin = requireBin('ffmpeg');
+	const ffprobeBin = requireBin('ffprobe');
+	const { SC_COMMENT, GATE_NAME, GATE_EMAIL } = process.env;
 	if (!SC_COMMENT || SC_COMMENT.trim().length < 2) {
 		throw configError(
 			SC_COMMENT
@@ -224,10 +245,6 @@ async function main(args: CliArgs): Promise<number> {
 			'Add a line like SC_COMMENT="Great track!" to .env (see .env.example).',
 		);
 	}
-	// Optional — only required when a gate actually asks for name/email.
-	const { name, email } = await resolveGateIdentityEnv();
-
-	const config = await loadConfig();
 	let output: CliOutput;
 	try {
 		output = cliOutputFromEnv({
@@ -242,50 +259,28 @@ async function main(args: CliArgs): Promise<number> {
 		);
 	}
 	if (output.dir) await ensureOutputDir(output.dir);
-	const browserMode = args.browser ?? browserModeFromEnv();
-
-	// Read --input before logging in, so a typo fails right away.
-	const urls = await collectCliUrls(args);
-	if (urls.length === 0 && !mode.interactive && !args.login) {
-		// Without a terminal there is nobody to answer a menu.
-		throw new CliUsageError(
-			'No track URL given. Pass one or more URLs, or --input <file>.',
+	if (existsSync('config.json')) {
+		console.warn(
+			`${c.yellow(symbols.warn)} config.json is no longer read. Move its answers to .env, then delete it: SC_GATE_DL_CLI_BROWSER (headless, xvfb), SC_GATE_DL_CLI_SIGN_IN (initializeLogins), SC_GATE_DL_CLI_DELETE_SOURCE (deleteLosslessAfterConversion), SC_GATE_DL_CLI_CLEANUP (cleanupSoundCloudAccount).`,
 		);
 	}
 
-	const soundcloudLogin = await checkLogins(args.login);
-	const loggedOut =
-		soundcloudLogin === 'missing' || soundcloudLogin === 'invalid';
-	// `bun start --login` without a URL only logs in.
-	if (args.login && urls.length === 0) {
-		if (mode.json) {
-			emit(
-				JSON.stringify(
-					loggedOut
-						? jsonError(loginError(soundcloudLogin), warnings)
-						: {
-								status: 'ok',
-								data: { soundcloud_login: soundcloudLogin },
-								warnings,
-							},
-				),
-			);
-		}
-		return loggedOut ? EXIT.auth : EXIT.ok;
-	}
-	if (loggedOut) throw loginError(soundcloudLogin);
-
 	const context: RunContext = {
 		args,
-		config,
+		answers: savedAnswersFromEnv(),
 		output,
 		ffmpegBin,
 		ffprobeBin,
-		gateIdentity: { name, email, comment: SC_COMMENT },
-		soundcloudClient: new SoundcloudClient(),
-		browserMode,
+		// Optional — only required when a gate actually asks for name/email.
+		gateIdentity: {
+			name: GATE_NAME || undefined,
+			email: GATE_EMAIL || undefined,
+			comment: SC_COMMENT,
+		},
+		browserMode: args.browser ?? browserModeFromEnv(),
 		loginsInitialized: false,
 		usedBrowser: false,
+		soundcloudClient: await signedInClient(args.login),
 	};
 
 	if (urls.length === 0) return runMenu(context);
@@ -293,11 +288,34 @@ async function main(args: CliArgs): Promise<number> {
 	return reportRun(results, context);
 }
 
-function loginError(state: string): CliError {
+/** Only logs in, and reports how that went. */
+async function logIn(): Promise<number> {
+	const state = await checkLogins(true);
+	const error = loginError(state);
+	if (mode.json) {
+		emit(
+			JSON.stringify(
+				error
+					? jsonError(error, warnings)
+					: { status: 'ok', data: { soundcloud_login: state }, warnings },
+			),
+		);
+	}
+	return error?.exitCode ?? EXIT.ok;
+}
+
+async function signedInClient(forceLogin: boolean): Promise<SoundcloudClient> {
+	const error = loginError(await checkLogins(forceLogin));
+	if (error) throw error;
+	return new SoundcloudClient();
+}
+
+function loginError(state: string): CliError | null {
+	if (state !== 'missing' && state !== 'invalid') return null;
 	return new CliError(`The SoundCloud login is ${state}.`, {
 		code: 'AUTH_MISSING',
 		exitCode: EXIT.auth,
-		fix: 'Run: bun start --login',
+		fix: LOGIN_FIX,
 	});
 }
 
@@ -351,12 +369,15 @@ async function expandPlaylists(
 	};
 	const failed: TrackResult[] = [];
 	for (const link of links) {
-		// runQueue reports links it cannot use.
-		if (validateSoundcloudUrl(link) !== true) {
-			add(link, link);
-			continue;
-		}
 		try {
+			const valid = validateSoundcloudUrl(link);
+			if (valid !== true) {
+				throw new CliError(valid, {
+					code: 'INVALID_URL',
+					exitCode: EXIT.usage,
+					fix: 'Use a track or playlist link like https://soundcloud.com/artist/track.',
+				});
+			}
 			// A share link only shows what it is once it is resolved.
 			const url = await resolveSoundcloudUrl(link);
 			if (!isSoundcloudPlaylistUrl(url)) {
@@ -400,28 +421,25 @@ async function runQueue(
 				`\n${c.magenta(`━━ ${index + 1}/${urls.length}`)} ${c.dim(url)}`,
 			);
 		}
-		const validation = validateSoundcloudUrl(url);
-		if (validation !== true) {
-			const fix =
-				'Use a track or playlist link like https://soundcloud.com/artist/track.';
-			printError(validation, fix);
-			results.push({
-				url,
-				path: null,
-				error: {
-					code: 'INVALID_URL',
-					message: validation,
-					fix,
-					transient: false,
-					exitCode: EXIT.usage,
-				},
-			});
-			continue;
-		}
 		try {
 			results.push(await downloadTrack(url, context));
 		} catch (error) {
-			if (isPromptAbort(error)) throw error;
+			if (isPromptAbort(error)) {
+				console.error(c.dim('\nCancelled.'));
+				// Listed as failed, so the retry command includes them.
+				for (const left of urls.slice(index)) {
+					results.push({
+						url: left,
+						path: null,
+						error: new CliError('Cancelled.', {
+							code: 'CANCELLED',
+							exitCode: EXIT.aborted,
+							fix: 'Run the same command again.',
+						}),
+					});
+				}
+				break;
+			}
 			const info = classifyError(error);
 			printError(info.message, info.fix);
 			reportStack(error);
@@ -432,11 +450,16 @@ async function runQueue(
 		await cleanupAccount(context);
 	} catch (error) {
 		// The downloads are done; a failed cleanup must not lose their results.
-		const info = classifyError(error);
-		console.warn(
-			`${c.yellow(symbols.warn)} The SoundCloud account cleanup failed: ${info.message}${info.fix ? ` Fix: ${info.fix}` : ''}`,
-		);
-		reportStack(error);
+		if (isPromptAbort(error)) {
+			console.warn(
+				`${c.yellow(symbols.warn)} Skipped the SoundCloud account cleanup.`,
+			);
+		} else {
+			console.warn(
+				`${c.yellow(symbols.warn)} The SoundCloud account cleanup failed: ${errorMessage(error)}`,
+			);
+			reportStack(error);
+		}
 	}
 	return results;
 }
@@ -446,7 +469,7 @@ async function reportRun(
 	results: TrackResult[],
 	context: RunContext,
 ): Promise<number> {
-	const retryCommand = await saveFailures(results);
+	const retryCommand = await saveFailures(results, context.args);
 	const error = runError(results, retryCommand);
 
 	if (mode.json) {
@@ -457,7 +480,7 @@ async function reportRun(
 					format: cliFormatName(context.output.format),
 					dryRun: context.args.dryRun,
 					warnings,
-					retryCommand,
+					error,
 				}),
 			),
 		);
@@ -467,40 +490,45 @@ async function reportRun(
 		if (error) printError(error.message, error.fix);
 	} else {
 		printResults(results, context.output);
-		printNextSteps(results, context, error?.fix);
+		printNextSteps(results, context, retryCommand);
 	}
 	return error?.exitCode ?? EXIT.ok;
 }
 
 /**
- * The command that retries this run's failures. Several go to
- * logs/failed-urls.txt, which then holds only this run's failures.
+ * The command that retries this run's failures with the same options. Several
+ * go to logs/failed-urls.txt, which then holds only this run's failures.
  */
-async function saveFailures(results: TrackResult[]): Promise<string> {
-	const failed = results.filter((result) => !succeeded(result));
-	if (failed.length <= 1) {
-		return failed[0]
-			? shellCommand(['bun', 'start', failed[0].url])
-			: 'bun start <url>';
-	}
+async function saveFailures(
+	results: TrackResult[],
+	args: CliArgs,
+): Promise<string> {
+	const failed = results
+		.filter((result) => !succeeded(result))
+		.map((result) => result.url);
+	const retry = (...tracks: string[]) =>
+		shellCommand([
+			'bun',
+			'start',
+			...(args.format ? ['-f', args.format] : []),
+			...(args.outputDir ? ['-o', args.outputDir] : []),
+			...(args.browser ? ['-b', args.browser] : []),
+			...(args.fallback ? ['--fallback', args.fallback] : []),
+			...(args.yes ? ['-y'] : []),
+			...tracks,
+		]);
+	if (failed.length <= 1) return retry(...failed);
 	try {
 		await mkdir(dirname(FAILED_URLS), { recursive: true });
-		await Bun.write(
-			FAILED_URLS,
-			`${failed.map((result) => result.url).join('\n')}\n`,
-		);
+		await Bun.write(FAILED_URLS, `${failed.join('\n')}\n`);
 	} catch (error) {
 		// The run's results matter more than the retry list.
 		console.warn(
 			`${c.yellow(symbols.warn)} Could not save the failed links to ${FAILED_URLS}: ${errorMessage(error)}`,
 		);
-		return shellCommand([
-			'bun',
-			'start',
-			...failed.map((result) => result.url),
-		]);
+		return retry(...failed);
 	}
-	return `bun start -i ${FAILED_URLS}`;
+	return retry('-i', FAILED_URLS);
 }
 
 /** A card for one track, a summary for several. */
@@ -508,18 +536,22 @@ function printResults(results: TrackResult[], output: CliOutput): void {
 	const [only] = results;
 	if (results.length === 1 && only) {
 		if (only.planned) say(`\n${planCard(only)}`);
-		else if (only.path) say(`\n${resultCard(only, output)}`);
+		else if (only.path) say(`\n${resultCard(only, only.path, output)}`);
 		// A failed track already printed its error and fix.
 		return;
 	}
 	printSummary(results);
 }
 
-function resultCard(result: TrackResult, output: CliOutput): string {
+function resultCard(
+	result: TrackResult,
+	path: string,
+	output: CliOutput,
+): string {
 	const rows: [string, string][] = [];
 	if (result.track) rows.push(['Track', c.bold(result.track)]);
-	rows.push(['File', basename(result.path ?? '')]);
-	rows.push(['Folder', dirname(resolve(result.path ?? '.'))]);
+	rows.push(['File', basename(path)]);
+	rows.push(['Folder', dirname(resolve(path))]);
 	rows.push(['Format', cliFormatName(output.format)]);
 	if (result.size !== undefined) rows.push(['Size', formatBytes(result.size)]);
 	return box(keyValueLines(rows), {
@@ -533,9 +565,7 @@ function planCard(result: TrackResult): string {
 	if (result.track) rows.push(['Track', c.bold(result.track)]);
 	rows.push([
 		'Gate',
-		result.gate
-			? `${PROVIDER_LABELS[result.gate.provider as GateProvider] ?? result.gate.provider}`
-			: 'none',
+		result.gate ? PROVIDER_LABELS[result.gate.provider] : 'none',
 	]);
 	if (result.gate) rows.push(['Link', c.dim(result.gate.url)]);
 	return box(keyValueLines(rows), {
@@ -548,7 +578,7 @@ function planCard(result: TrackResult): string {
 function printNextSteps(
 	results: TrackResult[],
 	context: RunContext,
-	fix: string | undefined,
+	retryCommand: string,
 ): void {
 	if (mode.quiet) return;
 	const steps: [string, string][] = [];
@@ -566,7 +596,9 @@ function printNextSteps(
 		const dir = resolve(context.output.dir ?? 'downloads');
 		steps.push(['Open the folder', shellCommand(openFolderCommand(dir))]);
 	}
-	if (fix && results.length > 1) steps.push(['Retry the failures', fix]);
+	if (results.length > 1 && !results.every(succeeded)) {
+		steps.push(['Retry the failures', retryCommand]);
+	}
 	steps.push(['More tracks', 'bun start  (menu)  or  bun start <url>']);
 	console.log(`\n${c.bold('Next steps:')}`);
 	for (const line of keyValueLines(
@@ -594,10 +626,9 @@ function printSummary(results: TrackResult[], title = 'Finished'): void {
 		lines.push(`  ${c.dim(result.path ?? '')}`);
 	}
 	for (const result of planned) {
-		const provider = result.gate?.provider as GateProvider | undefined;
 		lines.push(
 			`${c.cyan(symbols.arrow)} ${result.track ?? result.url} ${c.dim(
-				`via ${provider ? PROVIDER_LABELS[provider] : 'no gate'}`,
+				`via ${result.gate ? PROVIDER_LABELS[result.gate.provider] : 'no gate'}`,
 			)}`,
 		);
 	}
@@ -660,7 +691,8 @@ async function runMenu(context: RunContext): Promise<number> {
 					{
 						name: 'Settings',
 						value: 'settings',
-						description: 'Format, output folder and gate browser',
+						description:
+							'Format, output folder, gate browser and saved answers',
 					},
 					{ name: 'Open the output folder', value: 'open' },
 					{
@@ -682,7 +714,13 @@ async function runMenu(context: RunContext): Promise<number> {
 			session.push(...results);
 			if (results.length) {
 				printResults(results, context.output);
-				const retry = await saveFailures(results);
+				// Settings may have changed the format, folder or browser since.
+				const retry = await saveFailures(results, {
+					...context.args,
+					format: cliFormatName(context.output.format),
+					outputDir: context.output.dir ?? undefined,
+					browser: context.browserMode,
+				});
 				if (retry.includes(FAILED_URLS)) {
 					console.log(c.dim(`  Retry the failures later with: ${retry}`));
 				}
@@ -767,19 +805,9 @@ function settingsLine(context: RunContext): string {
 	return [
 		item('Format', cliFormatName(context.output.format)),
 		item('Folder', context.output.dir ?? './downloads'),
-		item('Browser', browserLabel(context)),
+		item('Browser', context.browserMode ?? 'ask'),
 	].join(c.dim('  ·  '));
 }
-
-function browserLabel(context: RunContext): string {
-	if (context.browserMode) return context.browserMode;
-	if (context.config)
-		return `${configBrowserMode(context.config)} (config.json)`;
-	return 'ask';
-}
-
-const configBrowserMode = (config: AppConfig): CliBrowserMode =>
-	config.headless ? (config.xvfb ? 'xvfb' : 'headless') : 'headed';
 
 const BACK = '\0back';
 const MORE = '\0more';
@@ -869,7 +897,29 @@ async function askForTrackList(): Promise<string[]> {
 	return urls;
 }
 
-type SettingsChoice = 'format' | 'dir' | 'browser' | 'back';
+type SettingsChoice =
+	'format' | 'dir' | 'browser' | (typeof SAVED_ANSWERS)[number] | 'back';
+
+const ANSWER_LABELS: Record<
+	(typeof SAVED_ANSWERS)[number],
+	{ name: string; message: string }
+> = {
+	SC_GATE_DL_CLI_CLEANUP: {
+		name: 'Account cleanup',
+		message: 'Undo follows, likes, comments and reposts after gates?',
+	},
+	SC_GATE_DL_CLI_DELETE_SOURCE: {
+		name: 'Delete source',
+		message: 'Delete the source file after converting?',
+	},
+	SC_GATE_DL_CLI_SIGN_IN: {
+		name: 'Gate sign-in',
+		message: 'Sign in again in the gate browser before the first gate?',
+	},
+};
+
+const answerText = (answer: boolean | undefined) =>
+	answer === undefined ? 'ask' : answer ? 'yes' : 'no';
 
 /** Changes the output settings for this run, and in .env when asked. */
 async function editSettings(context: RunContext): Promise<void> {
@@ -877,7 +927,7 @@ async function editSettings(context: RunContext): Promise<void> {
 		const choice = await select<SettingsChoice>({
 			message: 'Settings',
 			loop: false,
-			pageSize: 8,
+			pageSize: 10,
 			choices: [
 				{
 					name: `Format          ${c.cyan(cliFormatName(context.output.format))}`,
@@ -888,9 +938,13 @@ async function editSettings(context: RunContext): Promise<void> {
 					value: 'dir',
 				},
 				{
-					name: `Gate browser    ${c.cyan(browserLabel(context))}`,
+					name: `Gate browser    ${c.cyan(context.browserMode ?? 'ask')}`,
 					value: 'browser',
 				},
+				...SAVED_ANSWERS.map((key) => ({
+					name: `${ANSWER_LABELS[key].name.padEnd(15)} ${c.cyan(answerText(context.answers[key]))}`,
+					value: key,
+				})),
 				new Separator(),
 				{ name: 'Back to the menu', value: 'back' },
 			],
@@ -935,21 +989,19 @@ async function editSettings(context: RunContext): Promise<void> {
 			if (dir) await ensureOutputDir(dir);
 			context.output = { ...context.output, dir };
 			await offerToSave({ SC_GATE_DL_CLI_DIR: value.trim() });
-		} else {
+		} else if (choice === 'browser') {
 			const modes = BROWSER_MODES.filter(
 				// Xvfb only exists on Linux.
 				(mode) => mode !== 'xvfb' || process.platform === 'linux',
 			);
-			const mode = await select<CliBrowserMode | 'ask'>({
+			const mode = await select<BrowserMode | 'ask'>({
 				message: 'Gate browser',
 				default: context.browserMode ?? 'ask',
 				choices: [
 					{
 						name: 'Ask when a gate needs it',
 						value: 'ask',
-						description: context.config
-							? 'Use the setting in config.json'
-							: 'The CLI asks once per run',
+						description: 'The CLI asks once per run',
 					},
 					...modes.map((mode) => ({
 						name: mode,
@@ -961,18 +1013,33 @@ async function editSettings(context: RunContext): Promise<void> {
 			context.browserMode = mode === 'ask' ? undefined : mode;
 			context.browser = undefined;
 			await offerToSave({ SC_GATE_DL_CLI_BROWSER: mode });
+		} else {
+			const answer = await select<'ask' | 'true' | 'false'>({
+				message: ANSWER_LABELS[choice].message,
+				default: String(context.answers[choice] ?? 'ask') as 'ask',
+				choices: [
+					{ name: 'Ask', value: 'ask' },
+					{ name: 'Yes', value: 'true' },
+					{ name: 'No', value: 'false' },
+				],
+			});
+			context.answers = {
+				...context.answers,
+				[choice]: answer === 'ask' ? undefined : answer === 'true',
+			};
+			context.browser = undefined;
+			await offerToSave({ [choice]: answer });
 		}
 	}
 }
 
-const BROWSER_DESCRIPTIONS: Record<CliBrowserMode, string> = {
+const BROWSER_DESCRIPTIONS: Record<BrowserMode, string> = {
 	headless: 'No window; fastest',
 	xvfb: 'Invisible real window; gets past more anti-bot checks',
 	headed: 'Visible window; needed to sign in to gates again',
 };
 
 async function offerToSave(values: Record<string, string>): Promise<void> {
-	Object.assign(process.env, values);
 	const save = await confirm({
 		message: 'Keep this for next time? (saved in .env)',
 		default: true,
@@ -1003,25 +1070,19 @@ async function cleanupAccount(context: RunContext): Promise<void> {
 	// The browserless paths never touch the SoundCloud account (Hypeddit's HTTP
 	// path only declares the gates as skipped).
 	if (!context.usedBrowser) return;
-	let result: CleanupResult | undefined;
-	if (context.args.yes) {
-		result = await context.soundcloudClient.cleanup();
-	} else if (context.config) {
-		if (context.config.cleanupSoundCloudAccount) {
-			result = await context.soundcloudClient.cleanup();
-		}
-	} else if (mode.interactive) {
-		const wanted = await confirm({
+	let wanted = context.args.yes || context.answers.SC_GATE_DL_CLI_CLEANUP;
+	if (wanted === undefined && mode.interactive) {
+		wanted = await confirm({
 			message:
 				'Do you want to cleanup your SoundCloud account (unfollow all users, unlike all tracks, delete all comments and reposts)?',
 			default: true,
 		});
-		if (wanted) result = await context.soundcloudClient.cleanup();
-	} else {
+	} else if (wanted === undefined) {
 		console.warn(
-			`${c.yellow(symbols.warn)} Skipped the SoundCloud account cleanup: nobody can confirm it here. Fix: add --yes, or set "cleanupSoundCloudAccount" in config.json.`,
+			`${c.yellow(symbols.warn)} Skipped the SoundCloud account cleanup: nobody can confirm it here. Fix: add --yes, or set SC_GATE_DL_CLI_CLEANUP=true in .env.`,
 		);
 	}
+	const result = wanted ? await context.soundcloudClient.cleanup() : null;
 	if (result?.failed) {
 		console.warn(
 			`${c.yellow(symbols.warn)} SoundCloud refused ${result.failed} cleanup item${result.failed === 1 ? '' : 's'}: ${result.firstError}`,
@@ -1036,7 +1097,7 @@ async function findGate(
 	track: Awaited<ReturnType<SoundcloudClient['getTrack']>>,
 	soundcloudUrl: string,
 	context: RunContext,
-): Promise<GateUrlMatch | null> {
+): Promise<Gate | null> {
 	const { soundcloudClient, args } = context;
 	const creatorDownload = await checkCreatorDownload(track, soundcloudUrl);
 	if (creatorDownload.warning) console.warn(creatorDownload.warning);
@@ -1044,15 +1105,21 @@ async function findGate(
 		console.log(
 			`${c.green(symbols.ok)} Creator-enabled SoundCloud download found, skipping the gate`,
 		);
-		return { url: soundcloudUrl, provider: 'soundcloud', type: 'purchase_url' };
+		return { url: soundcloudUrl, provider: 'soundcloud' };
 	}
-	const gate = await soundcloudClient.getGateURL(track);
-	if (gate?.url) return gate;
+	const gate = await soundcloudClient.getGateURL(track).catch((error) => {
+		// The stream does not need the link that did not open, and someone at the
+		// terminal can decide without it.
+		if (args.fallback !== 'ytdlp' && (args.fallback || !mode.interactive))
+			throw error;
+		return null;
+	});
+	if (gate) return gate;
 
 	const noGate = new CliError('This track has no gate or Bandcamp link.', {
 		code: 'NO_GATE',
 		exitCode: EXIT.notFound,
-		fix: `Download SoundCloud's stream instead: bun start --fallback ytdlp ${soundcloudUrl}`,
+		fix: `Download SoundCloud's stream instead: ${shellCommand(['bun', 'start', '--fallback', 'ytdlp', soundcloudUrl])}`,
 	});
 	if (args.fallback === 'skip') throw noGate;
 	if (!args.fallback && args.dryRun) return null;
@@ -1073,42 +1140,36 @@ async function findGate(
 			],
 		}));
 	if (fallback === 'ytdlp') {
-		return { url: soundcloudUrl, provider: 'soundcloud', type: 'purchase_url' };
+		return { url: soundcloudUrl, provider: 'soundcloud' };
 	}
 
-	const manualUrl = await input({
+	let entered = null as Gate | null;
+	await input({
 		message: `Enter a ${SUPPORTED_SOURCES}`,
 		validate: async (value) => {
-			const resolved = await resolveGateUrlOrFollow(value);
-			if (!resolved || resolved.provider === 'soundcloud') {
+			try {
+				entered = await resolveGateUrlOrFollow(value);
+			} catch (error) {
+				return errorMessage(error);
+			}
+			if (!entered || entered.provider === 'soundcloud') {
 				return `A valid ${SUPPORTED_SOURCES} is required`;
 			}
 			return true;
 		},
 	});
-	const resolved = await resolveGateUrlOrFollow(manualUrl);
-	if (!resolved || resolved.provider === 'soundcloud') {
-		throw new Error(`A valid ${SUPPORTED_SOURCES} is required`);
-	}
-	return {
-		url: resolved.url,
-		provider: resolved.provider,
-		type: 'purchase_url',
-	};
+	return entered;
 }
 
-/** Browser mode and sign-in choice: --browser, then config.json, then ask. */
+/** Browser mode and sign-in choice: --browser and .env, then ask. */
 async function chooseBrowser(
 	context: RunContext,
 ): Promise<NonNullable<RunContext['browser']>> {
 	if (context.browser) return context.browser;
-	const { config } = context;
 
-	let browserMode: CliBrowserMode;
+	let browserMode: BrowserMode;
 	if (context.browserMode) {
 		browserMode = context.browserMode;
-	} else if (config) {
-		browserMode = configBrowserMode(config);
 	} else if (!mode.interactive) {
 		// Nobody to ask: the browser that needs no screen.
 		browserMode = 'headless';
@@ -1129,30 +1190,21 @@ async function chooseBrowser(
 		browserMode = headless ? (xvfb ? 'xvfb' : 'headless') : 'headed';
 	}
 
-	const initializeLogins = config
-		? config.initializeLogins
-		: browserMode === 'headed' &&
+	const initializeLogins =
+		context.answers.SC_GATE_DL_CLI_SIGN_IN ??
+		(browserMode === 'headed' &&
 			mode.interactive &&
 			(await confirm({
 				message:
 					'Sign in again in the gate browser first? Only needed when a gate fails because its saved login stopped working.',
 				default: false,
-			}));
-	if (initializeLogins && !mode.interactive) {
-		throw new CliError(
-			'config.json asks to sign in again in the gate browser, but nobody can answer here.',
-			{
-				code: 'NEEDS_INPUT',
-				exitCode: EXIT.usage,
-				fix: 'Run it in a terminal without --no-input, or set "initializeLogins" to false in config.json.',
-			},
-		);
-	}
-	// Signing in needs a visible browser; headless and Xvfb runs would wait for
-	// a login nobody can see.
-	if (initializeLogins && browserMode !== 'headed') {
-		throw new Error(
-			'Initializing logins needs a visible browser. Run with --browser headed, or set "headless" to false in config.json.',
+			})));
+	// Signing in needs someone in front of a visible browser; other runs would
+	// wait for a login nobody can see.
+	if (initializeLogins && (!mode.interactive || browserMode !== 'headed')) {
+		throw configError(
+			'SC_GATE_DL_CLI_SIGN_IN=true needs a terminal and a visible gate browser.',
+			'Run it in a terminal with --browser headed, or set SC_GATE_DL_CLI_SIGN_IN=false in .env.',
 		);
 	}
 	context.browser = { mode: browserMode, initializeLogins };
@@ -1161,7 +1213,7 @@ async function chooseBrowser(
 
 /** Downloads a track's source, signing in first when this run asked for it. */
 async function downloadGate(
-	gate: GateUrlMatch,
+	gate: Gate,
 	trackTitle: string,
 	trackUrl: string,
 	context: RunContext,
@@ -1188,25 +1240,15 @@ async function downloadGate(
 				if (!signIn) return;
 				await downloader.prepareLogins(context.signInCookies);
 				context.loginsInitialized = true;
-				if (context.config) {
-					context.config = { ...context.config, initializeLogins: false };
-					await saveConfig(context.config);
-					console.log(
-						`${c.green(symbols.ok)} Updated config.json: initializeLogins set to false`,
-					);
-				}
 			},
 			matchTitle: trackTitle,
 			onAlbumMatchFailed: async (error) => {
 				if (!mode.interactive) {
-					throw new CliError(
-						`The Bandcamp album has no track that matches “${error.matchTitle ?? trackTitle}”.`,
-						{
-							code: 'BANDCAMP_TRACK_AMBIGUOUS',
-							exitCode: EXIT.notFound,
-							fix: `Run it in a terminal to pick the album track: bun start ${trackUrl}`,
-						},
-					);
+					throw new CliError(error.message, {
+						code: 'BANDCAMP_TRACK_AMBIGUOUS',
+						exitCode: EXIT.notFound,
+						fix: `Run it in a terminal to pick the album track: ${shellCommand(['bun', 'start', trackUrl])}`,
+					});
 				}
 				return select({
 					message: error.matchTitle
@@ -1233,10 +1275,11 @@ async function downloadTrack(
 	const { soundcloudClient, output } = context;
 	const soundcloudUrl = await resolveSoundcloudUrl(url);
 	const track = await soundcloudClient.getTrack(soundcloudUrl);
-	const trackName = `${getDefaultMetadata(track).artist ?? track.user.username} – ${track.title}`;
+	const defaultMetadata = getDefaultMetadata(track);
+	const trackName = `${defaultMetadata.artist} – ${track.title}`;
 	console.log(
 		`\n${c.magenta(symbols.note)} ${c.bold(track.title)} ${c.dim(
-			`— ${getDefaultMetadata(track).artist ?? track.user.username} · ${formatDuration(track.full_duration || track.duration)}`,
+			`— ${defaultMetadata.artist} · ${formatDuration(track.full_duration || track.duration)}`,
 		)}`,
 	);
 	const gate = await findGate(track, soundcloudUrl, context);
@@ -1261,7 +1304,10 @@ async function downloadTrack(
 		});
 	}
 
-	downloadFilename = await resolveDownloadedAudio(downloadFilename);
+	downloadFilename = await resolveDownloadedAudio(
+		downloadFilename,
+		track.title,
+	);
 	let outputPath = join('./downloads', downloadFilename);
 	if (output.format !== 'original') {
 		const artworkUrl = soundcloudClient.getArtworkUrl(track);
@@ -1281,22 +1327,27 @@ async function downloadTrack(
 		const metadata =
 			output.reviewTags && mode.interactive
 				? await audioProcessor.promptForMetadata(track, downloadFilename)
-				: getDefaultMetadata(track);
+				: defaultMetadata;
 
-		const losslessHandling = context.config
-			? context.config.deleteLosslessAfterConversion
-				? 'always'
-				: 'never'
-			: mode.interactive
+		const deleteSource = context.answers.SC_GATE_DL_CLI_DELETE_SOURCE;
+		const losslessHandling =
+			deleteSource === undefined && mode.interactive
 				? 'prompt'
-				: 'never';
+				: deleteSource
+					? 'always'
+					: 'never';
 
-		outputPath = await audioProcessor.processAudio(downloadFilename, metadata, {
-			artwork,
-			losslessHandling,
-			outputFormat: output.format,
-			sourceUrl: soundcloudUrl,
-		});
+		outputPath = await audioProcessor.processAudio(
+			downloadFilename,
+			metadata ?? {},
+			{
+				// A declined retag keeps the cover too.
+				artwork: metadata && artwork,
+				losslessHandling,
+				outputFormat: output.format,
+				sourceUrl: soundcloudUrl,
+			},
+		);
 	}
 	if (output.dir) {
 		const saved = await moveIntoLibrary(outputPath, output.dir);
