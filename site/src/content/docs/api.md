@@ -88,13 +88,13 @@ Submit tags with `POST /api/job/:id/metadata`:
 ```
 
 - An empty tag (`""`) removes the tag from the file. A missing one keeps the file's own.
-- Set `preserveMetadata: true` to keep existing MP3 tags (`nameAsArtistTitle` defaults to `true`).
+- Set `preserveMetadata: true` to keep existing MP3 tags (`nameAsArtistTitle` defaults to `true`). With this, or with `original` output, the tags you send only name the file.
 - To replace the cover art, send the same fields as `multipart/form-data` with an `artwork` file.
 - Responds `{ "success": true }` immediately and continues through `processing_audio` to `ready` or `error`. Call `POST /api/job/:id/cancel` to abort.
 
 ### Cleaning up tags
 
-SoundCloud titles often carry promo text such as `[FREE DL]` or repeat the artist. `POST /api/job/:id/metadata/preview` returns the tags without either, and the name the file will get. It takes the tags and `nameAsArtistTitle` in the same format as above and does not change the job. Call it with `defaultMetadata` when your form opens, and again after every edit:
+SoundCloud titles often carry promo text such as `[FREE DL]` or repeat the artist. `POST /api/job/:id/metadata/preview` returns the tags without either, and the name the file will get. It takes the same fields as above and does not change the job. Call it with `defaultMetadata` when your form opens, and again after every edit:
 
 ```json
 {
@@ -120,7 +120,7 @@ The response:
 
 - `cleanedMetadata` only has the tags you sent. An empty tag stays empty, and a missing one stays missing.
 - `filename` is for the tags as sent, not for the cleaned ones. If the name is taken, it includes the suffix the file gets. Another download can still take the name before you submit the tags.
-- Answers `400` if the body is not a JSON object or the job has no downloaded file, `404` for an unknown job, and `409` when the job is not waiting for tags.
+- Answers `400` for a request that `POST /api/job/:id/metadata` would refuse, such as an invalid body, `404` for an unknown job, and `409` when the job is not waiting for tags.
 
 ## Search and artwork
 

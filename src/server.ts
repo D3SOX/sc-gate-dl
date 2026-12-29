@@ -982,13 +982,14 @@ async function cancelJob(job: Job): Promise<boolean> {
 }
 
 interface TagForm {
+	sourceFilename: string;
 	metadata: Metadata;
 	preserveMetadata: boolean;
 	nameAsArtistTitle: boolean;
 	customArtwork: Artwork | null;
 }
 
-/** The tags a client sends for a job, or the answer to a malformed request. */
+/** The tags a client sends for a job, or the answer to a request that cannot work. */
 async function readTagForm(
 	job: Job,
 	req: Request,
@@ -1035,7 +1036,27 @@ async function readTagForm(
 			nameAsArtistTitle = body.nameAsArtistTitle;
 		}
 	}
-	return { metadata, preserveMetadata, nameAsArtistTitle, customArtwork };
+
+	const sourceFilename = job.outputFilename || job.downloadFilename;
+	if (!sourceFilename) {
+		return jsonResponse(
+			{ error: 'No downloaded file available' },
+			{ status: 400 },
+		);
+	}
+	if (preserveMetadata && !isMp3Format(sourceFilename)) {
+		return jsonResponse(
+			{ error: 'Existing metadata can only be preserved for MP3 files' },
+			{ status: 400 },
+		);
+	}
+	return {
+		sourceFilename,
+		metadata,
+		preserveMetadata,
+		nameAsArtistTitle,
+		customArtwork,
+	};
 }
 
 /**
@@ -1051,15 +1072,11 @@ function isWaitingForTags(job: Job): boolean {
 
 const notWaitingForTags = () =>
 	jsonResponse({ error: 'Job is not waiting for tags' }, { status: 409 });
-const noDownloadedFile = () =>
-	jsonResponse({ error: 'No downloaded file available' }, { status: 400 });
 
 /** The name finalizeJobFile and the move into the library will give the file. */
 function predictFilename(
 	job: Job,
-	sourceFilename: string,
-	metadata: Metadata,
-	nameAsArtistTitle: boolean,
+	{ sourceFilename, metadata, preserveMetadata, nameAsArtistTitle }: TagForm,
 ): string {
 	const filename = freeDownloadName(
 		'./downloads',
@@ -1068,7 +1085,8 @@ function predictFilename(
 			nameAsArtistTitle,
 			artist: metadata.artist,
 			title: metadata.title,
-			outputFormat: job.outputFormat,
+			// Preserved tags leave the file as it is, like original output.
+			outputFormat: preserveMetadata ? 'original' : job.outputFormat,
 			sourceIsLossless: job.sourceIsLossless,
 			sourceCodec: job.sourceCodec,
 		}),
@@ -1938,18 +1956,6 @@ const server = Bun.serve({
 				const { metadata, preserveMetadata, nameAsArtistTitle, customArtwork } =
 					form;
 
-				const sourceFilename = job.outputFilename || job.downloadFilename;
-				if (!sourceFilename) return noDownloadedFile();
-
-				if (preserveMetadata && !isMp3Format(sourceFilename)) {
-					return jsonResponse(
-						{
-							error: 'Existing metadata can only be preserved for MP3 files',
-						},
-						{ status: 400 },
-					);
-				}
-
 				const artwork =
 					customArtwork ||
 					job.artwork ||
@@ -2024,19 +2030,12 @@ const server = Bun.serve({
 		/** What the server would make of the tags, without changing the job. */
 		'/api/job/:id/metadata/preview': {
 			POST: withJob(async (job, req) => {
+				if (!isWaitingForTags(job)) return notWaitingForTags();
 				const form = await readTagForm(job, req);
 				if (form instanceof Response) return form;
-				if (!isWaitingForTags(job)) return notWaitingForTags();
-				const sourceFilename = job.outputFilename || job.downloadFilename;
-				if (!sourceFilename) return noDownloadedFile();
 				return jsonResponse({
 					cleanedMetadata: cleanEditedMetadata(form.metadata),
-					filename: predictFilename(
-						job,
-						sourceFilename,
-						form.metadata,
-						form.nameAsArtistTitle,
-					),
+					filename: predictFilename(job, form),
 				});
 			}),
 		},

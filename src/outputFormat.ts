@@ -80,6 +80,11 @@ const PLAN_EXTENSIONS: Record<AudioPlan, string | null> = {
 	flac: '.flac',
 };
 
+/** Like `extname`, so a file named `.song` has none. */
+function fileExtension(filename: string): string {
+	return filename.match(/(?<=.)\.[^.]*$/)?.[0] ?? '';
+}
+
 /** File extension after processing, with the dot. */
 function processedExtension(
 	filename: string,
@@ -87,7 +92,7 @@ function processedExtension(
 	outputFormat: OutputFormat,
 	codecName: string | null,
 ): string {
-	const own = filename.match(/\.[^.]+$/)?.[0] ?? '';
+	const own = fileExtension(filename);
 	if (outputFormat === 'original') return own;
 	const planned =
 		PLAN_EXTENSIONS[
@@ -145,5 +150,6 @@ export function previewProcessedFilename(
 			extension || '.mp3',
 		);
 	}
-	return downloadFilename.replace(/(\.[^.]+)?$/, extension);
+	const own = fileExtension(downloadFilename);
+	return downloadFilename.slice(0, -own.length || undefined) + extension;
 }

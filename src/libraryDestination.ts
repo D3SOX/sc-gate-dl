@@ -1,4 +1,4 @@
-import { constants, existsSync } from 'node:fs';
+import { constants, lstatSync } from 'node:fs';
 import { copyFile, link, mkdir, open, rename, rm } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 
@@ -26,7 +26,10 @@ function* libraryNames(filename: string): Generator<string, never> {
 export function freeLibraryName(libraryDir: string, filename: string): string {
 	const names = libraryNames(filename);
 	let name = names.next().value;
-	while (existsSync(join(libraryDir, name))) name = names.next().value;
+	// Like the hard link, this also sees a symlink whose target is gone.
+	while (lstatSync(join(libraryDir, name), { throwIfNoEntry: false })) {
+		name = names.next().value;
+	}
 	return name;
 }
 
