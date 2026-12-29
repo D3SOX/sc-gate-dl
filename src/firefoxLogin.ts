@@ -431,10 +431,11 @@ export async function signInWithFirefox<T>(
 			const result = done(cookies);
 			if (result !== null) {
 				await stopFirefox(firefoxProcess);
-				return {
-					result,
-					cookies: await readFirefoxCookies(profile).catch(() => cookies),
-				};
+				const finalCookies = await readFirefoxCookies(profile).catch(
+					() => cookies,
+				);
+				signal?.throwIfAborted();
+				return { result, cookies: finalCookies };
 			}
 			if (exited) {
 				throw new Error(`Firefox closed before ${what} finished.`);

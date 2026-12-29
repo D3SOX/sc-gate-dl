@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'puppeteer-core';
+import { withDownloadRenameLock } from './downloadRename';
 import { captureBrowserDownload } from './downloadStream';
 import { useTestBrowser } from './testBrowser';
 import type { JobProgress } from './types';
@@ -135,4 +136,29 @@ test('aborting the signal ends a pending download with its reason', async () => 
 	await expect(
 		capture('/file?job=C', { signal: closing.signal }),
 	).rejects.toThrow('Download cancelled');
+}, 30_000);
+
+test('aborting while the finished file waits for its name keeps no file', async () => {
+	const closing = new AbortController();
+	const unlock = Promise.withResolvers<void>();
+	const lock = withDownloadRenameLock(() => unlock.promise);
+	const download = capture('/file?job=D', { signal: closing.signal });
+	download.catch(() => {});
+	const finished = async () => {
+		const [folder] = await downloads().catch(() => []);
+		if (!folder) return false;
+		const [file] = await readdir(join(dir, 'downloads', folder));
+		return (
+			file !== undefined &&
+			(await readFile(join(dir, 'downloads', folder, file), 'utf8')) === 'D'
+		);
+	};
+	while (!(await finished())) await Bun.sleep(20);
+	// The browser reports the end just after the file is complete.
+	await Bun.sleep(300);
+	closing.abort(new Error('Download cancelled'));
+	unlock.resolve();
+	await lock;
+	await expect(download).rejects.toThrow('Download cancelled');
+	expect(await downloads()).toEqual([]);
 }, 30_000);

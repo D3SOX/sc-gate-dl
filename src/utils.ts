@@ -334,9 +334,10 @@ export type GateUrlMatch = {
 	type: 'purchase_url' | 'description' | 'buy_module';
 };
 
-/** Any Hypeddit page, but not the assets a Hypeddit page loads. */
-const HYPEDDIT_URL_RE =
-	/https?:\/\/(?:www\.)?hypeddit\.com\/(?![^\s"'<>?#]*\.(?:css|js|png|jpe?g|gif|svg|webp|ico|woff2?)\b)[^\s]+/i;
+const HYPEDDIT_URL_RE = /https?:\/\/(?:www\.)?hypeddit\.com\/[^\s"'<>]+/i;
+/** An asset that a gate's own page loads, such as Hypeddit's scripts. */
+const PAGE_ASSET_RE =
+	/^[^?#]*\.(?:css|js|png|jpe?g|gif|svg|webp|ico|woff2?)\b/i;
 const DROPLOUD_URL_RE =
 	/https?:\/\/(?:www\.)?droploud\.com\/(?:gate|track)\/[0-9a-f-]+/i;
 /** fangate.eu/tracks/{slug} on the bare, app. or www. host. */
@@ -442,7 +443,9 @@ function matchTraditionalGateUrl(
 	value: string,
 ): { url: string; provider: GateProvider } | null {
 	for (const [provider, pattern] of Object.entries(GATE_URL_PATTERNS)) {
-		const match = value.match(pattern)?.[0];
+		const match = value
+			.match(new RegExp(pattern, 'gi'))
+			?.find((url) => !PAGE_ASSET_RE.test(url));
 		if (match) {
 			return {
 				url: toHttps(trimExtractedUrl(match)).replace(
@@ -549,18 +552,19 @@ export function findKnownGateInHtml(
 		return matchKnownDownloadGateUrl(new URL(target, baseUrl).href);
 	};
 
-	const refresh =
-		normalized.match(
-			/http-equiv=["']refresh["'][^>]*content=["'][^"']*url=([^"'>\s]+)/i,
-		) ??
-		normalized.match(
-			/content=["'][^"']*url=([^"'>\s]+)[^"']*["'][^>]*http-equiv=["']refresh["']/i,
-		);
-	const refreshMatch = refresh?.[1] && matchLink(refresh[1]);
+	const refresh = normalized
+		.match(/<meta\b[^<>]*/gi)
+		?.find((tag) => /http-equiv=["']?refresh\b/i.test(tag))
+		?.match(/content=["'][^"']*?url=["']?([^"'\s]+)/i)?.[1];
+	const refreshMatch = refresh && matchLink(refresh);
 	if (refreshMatch) return refreshMatch;
 
-	const links = [...normalized.matchAll(/href=(["'])(.+?)\1/gi)]
-		.map((match) => matchLink(match[2] ?? ''))
+	const links = [
+		...normalized.matchAll(
+			/href\s*=\s*(["'])(.+?)\1|\shref\s*=\s*([^\s"'>]+)/gi,
+		),
+	]
+		.map((match) => matchLink(match[2] ?? match[3] ?? ''))
 		.filter((match) => match !== null);
 	if (direct) links.push(direct);
 

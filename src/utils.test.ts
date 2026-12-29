@@ -664,6 +664,25 @@ describe('findKnownGateInHtml', () => {
 		expect(find(`<a href="https://cdn.test/Don't.mp3">DL</a>`)?.url).toBe(
 			"https://cdn.test/Don't.mp3",
 		);
+		expect(find('<a href = "https://cdn.test/a.mp3">DL</a>')?.url).toBe(
+			'https://cdn.test/a.mp3',
+		);
+		expect(find('<a class=dl href=https://cdn.test/a.mp3>DL</a>')?.url).toBe(
+			'https://cdn.test/a.mp3',
+		);
+	});
+
+	test.each([
+		'https://hypeddit.com/',
+		'http-equiv="refresh" ',
+		'content="url=',
+		'<meta content="x url=a ',
+		' href="',
+	])('scans a page that repeats %j without blocking', (text) => {
+		const started = performance.now();
+		findKnownGateInHtml(`${text.repeat(20_000)}a.js`, 'https://smart.link/x');
+		// Takes minutes when the time grows with the square of the length.
+		expect(performance.now() - started).toBeLessThan(2_000);
 	});
 
 	test('prefers Hypeddit when Bandcamp is also present', () => {

@@ -39,6 +39,8 @@ test.each<[wanted: string, titles: string[], expected: string[]]>([
 	// Separators
 	['Artist- Track Name', ['Track Name', 'Other'], ['Track Name']],
 	['Artist • Track Name (FREE)', ['Track Name', 'Other'], ['Track Name']],
+	// The same words in another order, where "Live" is the artist
+	['Live - Lightning Crashes', ['Lightning Crashes (Live)', 'Other'], []],
 	// What only one of both titles has
 	['Arfa - On You (Free Download on Bandcamp)', ['On You', 'Con'], ['On You']],
 	['Sunrise', ['Sunrise', 'Sunrise (Original Mix)'], ['Sunrise']],

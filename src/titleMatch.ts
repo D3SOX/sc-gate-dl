@@ -58,5 +58,6 @@ export function titleMatchScore(candidate: string, wanted: string): number {
 	if (loose) return loose;
 	const wordsA = new Set(words(a));
 	const wordsB = new Set(words(b));
-	return wordsA.intersection(wordsB).size / (wordsA.union(wordsB).size || 1);
+	// The same words in another order can be another version, so never 1.
+	return wordsA.intersection(wordsB).size / (wordsA.union(wordsB).size + 1);
 }

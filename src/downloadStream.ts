@@ -3,7 +3,7 @@ import { basename, join, resolve } from 'node:path';
 import { Presets, SingleBar } from 'cli-progress';
 import type { Page } from 'puppeteer-core';
 import { AUDIO_OR_ARCHIVE_EXT_RE } from './directLinkRules';
-import { reserveDownloadFilename } from './downloadRename';
+import { renameToFreeDownloadName } from './downloadRename';
 import type { JobProgress, ProgressCallback } from './types';
 
 /** Cap for streamed downloads (audio files and zip packages). */
@@ -337,8 +337,15 @@ export async function captureBrowserDownload(
 		});
 		failAfter(startTimeoutMs, 'did not start');
 		const [{ guid, name }] = await Promise.all([finished.promise, click()]);
-		const filename = await reserveDownloadFilename('./downloads', name);
-		await rename(join(folder, guid), join('./downloads', filename));
+		const filename = await renameToFreeDownloadName(
+			'./downloads',
+			join(basename(folder), guid),
+			name,
+		);
+		if (signal.aborted) {
+			await rm(join('./downloads', filename), { force: true });
+			throw signal.reason;
+		}
 		completed = true;
 		console.log(`Saved ${filename}`);
 		onProgress?.('downloading', 'Download complete', 100);

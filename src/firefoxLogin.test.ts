@@ -285,26 +285,33 @@ setInterval(() => {}, 1000);
 		expect(existsSync(profileRoot)).toBe(true);
 	});
 
-	test('a cancel closes Firefox and deletes the profile', async () => {
-		const cancel = new AbortController();
-		const signIn = signInWithFirefox(await fakeFirefox('sign in'), {
-			url: 'https://soundcloud.com/signin',
-			what: 'the test sign-in',
-			done: (cookies) => {
-				if (cookies.length > 0) cancel.abort(new Error('Download cancelled'));
-				return null;
-			},
-			pollMs: 50,
-			focusWindow: () => true,
-			signal: cancel.signal,
-		});
-		await expect(signIn).rejects.toThrow('Download cancelled');
-		const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
-		expect(() => process.kill(pid, 0)).toThrow();
-		expect(existsSync(await readFile(join(dir, 'profile'), 'utf8'))).toBe(
-			false,
-		);
-	});
+	test.each([
+		['before', null],
+		['during', true],
+	])(
+		'a cancel %s the sign-in closes Firefox and deletes the profile',
+		async (_, result) => {
+			const cancel = new AbortController();
+			const signIn = signInWithFirefox(await fakeFirefox('sign in'), {
+				url: 'https://soundcloud.com/signin',
+				what: 'the test sign-in',
+				done: (cookies) => {
+					if (cookies.length === 0) return null;
+					cancel.abort(new Error('Download cancelled'));
+					return result;
+				},
+				pollMs: 50,
+				focusWindow: () => true,
+				signal: cancel.signal,
+			});
+			await expect(signIn).rejects.toThrow('Download cancelled');
+			const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
+			expect(() => process.kill(pid, 0)).toThrow();
+			expect(existsSync(await readFile(join(dir, 'profile'), 'utf8'))).toBe(
+				false,
+			);
+		},
+	);
 
 	test('stops when Firefox is closed before the sign-in', async () => {
 		await expect(

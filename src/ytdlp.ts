@@ -1,8 +1,8 @@
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir, readdir, rm } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
-import { reserveDownloadFilename } from './downloadRename';
+import { renameToFreeDownloadName } from './downloadRename';
 import { envSoundcloudAccessToken } from './soundcloudAuth';
 import { titleMatchScore } from './titleMatch';
 import type { BandcampAlbumTrackChoice, ProgressCallback } from './types';
@@ -375,8 +375,11 @@ export class YtDlpDownloader {
 					`yt-dlp downloaded ${more.length + 1} files instead of one track`,
 				);
 			}
-			filename = await reserveDownloadFilename(DOWNLOADS_DIR, finished);
-			await rename(join(runDir, finished), join(DOWNLOADS_DIR, filename));
+			filename = await renameToFreeDownloadName(
+				DOWNLOADS_DIR,
+				join(basename(runDir), finished),
+				finished,
+			);
 		} finally {
 			await rm(runDir, { recursive: true, force: true });
 		}
