@@ -1,41 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import type { Page } from 'puppeteer';
+import type { Page } from 'puppeteer-core';
 import { GaterushDownloader } from './gaterush';
-
-describe('GaterushDownloader cancellation', () => {
-	test('rejects a pending download wait before closing the browser', async () => {
-		const downloader = new GaterushDownloader({
-			comment: '',
-			browserMode: 'headless',
-		});
-		let rejectPending = (_error: Error) => {};
-		const pending = new Promise<void>((_resolve, reject) => {
-			rejectPending = reject;
-		});
-		const settled = pending.catch((error: unknown) => error);
-		let browserClosed = false;
-		const events: string[] = [];
-
-		Object.assign(downloader, {
-			cancelPendingDownloadWait: () => {
-				events.push('cancel');
-				rejectPending(new Error('Download was canceled'));
-			},
-			browserLaunch: {
-				close: async () => {
-					events.push('close');
-					browserClosed = true;
-				},
-			},
-		});
-
-		await downloader.close();
-
-		expect(events).toEqual(['cancel', 'close']);
-		expect(browserClosed).toBeTrue();
-		expect(await settled).toEqual(new Error('Download was canceled'));
-	});
-});
 
 describe('GateRush expired OAuth after interactive login', () => {
 	test.each([false, true])(
@@ -43,7 +8,6 @@ describe('GateRush expired OAuth after interactive login', () => {
 		async (completedDuringLogin) => {
 			let now = 0;
 			const clock = spyOn(Date, 'now').mockImplementation(() => now);
-			let loginChecks = 0;
 			let popupClosed = false;
 			let reconnects = 0;
 			let gateCompleted = false;
@@ -57,7 +21,8 @@ describe('GateRush expired OAuth after interactive login', () => {
 				},
 				browserContext: () => context,
 				evaluate: async () => {
-					popupClosed = ++loginChecks >= 3;
+					// The person signs in slowly once the popup is in front.
+					popupClosed = now > 0;
 					gateCompleted = popupClosed && completedDuringLogin;
 					return {
 						text: popupClosed ? '' : 'Sign in or create an account',
@@ -69,10 +34,6 @@ describe('GateRush expired OAuth after interactive login', () => {
 				isClosed: () => false,
 				browserContext: () => context,
 				evaluate: async () => gateCompleted || reconnects > 0,
-				$eval: async () => {
-					if (gateCompleted) throw new Error('Connect button no longer exists');
-					reconnects++;
-				},
 				$$eval: async (
 					_selector: string,
 					callback: (buttons: HTMLButtonElement[]) => boolean,

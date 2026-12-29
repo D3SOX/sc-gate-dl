@@ -1,18 +1,25 @@
 // Shared by the server, the CLI and the Web UI, so it must stay browser-safe.
 import type { OutputFormat } from './types';
 
-const LOSSLESS_EXTENSIONS = [
+/** Best first: the order in which a ZIP's files are preferred. */
+export const LOSSLESS_EXTENSIONS = [
+	'.flac',
 	'.wav',
 	'.aiff',
 	'.aif',
-	'.flac',
 	'.ape',
 	'.wv',
 	'.alac',
 	'.tta',
 ] as const;
 /** Lossy containers that are converted or, for AAC, retagged. */
-const LOSSY_EXTENSIONS = ['.m4a', '.aac', '.ogg', '.opus', '.webm'] as const;
+export const LOSSY_EXTENSIONS = [
+	'.m4a',
+	'.aac',
+	'.ogg',
+	'.opus',
+	'.webm',
+] as const;
 
 function hasExtension(
 	filename: string,
@@ -31,7 +38,7 @@ export function isMp3Format(filename: string): boolean {
 }
 
 /** True for audio the MP3, M4A/AAC and FLAC outputs can convert. */
-export function needsMp3Conversion(filename: string): boolean {
+function needsMp3Conversion(filename: string): boolean {
 	return isLosslessFormat(filename) || hasExtension(filename, LOSSY_EXTENSIONS);
 }
 
@@ -74,7 +81,7 @@ const PLAN_EXTENSIONS: Record<AudioPlan, string | null> = {
 };
 
 /** File extension after processing, with the dot. */
-export function processedExtension(
+function processedExtension(
 	filename: string,
 	sourceIsLossless: boolean | null,
 	outputFormat: OutputFormat,
@@ -99,16 +106,15 @@ export function sanitizeFilenamePart(value: string): string {
 	);
 }
 
-/** `Artist - Title` (+ extension) from metadata fields. */
+/** `Artist - Title` from metadata fields, plus the extension with its dot. */
 export function artistTitleFilename(
-	artist?: string,
-	title?: string,
-	extension = '.mp3',
+	artist: string | undefined,
+	title: string | undefined,
+	extension: string,
 ): string {
 	const safeArtist = sanitizeFilenamePart(artist || '') || 'Unknown Artist';
 	const safeTitle = sanitizeFilenamePart(title || '') || 'Unknown Title';
-	const ext = extension.startsWith('.') ? extension : `.${extension}`;
-	return `${safeArtist} - ${safeTitle}${ext}`;
+	return `${safeArtist} - ${safeTitle}${extension}`;
 }
 
 /** Predicted output name for the metadata step. */

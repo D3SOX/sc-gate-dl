@@ -2,34 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
 	CREATOR_DOWNLOAD_WARNING,
 	checkCreatorDownload,
-	isSoundcloudDownloadEnabled,
 } from './soundcloudDownload';
-
-describe('isSoundcloudDownloadEnabled', () => {
-	test('accepts tracks with creator-enabled downloads remaining', () => {
-		expect(
-			isSoundcloudDownloadEnabled({
-				downloadable: true,
-				has_downloads_left: true,
-			}),
-		).toBe(true);
-	});
-
-	test('rejects tracks without an available SoundCloud download', () => {
-		expect(
-			isSoundcloudDownloadEnabled({
-				downloadable: false,
-				has_downloads_left: true,
-			}),
-		).toBe(false);
-		expect(
-			isSoundcloudDownloadEnabled({
-				downloadable: true,
-				has_downloads_left: false,
-			}),
-		).toBe(false);
-	});
-});
 
 describe('checkCreatorDownload', () => {
 	const url = 'https://soundcloud.com/artist/track';
@@ -48,17 +21,19 @@ describe('checkCreatorDownload', () => {
 		);
 	});
 
-	test('skips the yt-dlp check without an enabled download', async () => {
-		let checked = false;
-		const result = await checkCreatorDownload(
-			{ downloadable: false, has_downloads_left: true },
-			url,
-			async () => {
+	test.each([
+		{ downloadable: false, has_downloads_left: true },
+		{ downloadable: true, has_downloads_left: false },
+	])(
+		'skips the yt-dlp check without an enabled download: %o',
+		async (track) => {
+			let checked = false;
+			const result = await checkCreatorDownload(track, url, async () => {
 				checked = true;
 				return true;
-			},
-		);
-		expect(result).toEqual({ available: false, warning: null });
-		expect(checked).toBe(false);
-	});
+			});
+			expect(result).toEqual({ available: false, warning: null });
+			expect(checked).toBe(false);
+		},
+	);
 });

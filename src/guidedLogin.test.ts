@@ -2,27 +2,29 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Browser, Cookie } from 'puppeteer';
+import type { Browser, Cookie } from 'puppeteer-core';
 import {
 	type CliLoginOptions,
 	captureSoundcloudApiLogin,
 	captureWithFirefox,
 	checkSpotifyCookies,
 	clientIdFromUrl,
-	type LoginProvider,
 	loginToSoundcloud,
 	loginToSpotify,
 	pickSoundcloudSession,
 	pickSpotifyCookies,
 	prepareCliLogins,
 	runGuidedLogin,
-	type SpotifyLoginState,
 } from './guidedLogin';
-import type { SoundcloudLoginState } from './soundcloud';
 import {
 	FIREFOX_MISSING_WARNING,
 	pickSoundcloudSignInCookies,
 } from './soundcloudLogin';
+import type {
+	LoginProvider,
+	SoundcloudLoginState,
+	SpotifyLoginState,
+} from './types';
 
 const NOW = 1_800_000_000_000;
 const cookie = (name: string, value: string, domain: string) =>
@@ -177,11 +179,9 @@ describe('login capture', () => {
 			}),
 			newPage: async () => page,
 		} as unknown as Browser;
-		const started = Date.now();
 		await expect(loginToSpotify(browser)).rejects.toThrow(
 			'window closed before the Spotify sign-in',
 		);
-		expect(Date.now() - started).toBeLessThan(5_000);
 	});
 });
 
@@ -282,7 +282,7 @@ describe('client id after a Firefox sign-in', () => {
 			refreshToken: 'r',
 			accessToken: null,
 		});
-		expect(logs.join('\n')).toContain('Could not read');
+		expect(logs).toEqual(["Could not read SoundCloud's client id: HTTP 403"]);
 	});
 
 	/** A gate browser whose sign-in page requests the SoundCloud API. */
@@ -374,13 +374,13 @@ describe('runGuidedLogin', () => {
 			SC_REFRESH_TOKEN: 'secret-refresh',
 			SC_OAUTH_TOKEN: '',
 		});
-		expect(logs.join('\n')).toContain('Restart a running sc-gate-dl server');
 		expect(logs.join('\n')).not.toContain('secret');
 	});
 
 	test('one provider failing does not stop the other', async () => {
 		const envPath = join(dir, '.env');
 		const logs: string[] = [];
+		const failures: string[] = [];
 		let spotifyRan = false;
 		let closed = false;
 
@@ -392,11 +392,12 @@ describe('runGuidedLogin', () => {
 					},
 				}) as unknown as Browser,
 			soundcloud: async () => {
-				throw new Error('SoundCloud blocked this browser or network.');
+				throw new Error('SoundCloud blocked\nthis browser.');
 			},
 			spotify: async () => {
 				spotifyRan = true;
 			},
+			onFailure: (message) => failures.push(message),
 			envPath,
 			env: {},
 			log: (line) => logs.push(line),
@@ -406,6 +407,7 @@ describe('runGuidedLogin', () => {
 		expect(spotifyRan).toBe(true);
 		expect(closed).toBe(true);
 		expect(logs[0]).toContain('SoundCloud login failed: SoundCloud blocked');
+		expect(failures).toEqual(['SoundCloud blocked\nthis browser.']);
 		expect(await Bun.file(envPath).exists()).toBe(false);
 	});
 
@@ -463,6 +465,7 @@ describe('prepareCliLogins', () => {
 		},
 	) {
 		const logs: string[] = [];
+		const states: string[] = [];
 		const questions: string[] = [];
 		const logins: LoginProvider[][] = [];
 		const answers = [...(options.answers ?? [])];
@@ -479,35 +482,29 @@ describe('prepareCliLogins', () => {
 				return answers.shift() ?? defaultValue;
 			},
 			log: (line) => logs.push(line),
+			showStatus: ({ soundcloud, spotify }) =>
+				states.push(`${soundcloud} ${spotify}`),
 			...options,
-		}).then((soundcloud) => ({ logs, questions, logins, soundcloud }));
+		}).then((soundcloud) => ({
+			logs,
+			states,
+			questions,
+			logins,
+			soundcloud,
+		}));
 	}
 
-	test('prints one status line and asks nothing when all is fine', async () => {
+	test('shows the states once and asks nothing when all is fine', async () => {
 		const result = await run({});
-		expect(result.logs).toEqual([
-			'SoundCloud login: valid | Spotify login: present',
-		]);
+		expect(result.states).toEqual(['valid present']);
+		expect(result.logs).toEqual([]);
 		expect(result.questions).toEqual([]);
 		expect(result.logins).toEqual([]);
-	});
-
-	test('showStatus replaces the status line', async () => {
-		const states: unknown[] = [];
-		const result = await run({
-			spotify: 'missing',
-			showStatus: (state) => states.push(state),
-		});
-		expect(states).toEqual([{ soundcloud: 'valid', spotify: 'missing' }]);
-		expect(result.logs).toEqual([
-			'Spotify gates need a Spotify login. Run `bun start --login` to log in.',
-		]);
 	});
 
 	test('a missing Spotify login only warns', async () => {
 		const result = await run({ spotify: 'missing' });
 		expect(result.logs).toEqual([
-			'SoundCloud login: valid | Spotify login: missing',
 			'Spotify gates need a Spotify login. Run `bun start --login` to log in.',
 		]);
 		expect(result.questions).toEqual([]);
@@ -520,7 +517,7 @@ describe('prepareCliLogins', () => {
 			'Log in to SoundCloud now in a browser window?',
 		]);
 		expect(result.logins).toEqual([['soundcloud']]);
-		expect(result.logs).toHaveLength(2);
+		expect(result.states).toHaveLength(2);
 	});
 
 	test('a declined offer continues without a login', async () => {

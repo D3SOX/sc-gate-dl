@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser, Page } from 'puppeteer';
-import { launchAppBrowser } from './browserLaunch';
+import { describe, expect, test } from 'bun:test';
+import type { Page } from 'puppeteer-core';
 import { HypedditDownloader } from './hypeddit';
+import { servePage, useTestBrowser } from './testBrowser';
 
 // Email slide as on hypeddit.com/space92/cirezdonoffspace92edit; the page's
 // verify-email-ul.js posts /verifyEmailAddress and only on status "T" moves
@@ -44,25 +44,12 @@ function gatePage(accept: boolean) {
 }
 
 describe('Hypeddit email step', () => {
-	let browser: Browser;
-	beforeAll(async () => {
-		browser = await launchAppBrowser({ headless: true, humanize: false });
-	}, 30_000);
-	afterAll(async () => {
-		await browser?.close();
-	});
+	const browser = useTestBrowser();
 
 	async function run(accept: boolean) {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const page = await context.newPage();
-		await page.setRequestInterception(true);
-		page.on('request', (request) => {
-			void request.respond({
-				status: 200,
-				contentType: 'text/html',
-				body: gatePage(accept),
-			});
-		});
+		await servePage(page, gatePage(accept));
 		const downloader = new HypedditDownloader({
 			browserMode: 'headless',
 			comment: '',

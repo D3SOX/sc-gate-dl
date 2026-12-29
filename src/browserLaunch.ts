@@ -1,6 +1,8 @@
 import { launch, launchPersistentContext } from 'cloakbrowser/puppeteer';
-import type { Browser } from 'puppeteer';
+import type { Browser } from 'puppeteer-core';
+import { browserProxy } from './proxy';
 import type { BrowserMode, GateConfig } from './types';
+import { envFlag } from './utils';
 
 export type AppBrowserLaunchOptions = {
 	headless?: boolean;
@@ -9,47 +11,24 @@ export type AppBrowserLaunchOptions = {
 	userDataDir?: string;
 	/** Extra Chromium/CloakBrowser flags merged onto the defaults. */
 	args?: string[];
-	/** Passed through to Puppeteer via cloakbrowser `launchOptions`. */
-	defaultViewport?: { width: number; height: number } | null;
 	humanize?: boolean;
 };
 
-export type XvfbProcess = {
+type XvfbProcess = {
 	stdout: ReadableStream<Uint8Array>;
 	stderr: ReadableStream<Uint8Array>;
 	exited: Promise<number>;
 	kill: () => void;
 };
 
-export type XvfbSession = {
-	display: string;
-	process: XvfbProcess;
-	users: number;
-};
-
-export const DEFAULT_BROWSER_ARGS = [
-	'--no-sandbox',
+const DEFAULT_BROWSER_ARGS = [
 	'--disable-setuid-sandbox',
 	'--mute-audio',
 	'--hide-crash-restore-bubble',
-	'--no-first-run',
 	'--no-default-browser-check',
 	'--disable-restore-session-state',
 	'--window-size=1920,1080',
 ];
-
-export function getGpuWorkaroundArgs(
-	env: Record<string, string | undefined> = process.env,
-): string[] {
-	const enabled = (value: string | undefined) =>
-		value?.trim().toLowerCase() === 'true' || value?.trim() === '1';
-	const args: string[] = [];
-	if (enabled(env.SC_GATE_DL_DISABLE_GPU)) args.push('--disable-gpu');
-	if (enabled(env.SC_GATE_DL_DISABLE_DEV_SHM)) {
-		args.push('--disable-dev-shm-usage');
-	}
-	return args;
-}
 
 export function browserModeToLaunchOptions(
 	browserMode: BrowserMode,
@@ -73,13 +52,6 @@ export function hasDisplay(
 	env: Record<string, string | undefined> = process.env,
 ): boolean {
 	return platform !== 'linux' || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
-}
-
-export function launchConfiguredBrowser(config: GateConfig): Promise<Browser> {
-	return launchAppBrowser({
-		...browserModeToLaunchOptions(config.browserMode),
-		userDataDir: config.userDataDir ?? './browser-data',
-	});
 }
 
 /** Chromium's SingletonSocket lives in TMPDIR; Unix socket paths stop at 107 bytes. */
@@ -109,7 +81,6 @@ export function buildXvfbBrowserEnv(
 			DISPLAY: display,
 			WAYLAND_DISPLAY: undefined,
 			XDG_SESSION_TYPE: 'x11',
-			OZONE_PLATFORM: 'x11',
 		}).filter(
 			(entry): entry is [string, string] => typeof entry[1] === 'string',
 		),
@@ -155,7 +126,10 @@ function xvfbMonitorArgs(): string[] {
 }
 
 /** Starts an X display nobody sees. The caller kills its process. */
-export async function startXvfb(): Promise<XvfbSession> {
+export async function startXvfb(): Promise<{
+	display: string;
+	process: XvfbProcess;
+}> {
 	let process: XvfbProcess;
 	try {
 		process = Bun.spawn(
@@ -195,7 +169,7 @@ export async function startXvfb(): Promise<XvfbSession> {
 				);
 			}),
 		]);
-		return { display, process, users: 0 };
+		return { display, process };
 	} catch (error) {
 		process.kill();
 		throw error;
@@ -203,54 +177,6 @@ export async function startXvfb(): Promise<XvfbSession> {
 		if (startTimeout) clearTimeout(startTimeout);
 	}
 }
-
-export function createXvfbManager(
-	start: () => Promise<XvfbSession> = startXvfb,
-): () => Promise<{ display: string; release: () => void }> {
-	let activeSession: XvfbSession | null = null;
-	let startPromise: Promise<XvfbSession> | null = null;
-
-	return async function acquireXvfb() {
-		let session: XvfbSession;
-		while (true) {
-			if (!startPromise) {
-				startPromise = start()
-					.then((started) => {
-						activeSession = started;
-						return started;
-					})
-					.catch((error) => {
-						startPromise = null;
-						throw error;
-					});
-			}
-
-			const candidate = await startPromise;
-			if (activeSession === candidate) {
-				session = candidate;
-				session.users += 1;
-				break;
-			}
-		}
-
-		let released = false;
-		return {
-			display: session.display,
-			release: () => {
-				if (released) return;
-				released = true;
-				session.users -= 1;
-				if (session.users === 0 && activeSession === session) {
-					session.process.kill();
-					activeSession = null;
-					startPromise = null;
-				}
-			},
-		};
-	};
-}
-
-const acquireXvfb = createXvfbManager();
 
 /**
  * Launch CloakBrowser (stealth Chromium) for all automation.
@@ -262,12 +188,9 @@ export async function launchAppBrowser(
 ): Promise<Browser> {
 	process.env.CLOAKBROWSER_SUPPRESS_FONT_WARNING ??= '1';
 
-	const proxy =
-		process.env.CLOAKBROWSER_PROXY?.trim() ||
-		process.env.PROXY_URL?.trim() ||
-		undefined;
+	const proxy = browserProxy();
 
-	const geoip = Boolean(proxy) && process.env.CLOAKBROWSER_GEOIP !== 'false';
+	const geoip = Boolean(proxy) && envFlag(process.env.CLOAKBROWSER_GEOIP, true);
 	const useXvfb = options.xvfb ?? false;
 	if (useXvfb && !isXvfbSupported()) {
 		throw new Error(
@@ -276,12 +199,11 @@ export async function launchAppBrowser(
 				: 'Xvfb browser mode is only available on Linux',
 		);
 	}
-	const xvfb = useXvfb ? await acquireXvfb() : null;
-	const tempEnv = getBrowserTempEnv();
+	const xvfb = useXvfb ? await startXvfb() : null;
 
 	const args = [
 		...DEFAULT_BROWSER_ARGS,
-		...getGpuWorkaroundArgs(),
+		...(envFlag(process.env.SC_GATE_DL_DISABLE_GPU) ? ['--disable-gpu'] : []),
 		...(options.args ?? []),
 		// Plasma Wayland otherwise lets Chromium bypass DISPLAY and open visibly.
 		...(useXvfb ? ['--ozone-platform=x11'] : []),
@@ -291,21 +213,14 @@ export async function launchAppBrowser(
 		// Xvfb keeps the browser invisible while preserving headed-mode signals.
 		headless: useXvfb ? false : (options.headless ?? true),
 		humanize: options.humanize ?? true,
-		stealthArgs: true,
-		...(proxy ? { proxy, ...(geoip ? { geoip: true } : {}) } : {}),
+		proxy,
+		geoip,
 		args,
 		launchOptions: {
-			...(xvfb || Object.keys(tempEnv).length
-				? {
-						env: {
-							...(xvfb ? buildXvfbBrowserEnv(xvfb.display) : process.env),
-							...tempEnv,
-						},
-					}
-				: {}),
-			...(options.defaultViewport !== undefined
-				? { defaultViewport: options.defaultViewport }
-				: {}),
+			env: {
+				...(xvfb ? buildXvfbBrowserEnv(xvfb.display) : process.env),
+				...getBrowserTempEnv(),
+			},
 		},
 	};
 
@@ -318,21 +233,19 @@ export async function launchAppBrowser(
 			: await launch(launchOpts);
 
 		const appBrowser = browser as Browser;
-		if (xvfb) appBrowser.once('disconnected', xvfb.release);
+		if (xvfb) appBrowser.once('disconnected', () => xvfb.process.kill());
 		return appBrowser;
 	} catch (error) {
-		xvfb?.release();
+		xvfb?.process.kill();
 		throw error;
 	}
 }
 
 /**
- * Tracks an in-flight Chromium launch so cancel can close the browser even when
- * `close()` races `initialize()` before `this.browser` is assigned.
+ * Lets a cancel close the browser even while it is still launching.
  */
 export class CancellableBrowserLaunch {
-	private browser: Browser | undefined;
-	private inflight: Promise<Browser> | null = null;
+	private browser: Promise<Browser> | null = null;
 	private closed = false;
 
 	constructor(
@@ -345,20 +258,10 @@ export class CancellableBrowserLaunch {
 		if (this.closed) {
 			throw new Error('Download cancelled');
 		}
-		const inflight = this.launchBrowser(options);
-		this.inflight = inflight;
-		try {
-			const browser = await inflight;
-			this.browser = browser;
-			if (this.closed) {
-				this.browser = undefined;
-				await browser.close().catch(() => {});
-				throw new Error('Download cancelled');
-			}
-			return browser;
-		} finally {
-			if (this.inflight === inflight) this.inflight = null;
-		}
+		this.browser = this.launchBrowser(options);
+		const browser = await this.browser;
+		if (this.closed) throw new Error('Download cancelled');
+		return browser;
 	}
 
 	async launchConfigured(config: GateConfig): Promise<Browser> {
@@ -370,17 +273,7 @@ export class CancellableBrowserLaunch {
 
 	async close(): Promise<void> {
 		this.closed = true;
-		const inflight = this.inflight;
-		if (inflight) {
-			try {
-				const browser = await inflight;
-				await browser.close().catch(() => {});
-			} catch {
-				// Launch failed or already closed after cancel.
-			}
-		}
-		const browser = this.browser;
-		this.browser = undefined;
+		const browser = await this.browser?.catch(() => null);
 		await browser?.close().catch(() => {});
 	}
 }

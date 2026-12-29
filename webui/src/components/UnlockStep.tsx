@@ -56,11 +56,6 @@ export function UnlockStep({
 									onClick={() => void handleBandcampTrackSelect(track.url)}
 								>
 									<span className="picklist-title">{track.title}</span>
-									{track.score > 0 ? (
-										<span className="picklist-score">
-											{Math.round(track.score * 100)}% match
-										</span>
-									) : null}
 								</button>
 							</li>
 						))}

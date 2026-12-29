@@ -1,10 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { filenameFromContentDisposition } from './contentDisposition';
-import {
-	normalizeDirectDownloadParsedUrl,
-	urlLooksLikeDirectDownload,
-} from './directLinkRules';
+import { normalizeDirectDownloadParsedUrl } from './directLinkRules';
 import { reserveDownloadFilename } from './downloadRename';
 import {
 	downloadProgressReporter,
@@ -13,40 +10,14 @@ import {
 	withContentTypeExtension,
 	withHeaderTimeout,
 } from './downloadStream';
-import { safeFetch } from './safeOutboundUrl';
+import { sanitizeFilenamePart } from './outputFormat';
+import { safeFetch, safeFetchFollowing, withoutQuery } from './safeOutboundUrl';
 import type { ProgressCallback } from './types';
-import {
-	safeDecodeURIComponent,
-	sanitizeFilenamePart,
-	trimExtractedUrl,
-} from './utils';
-
-const USER_AGENT =
-	'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-
-const FETCH_TIMEOUT_MS = 60_000;
-const MAX_REDIRECTS = 10;
-
-/**
- * True for http(s) URLs that look like a direct file download (Dropbox, Drive,
- * or a path with a common audio/archive extension) — not HTML gate pages.
- */
-export function isDirectDownloadUrl(value: string): boolean {
-	try {
-		return urlLooksLikeDirectDownload(new URL(trimExtractedUrl(value.trim())));
-	} catch {
-		return false;
-	}
-}
+import { CHROME_USER_AGENT, safeDecodeURIComponent } from './utils';
 
 /** Normalize share links so fetch gets the file bytes (e.g. Dropbox dl=0 → dl=1). */
 export function normalizeDirectDownloadUrl(url: string): string {
-	const trimmed = trimExtractedUrl(url.trim());
-	try {
-		return normalizeDirectDownloadParsedUrl(new URL(trimmed));
-	} catch {
-		return trimmed;
-	}
+	return normalizeDirectDownloadParsedUrl(new URL(url.trim()));
 }
 
 function safeDownloadFilename(raw: string | null): string | null {
@@ -61,6 +32,8 @@ export interface DirectDownloadOptions {
 	referer?: string;
 	/** Origin permitted to receive `cookie` and `referer`; defaults to the initial URL's origin. */
 	origin?: string;
+	/** How long the server may take to answer, e.g. to build an archive. */
+	headerTimeoutMs?: number;
 }
 
 export function directRequestHeaders(
@@ -69,7 +42,7 @@ export function directRequestHeaders(
 	options?: Pick<DirectDownloadOptions, 'cookie' | 'referer'>,
 ): Record<string, string> {
 	const headers: Record<string, string> = {
-		'user-agent': USER_AGENT,
+		'user-agent': CHROME_USER_AGENT,
 		accept: '*/*',
 	};
 	if (new URL(currentUrl).origin === allowedOrigin) {
@@ -93,84 +66,53 @@ export class DirectDownloader {
 	): Promise<string> {
 		const downloadUrl = normalizeDirectDownloadUrl(url);
 		const allowedOrigin = options?.origin ?? new URL(downloadUrl).origin;
-		console.log(`Downloading direct file: ${downloadUrl}`);
-		this.progressCallback?.('downloading', 'Downloading direct file...', 0, {
-			browserless: true,
-		});
+		console.log(`Downloading direct file: ${withoutQuery(downloadUrl)}`);
+		this.progressCallback?.('downloading', 'Downloading direct file...', 0);
 
 		await mkdir('./downloads', { recursive: true });
 
-		let current = downloadUrl;
-		let response: Response | null = null;
-		let finalUrl = current;
-
-		for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
-			const headers = directRequestHeaders(current, allowedOrigin, options);
-			const result = await withHeaderTimeout(
-				this.abortController.signal,
-				FETCH_TIMEOUT_MS,
-				(signal) =>
-					safeFetch(current, {
-						signal,
-						headers,
-					}),
-			);
-			finalUrl = result.url;
-			response = result.response;
-
-			if (response.status >= 300 && response.status < 400) {
-				const location = response.headers.get('location');
-				await response.body?.cancel().catch(() => {});
-				if (!location) {
-					throw new Error(
-						`Direct download redirect missing Location from ${current}`,
-					);
-				}
-				current = new URL(location, current).toString();
-				continue;
-			}
-			break;
-		}
-
-		if (!response) {
-			throw new Error(`Direct download failed for ${downloadUrl}`);
-		}
-		if (response.status >= 300 && response.status < 400) {
-			throw new Error(
-				`Direct download exceeded ${MAX_REDIRECTS} redirects for ${downloadUrl}`,
-			);
-		}
+		const { response, url: finalUrl } = await safeFetchFollowing(
+			downloadUrl,
+			(hopUrl) =>
+				withHeaderTimeout(
+					this.abortController.signal,
+					options?.headerTimeoutMs ?? 60_000,
+					(signal) =>
+						safeFetch(hopUrl, {
+							signal,
+							headers: directRequestHeaders(hopUrl, allowedOrigin, options),
+						}),
+				),
+		);
+		const refuse = async (reason: string) => {
+			await response.body?.cancel().catch(() => {});
+			throw new Error(reason);
+		};
 		if (!response.ok) {
-			throw new Error(
-				`Direct download failed: HTTP ${response.status} for ${finalUrl}`,
+			await refuse(
+				`Direct download failed: HTTP ${response.status} for ${withoutQuery(finalUrl)}`,
 			);
 		}
 
 		const contentType = response.headers.get('content-type') ?? '';
 		if (/text\/html/i.test(contentType)) {
-			await response.body?.cancel().catch(() => {});
-			throw new Error(
+			await refuse(
 				'Direct download returned HTML instead of a file — check that the link is a direct download (e.g. Dropbox with dl=1).',
 			);
 		}
 
-		const contentLengthHeader = response.headers.get('content-length');
-		const contentLength = Number(contentLengthHeader) || 0;
-		if (contentLengthHeader) {
-			if (
-				Number.isFinite(contentLength) &&
-				contentLength > MAX_DOWNLOAD_BYTES
-			) {
-				await response.body?.cancel().catch(() => {});
-				throw new Error(
-					`Direct download too large (${contentLength} bytes; max ${MAX_DOWNLOAD_BYTES})`,
-				);
-			}
+		const contentLength = Number(response.headers.get('content-length')) || 0;
+		if (contentLength > MAX_DOWNLOAD_BYTES) {
+			await refuse(
+				`Direct download too large (${contentLength} bytes; max ${MAX_DOWNLOAD_BYTES})`,
+			);
 		}
 
 		const fromHeader = safeDownloadFilename(
 			filenameFromContentDisposition(
-				response.headers.get('content-disposition'),
+				response.headers.get('content-disposition') ??
+					// Signed storage links carry the header they ask for.
+					new URL(finalUrl).searchParams.get('response-content-disposition'),
 			),
 		);
 		const urlName = safeDownloadFilename(
@@ -185,7 +127,9 @@ export class DirectDownloader {
 		);
 
 		if (!response.body) {
-			throw new Error(`Direct download returned an empty body for ${finalUrl}`);
+			throw new Error(
+				`Direct download returned an empty body for ${withoutQuery(finalUrl)}`,
+			);
 		}
 
 		const reservedFilename = await reserveDownloadFilename(
@@ -198,14 +142,10 @@ export class DirectDownloader {
 			{
 				totalBytes: contentLength,
 				signal: this.abortController.signal,
-				onProgress: downloadProgressReporter(this.progressCallback, {
-					browserless: true,
-				}),
+				onProgress: downloadProgressReporter(this.progressCallback),
 			},
 		);
-		this.progressCallback?.('downloading', 'Download complete', 100, {
-			browserless: true,
-		});
+		this.progressCallback?.('downloading', 'Download complete', 100);
 		console.log(`Saved ${reservedFilename}`);
 		return reservedFilename;
 	}

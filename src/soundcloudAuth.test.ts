@@ -55,6 +55,32 @@ afterEach(async () => {
 });
 
 describe('SoundcloudTokenRefresher', () => {
+	/** Like SoundCloud: every refresh revokes the refresh token it used. */
+	function rotatingLogin(now = () => NOW) {
+		let valid = 'seed';
+		const endpoint = async (_url: string, init: RequestInit) => {
+			const body = new URLSearchParams(String(init.body));
+			requests.push(body);
+			if (body.get('refresh_token') !== valid) {
+				return new Response('{}', { status: 400 });
+			}
+			valid += '-next';
+			return Response.json({
+				access_token: jwt(now() + 24 * HOUR),
+				refresh_token: valid,
+			});
+		};
+		const startProcess = (fetch = endpoint) =>
+			new SoundcloudTokenRefresher({
+				clientId: 'client',
+				refreshToken: 'seed',
+				file,
+				now,
+				fetch,
+			});
+		return { endpoint, startProcess };
+	}
+
 	test('refreshes an expiring token and saves the rotated pair', async () => {
 		const token = await refresher({
 			accessToken: jwt(NOW + HOUR / 2),
@@ -130,28 +156,8 @@ describe('SoundcloudTokenRefresher', () => {
 	});
 
 	test('takes over the token another process rotated during its own refresh', async () => {
-		let valid = 'seed';
-		const endpoint = async (_url: string, init: RequestInit) => {
-			const used = new URLSearchParams(String(init.body)).get('refresh_token');
-			requests.push(new URLSearchParams(String(init.body)));
-			if (used !== valid) return new Response('{}', { status: 400 });
-			valid = `${used}-next`;
-			return Response.json({
-				access_token: jwt(NOW + 24 * HOUR),
-				refresh_token: valid,
-			});
-		};
-		const startProcess = (
-			fetch: (url: string, init: RequestInit) => Promise<Response>,
-		) =>
-			new SoundcloudTokenRefresher({
-				clientId: 'client',
-				refreshToken: 'seed',
-				file,
-				now: () => NOW,
-				fetch,
-			});
-		const other = startProcess(endpoint);
+		const { endpoint, startProcess } = rotatingLogin();
+		const other = startProcess();
 		// This process has read the file; the other one refreshes before its
 		// request arrives, so SoundCloud rejects the consumed token.
 		const late = startProcess(async (url, init) => {
@@ -167,26 +173,8 @@ describe('SoundcloudTokenRefresher', () => {
 	});
 
 	test('a server and a CLI in one folder share the rotating chain', async () => {
-		// Like SoundCloud: every refresh revokes the refresh token it used.
-		let valid = 'seed';
 		let now = NOW;
-		const endpoint = async (_url: string, init: RequestInit) => {
-			const used = new URLSearchParams(String(init.body)).get('refresh_token');
-			if (used !== valid) return new Response('{}', { status: 400 });
-			valid = `${used}-next`;
-			return Response.json({
-				access_token: jwt(now + 24 * HOUR),
-				refresh_token: valid,
-			});
-		};
-		const startProcess = () =>
-			new SoundcloudTokenRefresher({
-				clientId: 'client',
-				refreshToken: 'seed',
-				file,
-				now: () => now,
-				fetch: endpoint,
-			});
+		const { startProcess } = rotatingLogin(() => now);
 		const server = startProcess();
 		const cli = startProcess();
 
@@ -196,7 +184,11 @@ describe('SoundcloudTokenRefresher', () => {
 		now += 24 * HOUR;
 
 		expect(await server.accessToken()).toBe(jwt(now + 24 * HOUR));
-		expect(valid).toBe('seed-next-next-next');
+		expect(requests.map((body) => body.get('refresh_token'))).toEqual([
+			'seed',
+			'seed-next',
+			'seed-next-next',
+		]);
 	});
 });
 

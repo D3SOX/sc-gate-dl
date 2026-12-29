@@ -1,7 +1,7 @@
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { confirm, input, Separator, select } from '@inquirer/prompts';
-import type { CookieData } from 'puppeteer';
+import type { CookieData } from 'puppeteer-core';
 import { version } from '../package.json';
 import { resolveDownloadedAudio } from './archiveAudio';
 import { AudioProcessor } from './audioProcessor';
@@ -46,6 +46,7 @@ import {
 import { type AppConfig, loadConfig, saveConfig } from './config';
 import { silenceProgressBars } from './downloadStream';
 import { resolveGateIdentityEnv, setEnvValues } from './envFile';
+import type { GateDownloader } from './gateDownloader';
 import {
 	GATE_NAMES,
 	type GateProvider,
@@ -59,11 +60,12 @@ import {
 	playlistTracks,
 	searchSoundcloud,
 } from './search';
-import { type CleanupResult, SoundcloudClient } from './soundcloud';
+import { SoundcloudClient } from './soundcloud';
 import { tokenAccount } from './soundcloudAuth';
 import { checkCreatorDownload } from './soundcloudDownload';
 import { soundcloudSessionFromFirefox } from './soundcloudLogin';
-import { downloadSource, type GateDownloader } from './sourceDownload';
+import { downloadSource } from './sourceDownload';
+import type { CleanupResult } from './types';
 import {
 	type GateUrlMatch,
 	getDefaultMetadata,
@@ -1003,13 +1005,18 @@ async function cleanupAccount(context: RunContext): Promise<void> {
 	if (!context.usedBrowser) return;
 	let result: CleanupResult | undefined;
 	if (context.args.yes) {
-		result = await context.soundcloudClient.cleanup(false);
+		result = await context.soundcloudClient.cleanup();
 	} else if (context.config) {
 		if (context.config.cleanupSoundCloudAccount) {
-			result = await context.soundcloudClient.cleanup(false);
+			result = await context.soundcloudClient.cleanup();
 		}
 	} else if (mode.interactive) {
-		result = await context.soundcloudClient.cleanup();
+		const wanted = await confirm({
+			message:
+				'Do you want to cleanup your SoundCloud account (unfollow all users, unlike all tracks, delete all comments and reposts)?',
+			default: true,
+		});
+		if (wanted) result = await context.soundcloudClient.cleanup();
 	} else {
 		console.warn(
 			`${c.yellow(symbols.warn)} Skipped the SoundCloud account cleanup: nobody can confirm it here. Fix: add --yes, or set "cleanupSoundCloudAccount" in config.json.`,
@@ -1206,10 +1213,7 @@ async function downloadGate(
 						? `Could not match “${error.matchTitle}”. Pick a Bandcamp album track:`
 						: 'Pick a track from the Bandcamp album:',
 					choices: error.tracks.map((t) => ({
-						name:
-							t.score > 0
-								? `${t.title} (${Math.round(t.score * 100)}% match)`
-								: t.title,
+						name: t.title,
 						value: t.url,
 					})),
 				});

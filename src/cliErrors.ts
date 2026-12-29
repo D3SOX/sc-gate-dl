@@ -51,7 +51,7 @@ export class CliError extends Error {
 	}
 }
 
-const LOGIN_FIX = 'Run: bun start --login';
+export const LOGIN_FIX = 'Run: bun start --login';
 const RETRY_FIX = 'Run the same command again in a minute.';
 export const GATE_FIX =
 	'Watch the gate with: bun start --browser headed <url>. Details: bun start --debug <url>, or logs/last-run.log';
@@ -69,6 +69,19 @@ const NETWORK_CODES = new Set([
 	'FailedToOpenSocket',
 ]);
 
+/** True when the connection failed, not when a step on a page took too long. */
+export function isNetworkError(error: unknown): boolean {
+	if (!(error instanceof Error)) return false;
+	return (
+		NETWORK_CODES.has(String((error as { code?: unknown }).code)) ||
+		(error instanceof DOMException && error.name === 'TimeoutError') ||
+		/fetch failed|socket hang up|net::ERR_|The operation timed out|Navigation timeout|TransportError|\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\b/i.test(
+			error.message,
+		) ||
+		isNetworkError(error.cause)
+	);
+}
+
 /** Code, fix and exit code for any error the CLI ends on. */
 export function classifyError(error: unknown): CliErrorInfo {
 	const message = error instanceof Error ? error.message : String(error);
@@ -81,7 +94,6 @@ export function classifyError(error: unknown): CliErrorInfo {
 			exitCode: error.exitCode,
 		};
 	}
-	const errno = (error as { code?: unknown } | null)?.code;
 	const info = (
 		code: string,
 		exitCode: number,
@@ -119,12 +131,7 @@ export function classifyError(error: unknown): CliErrorInfo {
 	) {
 		return info('AUTH', EXIT.auth, LOGIN_FIX);
 	}
-	if (
-		(typeof errno === 'string' && NETWORK_CODES.has(errno)) ||
-		/fetch failed|network|socket hang up|timed? ?out|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(
-			message,
-		)
-	) {
+	if (isNetworkError(error)) {
 		return info(
 			'NETWORK',
 			EXIT.transient,

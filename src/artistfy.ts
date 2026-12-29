@@ -1,21 +1,14 @@
-import type { Browser, CookieData } from 'puppeteer';
-import { CancellableBrowserLaunch } from './browserLaunch';
-import { DirectDownloader } from './directDownload';
+import { basename } from 'node:path';
 import {
 	engageInFirefox,
+	FIREFOX_UNAVAILABLE,
 	type FirefoxEngagement,
 	firefoxRepostAvailable,
 } from './firefoxRepost';
+import { ApiGateDownloader } from './gateDownloader';
 import { SoundcloudClient } from './soundcloud';
-import { loadSoundcloudCookies } from './soundcloudAuth';
-import {
-	clickSoundcloudAllow,
-	saveSoundcloudLogin,
-	signInToSoundcloud,
-	waitForSoundcloudLogin,
-} from './soundcloudLogin';
-import type { GateConfig, ProgressCallback } from './types';
-import { timeout } from './utils';
+import { soundcloudCookiesForFirefox } from './soundcloudLogin';
+import { CHROME_USER_AGENT, errorMessage, timeout } from './utils';
 
 export interface ArtistfyStep {
 	id: string;
@@ -26,12 +19,8 @@ export interface ArtistfyStep {
 }
 
 export interface ArtistfyGate {
-	track: { id: string; title?: string; permalink?: string | null };
+	track: { id: string; permalink?: string | null };
 	steps: ArtistfyStep[];
-}
-
-export interface ArtistfyStatus {
-	connected: boolean;
 }
 
 /** Artistfy's check of the SoundCloud steps on the connected account. */
@@ -41,7 +30,8 @@ export type ArtistfyCheck =
 export interface ArtistfyApi {
 	gate(slug: string): Promise<ArtistfyGate>;
 	createSession(trackId: string): Promise<string>;
-	status(sessionId: string): Promise<ArtistfyStatus>;
+	/** Whether a SoundCloud account is connected to the session. */
+	isConnected(sessionId: string): Promise<boolean>;
 	/** Marks a link step as opened; Artistfy refuses to confirm it before. */
 	openStep(sessionId: string, stepId: string): Promise<void>;
 	/** Confirms a step; `value` is the address for the email step. */
@@ -54,19 +44,7 @@ export interface ArtistfyApi {
 	downloadLink(sessionId: string): Promise<string>;
 }
 
-export const ARTISTFY_SOUNDCLOUD_STEPS = [
-	'soundcloud_follow',
-	'soundcloud_like',
-	'soundcloud_repost',
-	'soundcloud_comment',
-] as const;
-export type ArtistfySoundcloudStep = (typeof ARTISTFY_SOUNDCLOUD_STEPS)[number];
-
 const ORIGIN = 'https://artistfy.io';
-const HOSTS = new Set(['artistfy.io', 'www.artistfy.io']);
-const USER_AGENT =
-	'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-const OAUTH_TIMEOUT_MS = 120_000;
 /** The gate page checks a fresh comment again after these pauses. */
 const RECHECK_DELAYS_MS = [5_000, 9_000, 15_000];
 /** Artistfy refuses to confirm a link step the instant it was opened. */
@@ -74,26 +52,16 @@ const LINK_DWELL_MS = 3_000;
 /** Wait out Artistfy's check cooldown only when it is this short. */
 const MAX_COOLDOWN_MS = 150_000;
 
-const STEP_NAMES: Record<ArtistfySoundcloudStep, FirefoxEngagement> = {
+const STEP_NAMES = {
 	soundcloud_follow: 'follow',
 	soundcloud_like: 'like',
 	soundcloud_repost: 'repost',
 	soundcloud_comment: 'comment',
-};
-
-/** The gate slug from an `artistfy.io/gate/{slug}` URL. */
-export function gateSlugFromUrl(value: string): string | null {
-	try {
-		const url = new URL(value);
-		if (!HOSTS.has(url.hostname.toLowerCase())) return null;
-		return url.pathname.match(/^\/gate\/([A-Za-z0-9._-]+)\/?$/)?.[1] ?? null;
-	} catch {
-		return null;
-	}
-}
+} satisfies Record<string, FirefoxEngagement>;
+export type ArtistfySoundcloudStep = keyof typeof STEP_NAMES;
 
 function isSoundcloudStep(type: string): type is ArtistfySoundcloudStep {
-	return (ARTISTFY_SOUNDCLOUD_STEPS as readonly string[]).includes(type);
+	return Object.hasOwn(STEP_NAMES, type);
 }
 
 /**
@@ -114,7 +82,7 @@ export async function runArtistfySession(
 			trackUrl: string,
 		) => Promise<void>;
 		wait?: (ms: number) => Promise<unknown>;
-		onStep?: (step: ArtistfyStep | null, action: 'email' | 'link') => void;
+		onStep?: (step: ArtistfyStep, action: 'email' | 'link') => void;
 	},
 ): Promise<string> {
 	const wait = handlers.wait ?? timeout;
@@ -226,7 +194,7 @@ export function createArtistfyApi(signal?: AbortSignal): ArtistfyApi {
 			headers: {
 				Accept: 'application/json',
 				'Content-Type': 'application/json',
-				'User-Agent': USER_AGENT,
+				'User-Agent': CHROME_USER_AGENT,
 			},
 			body: JSON.stringify(payload),
 			redirect: 'error',
@@ -242,15 +210,21 @@ export function createArtistfyApi(signal?: AbortSignal): ArtistfyApi {
 		return { status: response.status, data };
 	};
 	/** Artistfy answers `ok: false` with an `error` text, also on HTTP 200. */
-	const call = async (payload: Record<string, unknown>) => {
+	const ensureOk = (
+		action: string,
+		status: number,
+		data: Record<string, unknown>,
+	) => {
+		if (data.ok === true) return;
+		const reason =
+			typeof data.error === 'string' && data.error
+				? data.error
+				: `HTTP ${status}`;
+		throw new Error(`Artistfy ${action} failed: ${reason}`);
+	};
+	const call = async (payload: { action: string; [key: string]: unknown }) => {
 		const { status, data } = await request(payload);
-		if (data.ok !== true) {
-			const reason =
-				typeof data.error === 'string' && data.error
-					? data.error
-					: `HTTP ${status}`;
-			throw new Error(`Artistfy ${String(payload.action)} failed: ${reason}`);
-		}
+		ensureOk(payload.action, status, data);
 		return data;
 	};
 
@@ -270,9 +244,9 @@ export function createArtistfyApi(signal?: AbortSignal): ArtistfyApi {
 			}
 			return data.session_id;
 		},
-		status: async (sessionId) => {
+		isConnected: async (sessionId) => {
 			const data = await call({ action: 'status', session_id: sessionId });
-			return { connected: data.connected === true };
+			return data.connected === true;
 		},
 		openStep: async (sessionId, stepId) => {
 			await call({ action: 'opened', session_id: sessionId, step_id: stepId });
@@ -286,8 +260,8 @@ export function createArtistfyApi(signal?: AbortSignal): ArtistfyApi {
 			});
 		},
 		checkSoundcloud: async (sessionId) => {
-			const payload = { action: 'verify_all', session_id: sessionId };
-			const { status, data } = await request(payload);
+			const action = 'verify_all';
+			const { status, data } = await request({ action, session_id: sessionId });
 			if (status === 429) {
 				const retryAfterMs = Number(data.retry_after_ms);
 				return {
@@ -297,13 +271,7 @@ export function createArtistfyApi(signal?: AbortSignal): ArtistfyApi {
 							: 120_000,
 				};
 			}
-			if (data.ok !== true) {
-				const reason =
-					typeof data.error === 'string' && data.error
-						? data.error
-						: `HTTP ${status}`;
-				throw new Error(`Artistfy verify_all failed: ${reason}`);
-			}
+			ensureOk(action, status, data);
 			const checks = Array.isArray(data.acties)
 				? (data.acties as Array<{ type?: unknown; ok?: unknown }>)
 				: [];
@@ -324,116 +292,38 @@ export function createArtistfyApi(signal?: AbortSignal): ArtistfyApi {
 	};
 }
 
-function abortableWait(ms: number, signal: AbortSignal): Promise<void> {
-	if (signal.aborted) return Promise.reject(new Error('Download cancelled'));
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(() => {
-			signal.removeEventListener('abort', onAbort);
-			resolve();
-		}, ms);
-		const onAbort = () => {
-			clearTimeout(timer);
-			reject(new Error('Download cancelled'));
-		};
-		signal.addEventListener('abort', onAbort, { once: true });
-	});
-}
-
-export class ArtistfyDownloader {
-	private browser!: Browser;
-	private readonly browserLaunch = new CancellableBrowserLaunch();
-	private readonly abortController = new AbortController();
-	private fileDownloader: DirectDownloader | null = null;
-	private progressCallback: ProgressCallback | null = null;
+export class ArtistfyDownloader extends ApiGateDownloader {
 	private firefoxRun: Promise<void> | null = null;
-	private _usedSoundcloudAccount = false;
 
-	constructor(private readonly config: GateConfig) {}
-
-	/** False for gates without SoundCloud steps. */
-	get usedSoundcloudAccount(): boolean {
-		return this._usedSoundcloudAccount;
-	}
-
-	setProgressCallback(callback: ProgressCallback): void {
-		this.progressCallback = callback;
-	}
-
-	private emitProgress(
-		stage: Parameters<ProgressCallback>[0],
-		message: string,
-		percent: number,
-		extra?: Parameters<ProgressCallback>[3],
-	): void {
-		this.progressCallback?.(stage, message, percent, extra);
-	}
-
-	private throwIfCancelled(): void {
-		if (this.abortController.signal.aborted) {
-			throw new Error('Download cancelled');
-		}
-	}
-
-	private wait(ms: number): Promise<void> {
-		return abortableWait(ms, this.abortController.signal);
-	}
-
-	async initialize() {
-		this.browser = await this.browserLaunch.launchConfigured(this.config);
-		const soundCloudCookies = await loadSoundcloudCookies();
-		await this.browser.defaultBrowserContext().setCookie(...soundCloudCookies);
-	}
-
-	/** `signInCookies`: a session from `soundcloudSessionFromFirefox`. */
-	async prepareLogins(signInCookies?: CookieData[]) {
-		await signInToSoundcloud(this.browser, { signInCookies });
-	}
-
-	async close() {
-		this.abortController.abort();
+	override async close(): Promise<void> {
+		await super.close();
 		// Firefox stops at its next step; wait until it has closed.
 		await this.firefoxRun?.catch(() => {});
-		await this.fileDownloader?.close();
-		await this.browserLaunch.close();
 	}
 
 	async downloadAudio(url: string): Promise<string | null> {
-		const slug = gateSlugFromUrl(url);
-		if (!slug) throw new Error(`Not an Artistfy gate URL: ${url}`);
 		console.log('Opening Artistfy gate...');
 		this.emitProgress('handling_gates', 'Opening Artistfy gate...', 25);
 
-		const api = createArtistfyApi(this.abortController.signal);
-		const link = await runArtistfySession(api, slug, {
+		const api = createArtistfyApi(this.signal);
+		const link = await runArtistfySession(api, basename(url), {
 			email: this.config.email,
 			comment: this.config.comment,
 			connectSoundcloud: (sessionId) => this.connectSoundcloud(api, sessionId),
 			engage: (missing, trackUrl) => this.engage(missing, trackUrl),
 			wait: (ms) => this.wait(ms),
 			onStep: (step, action) => {
-				const name = step?.label || step?.type || action;
+				const name = step.label || step.type;
 				console.log(`Artistfy: completing ${name}`);
 				this.emitProgress(
 					'handling_gates',
 					action === 'email' ? 'Submitting email...' : `Completing ${name}...`,
 					40,
-					{ currentGate: action === 'email' ? 'email' : step?.type },
+					{ currentGate: action === 'email' ? 'email' : step.type },
 				);
 			},
 		});
-		this.throwIfCancelled();
-
-		const direct = new DirectDownloader();
-		this.fileDownloader = direct;
-		// Cleanup only for gates that used the SoundCloud account.
-		const usedSoundcloud = this._usedSoundcloudAccount;
-		direct.setProgressCallback((stage, message, percent, extra) =>
-			this.emitProgress(stage, message, percent, {
-				...extra,
-				browserless: !usedSoundcloud,
-			}),
-		);
-		return direct.downloadAudio(link);
+		return this.downloadFile(link);
 	}
 
 	/**
@@ -441,63 +331,14 @@ export class ArtistfyDownloader {
 	 * login to the session server-side, then waits until Artistfy reports it.
 	 */
 	private async connectSoundcloud(api: ArtistfyApi, sessionId: string) {
-		this._usedSoundcloudAccount = true;
-		const browserActive = this.config.browserMode === 'headed';
-		this.emitProgress('handling_gates', 'Connecting SoundCloud...', 50, {
-			currentGate: 'soundcloud',
-			browserActive,
-		});
-		const page = await this.browser.newPage();
-		try {
-			await page.setViewport({ width: 1920, height: 1080 });
-			await page.goto(
-				`${ORIGIN}/api/gate-oauth.php?do=connect&session_id=${encodeURIComponent(sessionId)}&provider=soundcloud`,
-				{ waitUntil: 'domcontentloaded', timeout: 60_000 },
-			);
-
-			let deadline = Date.now() + OAUTH_TIMEOUT_MS;
-			let lastAllowAt = 0;
-			while (Date.now() < deadline) {
-				this.throwIfCancelled();
-				if ((await api.status(sessionId)).connected) {
-					await saveSoundcloudLogin(this.browser.defaultBrowserContext());
-					console.log('Artistfy: SoundCloud connected.');
-					return;
-				}
-				const loggedIn = await waitForSoundcloudLogin(page, {
-					interactive: browserActive,
-					onWaiting: () =>
-						this.emitProgress(
-							'handling_gates',
-							'Log in to SoundCloud in the browser to continue...',
-							50,
-							{
-								currentGate: 'soundcloud',
-								browserActive: true,
-								requiresAttention: true,
-							},
-						),
-				});
-				if (loggedIn) {
-					deadline = Date.now() + OAUTH_TIMEOUT_MS;
-					continue;
-				}
-				// Retry Allow only when the form is still up a while later.
-				if (
-					Date.now() - lastAllowAt > 4_000 &&
-					(await clickSoundcloudAllow(page))
-				) {
-					console.log('Artistfy: clicked SoundCloud Allow');
-					lastAllowAt = Date.now();
-				}
-				await this.wait(1_000);
-			}
-			throw new Error(
-				'Timed out waiting for Artistfy to confirm the SoundCloud login.',
-			);
-		} finally {
-			await page.close().catch(() => {});
-		}
+		await this.startBrowser('SoundCloud');
+		await this.withPage(
+			`${ORIGIN}/api/gate-oauth.php?do=connect&session_id=${encodeURIComponent(sessionId)}&provider=soundcloud`,
+			() =>
+				this.approveSoundcloudOauth('Artistfy', () =>
+					api.isConnected(sessionId),
+				),
+		);
 	}
 
 	/**
@@ -512,8 +353,8 @@ export class ArtistfyDownloader {
 		const left: ArtistfySoundcloudStep[] = [];
 		let apiError: string | null = null;
 		for (const type of missing) {
-			this.throwIfCancelled();
-			// One refusal means the rest would be refused too.
+			this.signal.throwIfAborted();
+			// One failure means the rest would most likely fail too.
 			if (apiError) {
 				left.push(type);
 				continue;
@@ -538,7 +379,7 @@ export class ArtistfyDownloader {
 					console.log('Artistfy: the track already has a comment.');
 				} else {
 					// The lookup above may have outlasted a cancel.
-					this.throwIfCancelled();
+					this.signal.throwIfAborted();
 					await soundcloud.commentOnTrack(
 						track.id,
 						comment,
@@ -546,8 +387,11 @@ export class ArtistfyDownloader {
 					);
 				}
 			} catch (error) {
-				apiError = error instanceof Error ? error.message : String(error);
-				console.warn(`Artistfy: the SoundCloud API refused the ${name}.`);
+				this.signal.throwIfAborted();
+				apiError = errorMessage(error);
+				console.warn(
+					`Artistfy: the ${name} over the SoundCloud API failed: ${apiError}`,
+				);
 				left.push(type);
 			}
 		}
@@ -557,26 +401,19 @@ export class ArtistfyDownloader {
 		const firefox = firefoxRepostAvailable();
 		if (!firefox) {
 			throw new Error(
-				`Artistfy needs a SoundCloud ${names.join(', ')}: ${apiError} Plain Firefox usually gets through, but it is not available here: it needs Windows, or Linux with AT-SPI and an X11 session or Xvfb.`,
+				`Artistfy needs a SoundCloud ${names.join(', ')}: ${apiError} ${FIREFOX_UNAVAILABLE}`,
 			);
 		}
-		this.throwIfCancelled();
+		this.signal.throwIfAborted();
 		this.emitProgress(
 			'handling_gates',
 			`SoundCloud: ${names.join(', ')} in Firefox...`,
 			65,
 			{ currentGate: 'soundcloud', browserActive: true },
 		);
-		// SoundCloud's session from the gate browser; DataDome's cookie belongs to it.
-		const cookies = (
-			await this.browser.defaultBrowserContext().cookies()
-		).filter(
-			(cookie) =>
-				/(^|\.)soundcloud\.com$/i.test(cookie.domain.replace(/^\./, '')) &&
-				cookie.name !== 'datadome',
-		);
+		const cookies = await soundcloudCookiesForFirefox(this.browser);
 		// close() only waits for a Firefox run that has started.
-		this.throwIfCancelled();
+		this.signal.throwIfAborted();
 		const checks: Record<FirefoxEngagement, () => Promise<boolean>> = {
 			follow: () => soundcloud.isFollowing(track.user.id),
 			like: () => soundcloud.isTrackLiked(track.id),
@@ -588,11 +425,11 @@ export class ArtistfyDownloader {
 				comment,
 				isDone: (action) => checks[action](),
 				log: (line) => console.log(`Artistfy: ${line}`),
-				signal: this.abortController.signal,
+				signal: this.signal,
 			});
 			await this.firefoxRun;
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorMessage(error);
 			throw new Error(
 				`Artistfy needs a SoundCloud ${names.join(', ')}: ${message}`,
 			);

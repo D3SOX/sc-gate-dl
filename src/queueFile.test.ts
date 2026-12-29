@@ -2,10 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GateFollows } from './gateFollows';
 import { jobStore } from './jobStore';
 import { QueueFile, type RestoredQueue } from './queueFile';
-import type { Job, JobStage } from './types';
+import type { GateFollows, Job, JobStage } from './types';
 
 let dir: string;
 let path: string;

@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser, Page } from 'puppeteer';
-import { launchAppBrowser } from './browserLaunch';
+import { describe, expect, test } from 'bun:test';
+import type { Page } from 'puppeteer-core';
 import { DroploudDownloader } from './droploud';
-import Selectors from './selectors';
+import * as Selectors from './selectors';
+import { servePage, useTestBrowser } from './testBrowser';
 
 // Replays the redesigned (v2 "dltg") gate markup and its fading step stage
 // without submitting data to Droploud or performing social actions. Popups
@@ -233,31 +233,12 @@ const fixture = (
 </script>`;
 
 describe('Droploud redesigned gate', () => {
-	let browser: Browser;
-	beforeAll(async () => {
-		browser = await launchAppBrowser({ headless: true, humanize: false });
-	}, 30_000);
-	afterAll(async () => {
-		await browser?.close();
-	});
+	const browser = useTestBrowser();
 
-	async function runGate(
-		steps: string[],
-		rejectEmail = false,
-		soundcloudBlocks = false,
-	) {
-		const context = await browser.createBrowserContext();
+	async function runGate(steps: string[], rejectEmail = false) {
+		const context = await browser().createBrowserContext();
 		const page = await context.newPage();
-		await page.setRequestInterception(true);
-		page.on('request', (request) => {
-			void request
-				.respond({
-					status: 200,
-					contentType: 'text/html',
-					body: fixture(steps, rejectEmail),
-				})
-				.catch(() => {});
-		});
+		await servePage(page, fixture(steps, rejectEmail));
 		const downloader = new DroploudDownloader({
 			browserMode: 'headless',
 			email: 'listener@example.com',
@@ -275,15 +256,9 @@ describe('Droploud redesigned gate', () => {
 				oauthUrls.push(oauthPage.url());
 				await oauthPage.close();
 			},
-			performSoundcloudManualActions: async (
-				popup: Page,
-				actions: { repost: boolean },
-			) => {
-				if (actions.repost) reposted.push(popup.url());
-				// SoundCloud's anti-bot swaps the track for its block page.
-				if (soundcloudBlocks) {
-					await popup.setContent('<h1>You have been blocked</h1>');
-				}
+			soundcloudTrackUrl: async (popup: Page) => popup.url(),
+			repostOverApi: async (trackUrl: string) => {
+				reposted.push(trackUrl);
 			},
 			handleDownload: async (gate: Page) => {
 				await gate.evaluate((selector) => {
@@ -355,17 +330,8 @@ describe('Droploud redesigned gate', () => {
 		);
 	}, 30_000);
 
-	test('fails fast when SoundCloud blocks the repost', async () => {
-		const started = Date.now();
-		await expect(
-			runGate(['soundcloud', 'connected', 'repost'], false, true),
-		).rejects.toThrow('SoundCloud blocked this browser or network');
-		// No minutes-long wait for a repost Droploud can never see.
-		expect(Date.now() - started).toBeLessThan(20_000);
-	}, 30_000);
-
 	test('reports the download limit instead of waiting for a download', async () => {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const page = await context.newPage();
 		await page.setRequestInterception(true);
 		page.on('request', (request) => {
@@ -395,92 +361,6 @@ describe('Droploud redesigned gate', () => {
 				'Droploud refused the download: Daily download limit reached for this track. Try again tomorrow.',
 			);
 			expect(Date.now() - started).toBeLessThan(10_000);
-		} finally {
-			await page.close();
-			await context.close();
-		}
-	}, 30_000);
-});
-
-// Logged-in SoundCloud renders the track UI in a same-origin "webi" iframe
-// (markup as seen live); the top document only has the header and player.
-const soundcloudTop = (blocked = false) => `
-<header><a href="/you/library">Library</a></header>
-<iframe class="webiIframe webiIframeV2Layout playerVisible" id="__WEBI_IFRAME_PRELOADED__" title="SoundCloud"
-  src="https://soundcloud.com/n/artist/track?crossfade=true&v2_layout=true&embedded=crossfade${blocked ? '&blocked=1' : ''}"></iframe>
-<div class="playControls"><button aria-label="Like">Like</button></div>`;
-const soundcloudWebi = `
-<div class="MuiBox-root" title="Repost"><button class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium" aria-label="Repost"><svg></svg></button></div>
-<a aria-label="See all reposts" class="MuiLink-root">341<span>Reposts</span></a>
-<script>
-  const button = document.querySelector('button[aria-label="Repost"]');
-  button.onclick = () => {
-    document.body.dataset.reposted = 'true';
-    button.setAttribute('aria-label', 'Unpost / Edit repost');
-    button.parentElement.title = 'Unpost / Edit repost';
-  };
-</script>`;
-
-describe('Droploud SoundCloud track page', () => {
-	let browser: Browser;
-	beforeAll(async () => {
-		browser = await launchAppBrowser({ headless: true, humanize: false });
-	}, 30_000);
-	afterAll(async () => {
-		await browser?.close();
-	});
-
-	async function openTrack(blocked = false) {
-		const context = await browser.createBrowserContext();
-		const page = await context.newPage();
-		await page.setRequestInterception(true);
-		page.on('request', (request) => {
-			const url = new URL(request.url());
-			const body = url.pathname.startsWith('/n/')
-				? url.searchParams.has('blocked')
-					? '<h1>You have been blocked</h1><p>We detected unusual activity from your device or network.</p>'
-					: soundcloudWebi
-				: soundcloudTop(blocked);
-			void request
-				.respond({ status: 200, contentType: 'text/html', body })
-				.catch(() => {});
-		});
-		await page.goto('https://soundcloud.com/artist/track', {
-			waitUntil: 'networkidle0',
-		});
-		const downloader = new DroploudDownloader({
-			browserMode: 'headless',
-			comment: '',
-		}) as unknown as {
-			tryClickRepostButton: (page: Page) => Promise<string>;
-			pageLooksReposted: (page: Page) => Promise<boolean>;
-			soundcloudBlocked: (page: Page) => Promise<boolean>;
-		};
-		return { context, page, downloader };
-	}
-
-	test('finds and clicks Repost inside the webi iframe', async () => {
-		const { context, page, downloader } = await openTrack();
-		try {
-			expect(await downloader.soundcloudBlocked(page)).toBeFalse();
-			expect(await downloader.pageLooksReposted(page)).toBeFalse();
-			expect(await downloader.tryClickRepostButton(page)).toBe('clicked');
-			const frame = page.frames().find((f) => f.url().includes('/n/'));
-			expect(await frame?.evaluate(() => document.body.dataset.reposted)).toBe(
-				'true',
-			);
-			expect(await downloader.pageLooksReposted(page)).toBeTrue();
-			expect(await downloader.tryClickRepostButton(page)).toBe('already');
-		} finally {
-			await page.close();
-			await context.close();
-		}
-	}, 30_000);
-
-	test('recognizes the anti-bot block page inside the iframe', async () => {
-		const { context, page, downloader } = await openTrack(true);
-		try {
-			expect(await downloader.soundcloudBlocked(page)).toBeTrue();
 		} finally {
 			await page.close();
 			await context.close();

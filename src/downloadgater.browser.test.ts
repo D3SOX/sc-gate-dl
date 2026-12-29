@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser, Page } from 'puppeteer';
-import { launchAppBrowser } from './browserLaunch';
+import { describe, expect, test } from 'bun:test';
+import type { Page } from 'puppeteer-core';
 import { DownloadgaterDownloader } from './downloadgater';
+import { useTestBrowser } from './testBrowser';
 
 // Replays GatePage's step markup (captured from live gates) and its
 // sessionStorage progress without contacting DownloadGater, Spotify or YouTube.
@@ -99,8 +99,8 @@ const fixture = (steps: string[], rejectEmail: boolean) => `
       const open = root.querySelector('[data-gate-key]');
       const confirm = root.querySelector('.gate-confirm-action');
       open.onclick = () => {
-        // The real target is the channel; the hash keeps the popup offline.
-        window.open('about:blank#youtube.com/@fixture', '_blank', 'noopener,noreferrer');
+        // Artists can link any host here; the hash keeps the popup offline.
+        window.open('about:blank#linktr.ee/fixture', '_blank', 'noopener,noreferrer');
         confirm.disabled = false;
       };
       confirm.onclick = () => complete('youtube');
@@ -154,13 +154,7 @@ const LIVE_PANES = {
 };
 
 describe('DownloadGater gate steps', () => {
-	let browser: Browser;
-	beforeAll(async () => {
-		browser = await launchAppBrowser({ headless: true, humanize: false });
-	}, 30_000);
-	afterAll(async () => {
-		await browser?.close();
-	});
+	const browser = useTestBrowser();
 
 	async function runGate(
 		steps: string[],
@@ -171,7 +165,7 @@ describe('DownloadGater gate steps', () => {
 			spotifyCallback = '/g/fixture?spotify_unlock=fixture-token',
 		} = {},
 	) {
-		const context = await browser.createBrowserContext();
+		const context = await browser().createBrowserContext();
 		const page = await context.newPage();
 		const requests: string[] = [];
 		await page.setRequestInterception(true);
@@ -238,7 +232,7 @@ describe('DownloadGater gate steps', () => {
 	}
 
 	test('classifies the live step markup', async () => {
-		const page = await browser.newPage();
+		const page = await browser().newPage();
 		const downloader = new DownloadgaterDownloader({
 			browserMode: 'headless',
 			comment: '',

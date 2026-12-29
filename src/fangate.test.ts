@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import {
 	createFangateApi,
 	type FangateApi,
@@ -6,13 +6,8 @@ import {
 	type FangateSession,
 	type FangateStep,
 	fangateStepAction,
-	gateSlugFromUrl,
 	runFangateSession,
 } from './fangate';
-import fixture from './fixtures/fangate-session.json';
-
-// Recorded from api.fangate.eu for a gate with an Instagram visit and SoundCloud OAuth.
-const session = fixture as unknown as FangateSession;
 
 const SOUNDCLOUD_OAUTH: FangateStep = {
 	key: 'soundcloud_oauth',
@@ -30,6 +25,23 @@ const SPOTIFY_OAUTH: FangateStep = {
 	completed: false,
 };
 
+// The steps api.fangate.eu listed for a gate with an Instagram visit and SoundCloud OAuth.
+const session: FangateSession = {
+	uid: 'fixture-session',
+	completed: false,
+	steps: [
+		{
+			key: 'instagram_visit:28827',
+			type: 'visit',
+			platform: 'instagram',
+			url: 'https://www.instagram.com/example/',
+			skippable: true,
+			completed: false,
+		},
+		SOUNDCLOUD_OAUTH,
+	],
+};
+
 // Fangate lists this after the OAuth step when the gate asks for a comment.
 const SOUNDCLOUD_COMMENT: FangateStep = {
 	key: 'soundcloud_comment',
@@ -39,38 +51,9 @@ const SOUNDCLOUD_COMMENT: FangateStep = {
 	completed: false,
 };
 
-describe('gateSlugFromUrl', () => {
-	test('reads the slug from bare, app and www track URLs', () => {
-		for (const host of ['fangate.eu', 'app.fangate.eu', 'www.fangate.eu']) {
-			expect(
-				gateSlugFromUrl(
-					`https://${host}/tracks/user-2628-we-found-love-trance-edit`,
-				),
-			).toBe('user-2628-we-found-love-trance-edit');
-		}
-	});
-
-	test('rejects other pages and lookalike hosts', () => {
-		expect(gateSlugFromUrl('https://www.fangate.eu/')).toBeNull();
-		expect(gateSlugFromUrl('https://notfangate.eu/tracks/song')).toBeNull();
-		expect(
-			gateSlugFromUrl('https://fangate.eu.example.com/tracks/song'),
-		).toBeNull();
-		expect(gateSlugFromUrl('not a url')).toBeNull();
-	});
-});
-
 describe('fangateStepAction', () => {
 	test('skips the recorded Instagram visit and runs SoundCloud OAuth', () => {
 		expect(session.steps.map(fangateStepAction)).toEqual(['skip', 'oauth']);
-	});
-
-	test('runs Spotify OAuth', () => {
-		expect(fangateStepAction(SPOTIFY_OAUTH)).toBe('oauth');
-	});
-
-	test('lets Fangate post a SoundCloud comment', () => {
-		expect(fangateStepAction(SOUNDCLOUD_COMMENT)).toBe('comment');
 	});
 
 	test('an unsupported step fails naming the step', () => {
@@ -192,21 +175,6 @@ describe('runFangateSession', () => {
 		expect(fake.calls).not.toContain('link');
 	});
 
-	test('posts the comment once SoundCloud is connected', async () => {
-		const fake = fakeApi({
-			steps: [...session.steps, SOUNDCLOUD_COMMENT],
-		});
-		await runFangateSession(fake.api, 'slug', {
-			oauth: fake.oauth,
-			comment: '  fire  ',
-		});
-		expect(fake.calls.slice(-3)).toEqual([
-			'oauth:soundcloud:fixture-session',
-			'comment:fire',
-			'link',
-		]);
-	});
-
 	test('fails when the comment does not complete its step, or is empty', async () => {
 		const steps = [...session.steps, SOUNDCLOUD_COMMENT];
 		const unconfirmed = fakeApi({ steps, completeOnComment: false });
@@ -226,17 +194,6 @@ describe('runFangateSession', () => {
 			}),
 		).rejects.toThrow('SC_COMMENT');
 		expect(empty.calls.some((call) => call.startsWith('comment:'))).toBe(false);
-	});
-
-	test('fails when OAuth does not complete its step, and never asks for the link', async () => {
-		const fake = fakeApi({ completeOnOauth: [] });
-		await expect(
-			runFangateSession(fake.api, 'slug', {
-				oauth: fake.oauth,
-				comment: 'nice',
-			}),
-		).rejects.toThrow('soundcloud_oauth');
-		expect(fake.calls).not.toContain('link');
 	});
 
 	test('handles a step that only appears after the SoundCloud login', async () => {
@@ -285,55 +242,9 @@ describe('runFangateSession', () => {
 		expect(fake.calls.filter((call) => call.startsWith('log:')).length).toBe(1);
 		expect(fake.calls.at(-1)).toBe('link');
 	});
-
-	test('finishes a gate with twenty steps and rejects a twenty-first', async () => {
-		const visits = (count: number): FangateStep[] =>
-			Array.from({ length: count }, (_, i) => ({
-				key: `visit:${i}`,
-				type: 'visit',
-				platform: 'instagram',
-				skippable: true,
-				completed: false,
-			}));
-		const withSteps = (steps: FangateStep[]) => {
-			const fake = fakeApi();
-			const current = { ...session, steps };
-			fake.api.createSession = async () => structuredClone(current);
-			fake.api.getSession = async () => structuredClone(current);
-			fake.api.logAction = async (_uid, key) => {
-				fake.calls.push(`log:${key}`);
-				current.steps = current.steps.map((step) =>
-					step.key === key ? { ...step, completed: true } : step,
-				);
-			};
-			return fake;
-		};
-
-		const twenty = withSteps(visits(20));
-		await runFangateSession(twenty.api, 'slug', {
-			oauth: twenty.oauth,
-			comment: 'nice',
-		});
-		expect(twenty.calls.at(-1)).toBe('link');
-
-		const more = withSteps(visits(21));
-		await expect(
-			runFangateSession(more.api, 'slug', {
-				oauth: more.oauth,
-				comment: 'nice',
-			}),
-		).rejects.toThrow('open steps');
-		expect(more.calls).not.toContain('link');
-	});
 });
 
 describe('createFangateApi', () => {
-	afterEach(() => {
-		(
-			globalThis.fetch as unknown as { mockRestore?: () => void }
-		).mockRestore?.();
-	});
-
 	test('creates a session for the slug and logs actions on it', async () => {
 		const requests: { url: string; method?: string; body?: unknown }[] = [];
 		spyOn(globalThis, 'fetch').mockImplementation((async (

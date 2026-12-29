@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { AccessibleNode } from './atspi';
+import { firefoxProxyPrefs } from './firefoxLogin';
 import {
 	findCaptcha,
 	findPageRetryButton,
 	findRepostButton,
 	findRepostDialogClose,
 	findTrackControl,
-	firefoxProxyPrefs,
 	scrollToward,
 } from './firefoxRepost';
 import { roleName } from './windowsDesktop';
@@ -39,7 +39,7 @@ const challenge = [
 describe('findRepostButton', () => {
 	test('finds the Repost button', () => {
 		expect(findRepostButton(trackButtons)).toEqual({
-			state: 'repost',
+			state: 'todo',
 			at: { x: 784, y: 535 },
 		});
 	});
@@ -50,7 +50,7 @@ describe('findRepostButton', () => {
 				node('section', 'Unpost / Edit repost', [764, 515, 40, 40]),
 				node('button', 'Unpost / Edit repost', [764, 515, 40, 40]),
 			]),
-		).toEqual({ state: 'reposted' });
+		).toEqual({ state: 'done' });
 	});
 
 	test('sees the caption dialog that hides the page after a repost', () => {
@@ -63,7 +63,7 @@ describe('findRepostButton', () => {
 				),
 				node('button', 'Delete repost', [938, 736, 118, 40]),
 			]),
-		).toEqual({ state: 'reposted' });
+		).toEqual({ state: 'done' });
 	});
 
 	test('ignores hidden buttons and a page still loading', () => {
@@ -90,7 +90,6 @@ test('findRepostDialogClose picks the caption dialog, not other Close buttons', 
 describe('findCaptcha', () => {
 	test('finds the slider handle and drags it onto the target box', () => {
 		expect(findCaptcha([...trackButtons, ...challenge])).toEqual({
-			doc: 3,
 			slider: { from: { x: 611.5, y: 463 }, to: { x: 834.5, y: 463 } },
 		});
 	});
@@ -101,7 +100,7 @@ describe('findCaptcha', () => {
 				node('button', 'Reload the verification', [814, 342, 45, 30], 3),
 				node('button', 'RETRY', [583, 415, 274, 40], 3),
 			]),
-		).toEqual({ doc: 3, retry: { x: 720, y: 435 } });
+		).toEqual({ retry: { x: 720, y: 435 } });
 	});
 
 	test('is null without a challenge', () => {

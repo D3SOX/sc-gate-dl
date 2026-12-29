@@ -23,12 +23,11 @@ import {
 import { resolveGateIdentityEnv, setEnvValues } from './envFile';
 import { FeedSignInError, parseFeedQuery, readFeed } from './feed';
 import { findFirefox, firefoxDisabled } from './firefoxLogin';
-import { addGateFollows, type GateFollows } from './gateFollows';
+import { addGateFollows } from './gateFollows';
 import { isUnlockGate } from './gateProviders';
 import {
 	checkSoundcloudLogin,
 	checkSpotifyCookies,
-	type LoginProvider,
 	runGuidedLogin,
 } from './guidedLogin';
 import { HypedditDownloader } from './hypeddit';
@@ -86,10 +85,12 @@ import {
 } from './trackStream';
 import {
 	type BrowserMode,
+	type GateFollows,
 	isBrowserMode,
 	isJobDestination,
 	isOutputFormat,
 	type Job,
+	type LoginProvider,
 	type Metadata,
 	OUTPUT_FORMATS,
 	type OutputFormat,
@@ -608,7 +609,7 @@ async function recordGateFollows(
 	const after = before ? await readFollowings() : null;
 	gateFollowsOfJob.set(
 		jobId,
-		addGateFollows(gateFollowsOfJob.get(jobId), before, after),
+		addGateFollows(gateFollowsOfJob.get(jobId) ?? null, before, after),
 	);
 	jobStore.update(jobId, { openGate: null });
 }
@@ -1567,7 +1568,7 @@ const server = Bun.serve({
 				// A big account takes longer than idleTimeout to clean up.
 				server.timeout(req, 0);
 				try {
-					const result = await getSoundcloudClient().cleanup(false);
+					const result = await getSoundcloudClient().cleanup();
 					if (!result) {
 						return jsonResponse({
 							success: false,

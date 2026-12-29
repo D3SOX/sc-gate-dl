@@ -1,9 +1,13 @@
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
-import { reserveDownloadFilename } from './downloadRename';
+import { mkdir, readdir, rm } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
+import { renameToFreeDownloadName } from './downloadRename';
 import { envSoundcloudAccessToken } from './soundcloudAuth';
+import { titleMatchScore } from './titleMatch';
 import type { BandcampAlbumTrackChoice, ProgressCallback } from './types';
 import {
+	errorMessage,
 	isBandcampAlbumUrl,
 	isBandcampUrl,
 	isSoundcloudUrl,
@@ -11,37 +15,29 @@ import {
 } from './utils';
 
 export type YtDlpDownloadOptions = {
-	/** Prefer this title when the URL is a Bandcamp album (or multi-entry). */
+	/** Names the track to download from a Bandcamp album. */
 	matchTitle?: string;
 	/**
-	 * Called when auto title-match fails (or no title was given).
+	 * Called unless exactly one album track matches the title.
 	 * Return a track URL from `error.tracks` to continue; throw/reject to abort.
 	 */
 	onAlbumMatchFailed?: (error: BandcampAlbumMatchError) => Promise<string>;
 };
 
 const DOWNLOADS_DIR = './downloads';
-const YTDLP_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
-const YTDLP_METADATA_TIMEOUT_MS = 60_000;
-const ALBUM_MATCH_THRESHOLD = 0.5;
+/** How long yt-dlp may go without a line of output; a download reports twice a second. */
+const YTDLP_DOWNLOAD_IDLE_MS = 5 * 60_000;
+const YTDLP_METADATA_IDLE_MS = 60_000;
 const PROGRESS_PREFIX = 'SC_GATE_DL_PROGRESS:';
+/** Unfinished files, and extra files a user's yt-dlp config may ask for. */
+const NOT_THE_DOWNLOAD_RE =
+	/\.(?:part|ytdl|tmp|json|description|jpe?g|png|webp|gif|avif|vtt|srt|ass|lrc|ttml|srv\d|url|webloc|desktop)$/i;
 
-async function deleteTemporaryFile(path: string): Promise<void> {
-	try {
-		await Bun.file(path).delete();
-	} catch (error) {
-		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-			return;
-		}
-		throw error;
-	}
-}
 // Work around Bandcamp's client challenge, which also blocks newer Chrome
 // targets (chrome-152): https://github.com/yt-dlp/yt-dlp/issues/17618
 const BANDCAMP_IMPERSONATION_ARGS = ['--impersonate', 'firefox'];
 
 type FlatEntry = {
-	id?: string;
 	title?: string;
 	url?: string;
 	webpage_url?: string;
@@ -52,36 +48,6 @@ export type YtDlpProgress = {
 	totalBytes?: number;
 	percent: number;
 };
-
-export async function readProcessLines(
-	stdout: ReadableStream<Uint8Array>,
-	onLine?: (line: string) => boolean,
-): Promise<string[]> {
-	const reader = stdout.getReader();
-	const decoder = new TextDecoder();
-	const outputLines: string[] = [];
-	let buffered = '';
-
-	const handleLine = (line: string) => {
-		if (!onLine || onLine(line)) outputLines.push(line);
-	};
-
-	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			buffered += decoder.decode(value, { stream: true });
-			const lines = buffered.split(/\r?\n/);
-			buffered = lines.pop() ?? '';
-			for (const line of lines) handleLine(line);
-		}
-		buffered += decoder.decode();
-		if (buffered) handleLine(buffered);
-		return outputLines;
-	} finally {
-		reader.releaseLock();
-	}
-}
 
 function parseProgressNumber(value: string | undefined): number | undefined {
 	if (!value || value === 'NA') return undefined;
@@ -128,37 +94,54 @@ export function parseYtDlpProgressLine(line: string): YtDlpProgress | null {
 	};
 }
 
-/** Thrown when a Bandcamp album cannot be auto-matched to a single track. */
+/** Thrown when the title does not name exactly one track of a Bandcamp album. */
 export class BandcampAlbumMatchError extends Error {
-	readonly albumUrl: string;
-	readonly matchTitle: string | undefined;
-	readonly tracks: BandcampAlbumTrackChoice[];
+	override name = 'BandcampAlbumMatchError';
 
 	constructor(
 		message: string,
-		albumUrl: string,
-		matchTitle: string | undefined,
-		tracks: BandcampAlbumTrackChoice[],
+		readonly matchTitle: string | undefined,
+		readonly tracks: BandcampAlbumTrackChoice[],
 	) {
 		super(message);
-		this.name = 'BandcampAlbumMatchError';
-		this.albumUrl = albumUrl;
-		this.matchTitle = matchTitle;
-		this.tracks = tracks;
 	}
 }
 
-/**
- * yt-dlp prints file paths in the console's code page on Windows, which
- * mangles titles outside it; UTF-8 keeps them readable here.
- */
-export function ytDlpEnv(
-	env: Record<string, string | undefined> = process.env,
-): Record<string, string | undefined> {
-	return { ...env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+/** The URL of the album track to download. */
+export async function pickAlbumTrack(
+	tracks: BandcampAlbumTrackChoice[],
+	{ matchTitle, onAlbumMatchFailed }: YtDlpDownloadOptions,
+): Promise<string> {
+	const scores = tracks.map(({ title }) =>
+		titleMatchScore(title, matchTitle ?? ''),
+	);
+	const best = Math.max(1, ...scores);
+	const matches = tracks.filter((_, index) => scores[index] === best);
+	const [match] = matches;
+	if (match && matches.length === 1) {
+		console.log(`Bandcamp album: matched “${match.title}” → ${match.url}`);
+		return match.url;
+	}
+
+	const titles = (match ? matches : tracks).map(({ title }) => title);
+	const problem = !matchTitle
+		? 'The Bandcamp album has several tracks and there is no title to match'
+		: match
+			? `Several tracks of the Bandcamp album match “${matchTitle}”`
+			: `No track of the Bandcamp album is clearly “${matchTitle}”`;
+	const error = new BandcampAlbumMatchError(
+		`${problem}: ${titles.join(', ')}`,
+		matchTitle,
+		tracks,
+	);
+	if (!onAlbumMatchFailed) throw error;
+	const selected = await onAlbumMatchFailed(error);
+	if (!tracks.some(({ url }) => url === selected))
+		throw new Error('Choose a track from the offered Bandcamp album.');
+	return selected;
 }
 
-export async function getYtDlpBin(): Promise<string> {
+function getYtDlpBin(): string {
 	const ytDlpBin = Bun.which('yt-dlp');
 	if (!ytDlpBin) {
 		throw new Error(
@@ -185,10 +168,8 @@ export async function canAccessSoundcloudOriginalDownload(
 	if (!cookiesPath) return false;
 
 	try {
-		const ytDlpBin = await getYtDlpBin();
-		const subprocess = Bun.spawn(
+		await new YtDlpDownloader('SoundCloud').runYtDlp(
 			[
-				ytDlpBin,
 				'--simulate',
 				'--no-playlist',
 				'--no-warnings',
@@ -196,73 +177,19 @@ export async function canAccessSoundcloudOriginalDownload(
 				cookiesPath,
 				'-f',
 				'download',
-				'--print',
-				'%(format_id)s',
 				url,
 			],
-			{
-				stdin: 'ignore',
-				stdout: 'pipe',
-				stderr: 'pipe',
-				timeout: YTDLP_METADATA_TIMEOUT_MS,
-				killSignal: 'SIGTERM',
-				env: ytDlpEnv(),
-			},
+			YTDLP_METADATA_IDLE_MS,
 		);
-		const [stdout, stderr, exitCode] = await Promise.all([
-			new Response(subprocess.stdout).text(),
-			new Response(subprocess.stderr).text(),
-			subprocess.exited,
-		]);
-		const available =
-			exitCode === 0 &&
-			stdout
-				.split(/\r?\n/)
-				.map((line) => line.trim())
-				.includes('download');
-		if (!available) {
-			console.warn(
-				`SoundCloud original download preflight failed${stderr.trim() ? `: ${stderr.trim().slice(-500)}` : ''}`,
-			);
-		}
-		return available;
+		return true;
 	} catch (error) {
 		console.warn(
-			`SoundCloud original download preflight failed: ${error instanceof Error ? error.message : String(error)}`,
+			`SoundCloud original download preflight failed: ${errorMessage(error)}`,
 		);
 		return false;
 	} finally {
-		await deleteTemporaryFile(cookiesPath);
+		await rm(cookiesPath, { force: true });
 	}
-}
-
-/** Strip (Clip)/(Preview)/brackets and normalize for fuzzy title compare. */
-export function normalizeTrackTitle(title: string): string {
-	return title
-		.toLowerCase()
-		.replace(/\(.*?\)/g, ' ')
-		.replace(/\[.*?\]/g, ' ')
-		.replace(/[^a-z0-9]+/g, ' ')
-		.trim()
-		.replace(/\s+/g, ' ');
-}
-
-/** 0–1 score; exact normalized match → 1. */
-export function titleMatchScore(candidate: string, wanted: string): number {
-	const a = normalizeTrackTitle(candidate);
-	const b = normalizeTrackTitle(wanted);
-	if (!a || !b) return 0;
-	if (a === b) return 1;
-	if (a.includes(b) || b.includes(a)) return 0.9;
-
-	const tokensA = new Set(a.split(' '));
-	const tokensB = new Set(b.split(' '));
-	let inter = 0;
-	for (const t of tokensA) {
-		if (tokensB.has(t)) inter += 1;
-	}
-	const union = tokensA.size + tokensB.size - inter;
-	return union === 0 ? 0 : inter / union;
 }
 
 /**
@@ -272,20 +199,14 @@ export function titleMatchScore(candidate: string, wanted: string): number {
  * SoundCloud: the login (current access token plus `soundcloud-cookies.json`)
  * is passed to yt-dlp so downloadable tracks can fetch the original upload.
  *
- * Bandcamp album URLs: when `matchTitle` is set, resolves the best-matching
- * track on the album and downloads only that entry (avoids grabbing the whole
- * album and offering the wrong file). If matching fails, `onAlbumMatchFailed`
- * (when provided) can pick a track; otherwise a `BandcampAlbumMatchError` is thrown.
+ * Bandcamp album URLs: downloads only the track `pickAlbumTrack` finds.
  */
 export class YtDlpDownloader {
 	private progressCallback: ProgressCallback | null = null;
-	private sourceLabel: string;
 	private activeProcess: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | null = null;
 	private closed = false;
 
-	constructor(sourceLabel = 'yt-dlp') {
-		this.sourceLabel = sourceLabel;
-	}
+	constructor(private readonly sourceLabel: string) {}
 
 	setProgressCallback(callback: ProgressCallback) {
 		this.progressCallback = callback;
@@ -298,47 +219,60 @@ export class YtDlpDownloader {
 		running?.kill('SIGTERM');
 	}
 
-	private async runYtDlp(
-		ytDlpBin: string,
+	/**
+	 * Run yt-dlp and return its stdout, without the lines [onLine] gets. It is
+	 * stopped after [idleMs] without a new line.
+	 */
+	async runYtDlp(
 		args: string[],
-		timeout: number,
-		onStdoutLine?: (line: string) => boolean,
+		idleMs: number,
+		onLine?: (line: string) => void,
 	): Promise<string> {
 		if (this.closed) {
 			throw new Error('yt-dlp downloader is closed');
 		}
-		const subprocess = Bun.spawn([ytDlpBin, ...args], {
+		const subprocess = Bun.spawn([getYtDlpBin(), ...args], {
 			stdin: 'ignore',
 			stdout: 'pipe',
 			stderr: 'pipe',
-			timeout,
-			killSignal: 'SIGTERM',
-			env: ytDlpEnv(),
+			// Windows' code page mangles titles in yt-dlp's messages.
+			env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
 		});
 		this.activeProcess = subprocess;
-		const stderrPromise = new Response(subprocess.stderr).text();
+		let stalled = false;
+		const idle = setTimeout(() => {
+			stalled = true;
+			subprocess.kill();
+		}, idleMs);
+		const stderrText = new Response(subprocess.stderr).text();
+		const output: string[] = [];
 		try {
-			const outputLines = await readProcessLines(
-				subprocess.stdout,
-				onStdoutLine,
-			);
+			for await (const line of createInterface({
+				input: Readable.from(subprocess.stdout),
+				crlfDelay: Number.POSITIVE_INFINITY,
+			})) {
+				idle.refresh();
+				if (onLine) onLine(line);
+				else output.push(line);
+			}
 			const exitCode = await subprocess.exited;
-			const stderr = await stderrPromise;
+			if (stalled) {
+				throw new Error(`yt-dlp made no progress for ${idleMs / 1000} seconds`);
+			}
 			if (exitCode !== 0) {
 				const reason = subprocess.signalCode
 					? `signal ${subprocess.signalCode}`
 					: `code ${exitCode}`;
+				const stderr = (await stderrText).trim();
 				throw new Error(
-					`yt-dlp exited with ${reason}${stderr.trim() ? `: ${stderr.trim().slice(-1_000)}` : ''}`,
+					`yt-dlp exited with ${reason}${stderr ? `: ${stderr.slice(-1_000)}` : ''}`,
 				);
 			}
-			return outputLines.join('\n');
-		} catch (error) {
-			if (subprocess.exitCode === null) subprocess.kill('SIGTERM');
-			await subprocess.exited.catch(() => {});
-			await stderrPromise.catch(() => '');
-			throw error;
+			return output.join('\n');
 		} finally {
+			clearTimeout(idle);
+			subprocess.kill();
+			await subprocess.exited;
 			if (this.activeProcess === subprocess) {
 				this.activeProcess = null;
 			}
@@ -349,29 +283,23 @@ export class YtDlpDownloader {
 		url: string,
 		options: YtDlpDownloadOptions = {},
 	): Promise<string> {
-		const ytDlpBin = await getYtDlpBin();
 		let downloadUrl = url;
 
 		if (isBandcampAlbumUrl(url)) {
-			downloadUrl = await this.resolveBandcampAlbumTrack(
-				ytDlpBin,
-				url,
-				options.matchTitle,
-				options.onAlbumMatchFailed,
-			);
+			downloadUrl = await this.resolveBandcampAlbumTrack(url, options);
 		}
 
 		this.progressCallback?.(
 			'downloading',
 			`Downloading from ${this.sourceLabel} via yt-dlp...`,
 			0,
-			{ browserless: true },
 		);
 		console.log(`${this.sourceLabel}: downloading via yt-dlp → ${downloadUrl}`);
 
 		// A private output directory keeps yt-dlp from reusing or overwriting a
 		// file another job downloaded from the same track.
-		const runDir = join(DOWNLOADS_DIR, `.yt-dlp-${crypto.randomUUID()}`);
+		// Absolute, because yt-dlp puts relative ones below the user's `--paths`.
+		const runDir = resolve(DOWNLOADS_DIR, `.yt-dlp-${crypto.randomUUID()}`);
 		await mkdir(runDir, { recursive: true });
 		let filename: string;
 		try {
@@ -384,7 +312,10 @@ export class YtDlpDownloader {
 			const args = [
 				...(bandcamp ? BANDCAMP_IMPERSONATION_ARGS : []),
 				'--no-mtime',
+				// The user's config may keep the source of an extracted audio file.
+				'--no-keep-video',
 				'--no-playlist',
+				'--quiet',
 				'--newline',
 				'--progress',
 				'--progress-delta',
@@ -395,8 +326,6 @@ export class YtDlpDownloader {
 				format,
 				'-o',
 				outputTemplate,
-				'--print',
-				'after_move:filepath',
 				'--no-warnings',
 			];
 
@@ -421,109 +350,56 @@ export class YtDlpDownloader {
 
 			args.push(downloadUrl);
 
-			let stdout: string;
 			try {
-				stdout = await this.runYtDlp(
-					ytDlpBin,
-					args,
-					YTDLP_DOWNLOAD_TIMEOUT_MS,
-					(line) => {
-						const progress = parseYtDlpProgressLine(line);
-						if (!progress) return true;
-
-						this.progressCallback?.(
-							'downloading',
-							`Downloading from ${this.sourceLabel} via yt-dlp...`,
-							progress.percent,
-							{
-								downloadBytes: progress.downloadBytes,
-								totalBytes: progress.totalBytes,
-								browserless: true,
-							},
-						);
-						return false;
-					},
-				);
+				await this.runYtDlp(args, YTDLP_DOWNLOAD_IDLE_MS, (line) => {
+					const progress = parseYtDlpProgressLine(line);
+					if (!progress) return;
+					this.progressCallback?.(
+						'downloading',
+						`Downloading from ${this.sourceLabel} via yt-dlp...`,
+						progress.percent,
+						{
+							downloadBytes: progress.downloadBytes,
+							totalBytes: progress.totalBytes,
+						},
+					);
+				});
 			} finally {
-				if (cookiesPath) await deleteTemporaryFile(cookiesPath);
+				if (cookiesPath) await rm(cookiesPath, { force: true });
 			}
 
-			const filepaths = stdout
-				.trim()
-				.split('\n')
-				.map((line) => line.trim())
-				.filter(Boolean);
-
-			if (filepaths.length === 0) {
-				throw new Error(
-					'yt-dlp finished but did not report an output filepath',
-				);
-			}
-
-			const matchTitle = options.matchTitle;
-			let filepath = filepaths[filepaths.length - 1] ?? '';
-			if (filepaths.length > 1 && matchTitle) {
-				const ranked = filepaths
-					.map((path) => ({
-						path,
-						score: titleMatchScore(basename(path), matchTitle),
-					}))
-					.sort((a, b) => b.score - a.score);
-				const bestPath = ranked[0]?.path;
-				if (bestPath) {
-					filepath = bestPath;
-					console.log(
-						`${this.sourceLabel}: yt-dlp wrote ${filepaths.length} files; picked ${basename(filepath)} (score ${ranked[0]?.score.toFixed(2)})`,
-					);
-				}
-			} else if (filepaths.length > 1) {
-				console.warn(
-					`${this.sourceLabel}: yt-dlp wrote ${filepaths.length} files; using last: ${basename(filepath)}`,
-				);
-			}
-
-			if (!(await Bun.file(filepath).exists())) {
-				// The run folder is private, so its only finished file is the
-				// download even when the reported path came back garbled.
-				const finished = (await readdir(runDir)).filter(
-					(name) => !/\.(part|ytdl|tmp)$/i.test(name),
-				);
-				const only = finished.length === 1 ? finished[0] : undefined;
-				if (!only) {
-					throw new Error(
-						`yt-dlp reported ${basename(filepath)} but file is missing`,
-					);
-				}
-				filepath = join(runDir, only);
-			}
-			filename = await reserveDownloadFilename(
-				DOWNLOADS_DIR,
-				basename(filepath),
+			const [finished, ...more] = (await readdir(runDir)).filter(
+				(name) => !NOT_THE_DOWNLOAD_RE.test(name),
 			);
-			await rename(filepath, join(DOWNLOADS_DIR, filename));
+			if (!finished) throw new Error('yt-dlp finished without a file');
+			if (more.length > 0) {
+				throw new Error(
+					`yt-dlp downloaded ${more.length + 1} files instead of one track`,
+				);
+			}
+			filename = await renameToFreeDownloadName(
+				DOWNLOADS_DIR,
+				join(basename(runDir), finished),
+				finished,
+			);
 		} finally {
 			await rm(runDir, { recursive: true, force: true });
 		}
 
 		console.log(`${this.sourceLabel}: downloaded ${filename}`);
-		this.progressCallback?.('downloading', 'Download complete', 100, {
-			browserless: true,
-		});
+		this.progressCallback?.('downloading', 'Download complete', 100);
 		return filename;
 	}
 
 	private async resolveBandcampAlbumTrack(
-		ytDlpBin: string,
 		albumUrl: string,
-		matchTitle: string | undefined,
-		onAlbumMatchFailed?: (error: BandcampAlbumMatchError) => Promise<string>,
+		options: YtDlpDownloadOptions,
 	): Promise<string> {
+		const { matchTitle } = options;
 		const matchingLabel = matchTitle
 			? `Matching “${matchTitle}” on Bandcamp album...`
 			: 'Listing Bandcamp album tracks...';
-		this.progressCallback?.('handling_gates', matchingLabel, 45, {
-			browserless: true,
-		});
+		this.progressCallback?.('handling_gates', matchingLabel, 45);
 		console.log(
 			matchTitle
 				? `${this.sourceLabel}: album URL — matching track “${matchTitle}”…`
@@ -531,7 +407,6 @@ export class YtDlpDownloader {
 		);
 
 		const stdout = await this.runYtDlp(
-			ytDlpBin,
 			[
 				...BANDCAMP_IMPERSONATION_ARGS,
 				'--flat-playlist',
@@ -539,82 +414,19 @@ export class YtDlpDownloader {
 				'--no-warnings',
 				albumUrl,
 			],
-			YTDLP_METADATA_TIMEOUT_MS,
+			YTDLP_METADATA_IDLE_MS,
 		);
 
 		const data = JSON.parse(stdout) as {
-			_type?: string;
 			entries?: FlatEntry[];
-			title?: string;
 		};
-		const entries = (data.entries ?? []).filter(
-			(e): e is FlatEntry & { title: string } => Boolean(e.title),
-		);
-
-		if (entries.length === 0) {
+		const tracks = (data.entries ?? []).flatMap((entry) => {
+			const url = entry.url || entry.webpage_url;
+			return entry.title && url ? [{ title: entry.title, url }] : [];
+		});
+		if (tracks.length === 0) {
 			throw new Error(`No tracks found on Bandcamp album: ${albumUrl}`);
 		}
-
-		const tracks: BandcampAlbumTrackChoice[] = entries
-			.map((entry) => {
-				const url = entry.url || entry.webpage_url;
-				if (!url) return null;
-				return {
-					title: entry.title,
-					url,
-					score: matchTitle ? titleMatchScore(entry.title, matchTitle) : 0,
-				};
-			})
-			.filter((t): t is BandcampAlbumTrackChoice => t !== null)
-			.sort((a, b) => b.score - a.score);
-
-		if (tracks.length === 0) {
-			throw new Error(
-				`Bandcamp album listed tracks but yt-dlp did not provide track URLs: ${albumUrl}`,
-			);
-		}
-
-		const best = matchTitle ? tracks[0] : undefined;
-		if (best && best.score >= ALBUM_MATCH_THRESHOLD) {
-			console.log(
-				`${this.sourceLabel}: matched “${best.title}” (score ${best.score.toFixed(2)}) → ${best.url}`,
-			);
-			return best.url;
-		}
-
-		const available = tracks.map((t) => t.title).join(', ');
-		const message = matchTitle
-			? `Could not match SoundCloud title “${matchTitle}” to a track on the Bandcamp album. Available: ${available}`
-			: `Bandcamp album URL needs a track pick (no SoundCloud title to match). Available: ${available}`;
-
-		const matchError = new BandcampAlbumMatchError(
-			message,
-			albumUrl,
-			matchTitle,
-			tracks,
-		);
-
-		if (onAlbumMatchFailed) {
-			const selectedUrl = await onAlbumMatchFailed(matchError);
-			if (!selectedUrl) {
-				throw new Error('No Bandcamp album track selected');
-			}
-			const picked = tracks.find((t) => t.url === selectedUrl);
-			console.log(
-				picked
-					? `${this.sourceLabel}: user selected “${picked.title}” → ${selectedUrl}`
-					: `${this.sourceLabel}: user selected track URL → ${selectedUrl}`,
-			);
-			return selectedUrl;
-		}
-
-		throw matchError;
-	}
-}
-
-/** @deprecated Prefer YtDlpDownloader */
-export class BandcampDownloader extends YtDlpDownloader {
-	constructor() {
-		super('Bandcamp');
+		return pickAlbumTrack(tracks, options);
 	}
 }

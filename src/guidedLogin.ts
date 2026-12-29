@@ -1,7 +1,7 @@
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Browser, Cookie, CookieData, Page, Target } from 'puppeteer';
+import type { Browser, Cookie, CookieData, Page, Target } from 'puppeteer-core';
 import { launchAppBrowser } from './browserLaunch';
 import { setEnvValues } from './envFile';
 import {
@@ -10,25 +10,30 @@ import {
 	firefoxDisabled,
 	removeTemporaryProfile,
 } from './firefoxLogin';
-import { saveManagedSession } from './managedAccount';
+import { hasSoundcloudLogin, SoundcloudClient } from './soundcloud';
 import {
-	hasSoundcloudLogin,
-	SoundcloudClient,
-	type SoundcloudLoginState,
-} from './soundcloud';
-import {
+	type CookieLike,
 	FIREFOX_MISSING_WARNING,
+	hasSoundcloudRefreshToken,
+	isSoundcloudCookie,
+	isSoundcloudHost,
 	pickSoundcloudSignInCookies,
 	signInToSoundcloud,
 	signInToSoundcloudInFirefox,
 	soundcloudBlockHint,
+	waitFor,
 } from './soundcloudLogin';
 import { SPOTIFY_COOKIES_FILE } from './spotifyAuth';
-import { timeout, writeBrowserCookies } from './utils';
-
-/** `feed` is the user's own SoundCloud account; see `managedAccount.ts`. */
-export type LoginProvider = 'soundcloud' | 'feed' | 'spotify';
-export type SpotifyLoginState = 'present' | 'missing' | 'invalid' | 'expired';
+import type {
+	LoginProvider,
+	SoundcloudLoginState,
+	SpotifyLoginState,
+} from './types';
+import {
+	errorMessage,
+	safeDecodeURIComponent,
+	writeBrowserCookies,
+} from './utils';
 
 const LABELS: Record<LoginProvider, string> = {
 	soundcloud: 'SoundCloud',
@@ -36,12 +41,8 @@ const LABELS: Record<LoginProvider, string> = {
 	spotify: 'Spotify',
 };
 const LOGIN_HINT = 'Run `bun start --login` to log in.';
-const SOUNDCLOUD_HOST_RE = /(^|\.)soundcloud\.com$/i;
-const SPOTIFY_HOST_RE = /(^|\.)spotify\.com$/i;
-/** Enough of a cookie for these checks; Puppeteer and Firefox cookies fit. */
-type CookieLike = Pick<Cookie, 'name' | 'value'> & { domain?: string };
-const isCookieOf = (host: RegExp) => (cookie: CookieLike) =>
-	host.test((cookie.domain ?? '').replace(/^\./, ''));
+const isSpotifyCookie = (cookie: Cookie) =>
+	/(^|\.)spotify\.com$/i.test(cookie.domain.replace(/^\./, ''));
 
 export async function checkSoundcloudLogin(): Promise<SoundcloudLoginState> {
 	return hasSoundcloudLogin() ? new SoundcloudClient().checkLogin() : 'missing';
@@ -92,35 +93,23 @@ export interface SoundcloudSession {
 
 /** The web client id only shows up in SoundCloud's request URLs. */
 export function clientIdFromUrl(url: string): string | null {
-	try {
-		const parsed = new URL(url);
-		if (!SOUNDCLOUD_HOST_RE.test(parsed.hostname)) return null;
-		return parsed.searchParams.get('client_id') || null;
-	} catch {
-		return null;
-	}
-}
-
-function decodeCookie(value: string): string {
-	try {
-		return decodeURIComponent(value);
-	} catch {
-		return value;
-	}
+	return isSoundcloudHost(url)
+		? new URL(url).searchParams.get('client_id') || null
+		: null;
 }
 
 function pickSoundcloudTokens(
 	cookies: CookieLike[],
 ): Omit<SoundcloudSession, 'clientId'> | null {
-	const own = cookies.filter(isCookieOf(SOUNDCLOUD_HOST_RE));
+	const own = cookies.filter(isSoundcloudCookie);
 	const value = (name: string) =>
 		own.find((cookie) => cookie.name === name && cookie.value)?.value;
 	const refreshToken = value('oauth_refresh_token');
 	const accessToken = value('oauth_token');
 	return refreshToken
 		? {
-				refreshToken: decodeCookie(refreshToken),
-				accessToken: accessToken ? decodeCookie(accessToken) : null,
+				refreshToken: safeDecodeURIComponent(refreshToken),
+				accessToken: accessToken ? safeDecodeURIComponent(accessToken) : null,
 			}
 		: null;
 }
@@ -135,33 +124,10 @@ export function pickSoundcloudSession(
 
 /** `sp_dc` is Spotify's long-lived login cookie; it only exists after a login. */
 export function pickSpotifyCookies(cookies: Cookie[]): Cookie[] | null {
-	const own = cookies.filter(isCookieOf(SPOTIFY_HOST_RE));
+	const own = cookies.filter(isSpotifyCookie);
 	return own.some((cookie) => cookie.name === 'sp_dc' && cookie.value !== '')
 		? own
 		: null;
-}
-
-/** A closed login window never finishes its login, so stop waiting. */
-function throwIfWindowClosed(page: Page, what: string): void {
-	if (page.isClosed() || !page.browser().connected) {
-		throw new Error(`The browser window closed before ${what} finished.`);
-	}
-}
-
-async function waitFor<T>(
-	page: Page,
-	what: string,
-	poll: () => Promise<T | null>,
-	timeoutMs: number,
-): Promise<T> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		throwIfWindowClosed(page, what);
-		const value = await poll().catch(() => null);
-		if (value) return value;
-		await timeout(1_000);
-	}
-	throw new Error(`Timed out waiting for ${what}.`);
 }
 
 export interface CapturedSoundcloudLogin {
@@ -206,25 +172,25 @@ export async function captureWithFirefox(
 	log: (line: string) => void = console.log,
 ): Promise<CapturedSoundcloudLogin> {
 	// Looked up meanwhile; a failure must not cost the sign-in.
-	const clientId = clientIdLookup().catch(() => null);
+	const clientId = clientIdLookup().catch((error) => {
+		log(`Could not read SoundCloud's client id: ${errorMessage(error)}`);
+		return null;
+	});
 	const cookies = await signIn(firefox);
 	const tokens = pickSoundcloudTokens(cookies);
 	if (!tokens) throw new Error('The SoundCloud login was lost before saving.');
 	const session = { ...tokens, clientId: await clientId };
-	if (!session.clientId) {
-		log("Could not read SoundCloud's client id from soundcloud.com.");
-	}
 	return { session, signInCookies: pickSoundcloudSignInCookies(cookies) };
 }
 
 /** The API login in a throwaway CloakBrowser profile, when Firefox is missing. */
-export async function captureWithCloakBrowser(
-	openBrowser: (userDataDir: string) => Promise<Browser> = (userDataDir) =>
-		launchAppBrowser({ headless: false, userDataDir }),
-): Promise<CapturedSoundcloudLogin> {
+async function captureWithCloakBrowser(): Promise<CapturedSoundcloudLogin> {
 	const profile = await mkdtemp(join(tmpdir(), 'sc-gate-dl-login-'));
 	try {
-		const browser = await openBrowser(profile);
+		const browser = await launchAppBrowser({
+			headless: false,
+			userDataDir: profile,
+		});
 		try {
 			const page = await browser.newPage();
 			let clientId: string | null = null;
@@ -236,24 +202,16 @@ export async function captureWithCloakBrowser(
 			});
 			console.log('Sign in to SoundCloud in the new browser window...');
 			const context = browser.defaultBrowserContext();
-			const deadline = Date.now() + 10 * 60_000;
 			const hintIfBlocked = soundcloudBlockHint(page);
-			for (;;) {
-				throwIfWindowClosed(page, 'the SoundCloud sign-in');
-				await hintIfBlocked();
-				const cookies = await context.cookies().catch(() => []);
-				const signedIn = cookies.some(
-					(cookie) =>
-						cookie.name === 'oauth_refresh_token' &&
-						cookie.value !== '' &&
-						isCookieOf(SOUNDCLOUD_HOST_RE)(cookie),
-				);
-				if (signedIn) break;
-				if (Date.now() > deadline) {
-					throw new Error('Timed out waiting for SoundCloud sign-in.');
-				}
-				await timeout(1_000);
-			}
+			await waitFor(
+				page,
+				'the SoundCloud sign-in',
+				async () => {
+					await hintIfBlocked();
+					return hasSoundcloudRefreshToken(await context.cookies());
+				},
+				10 * 60_000,
+			);
 			// The web client id only shows up in the requests of a loaded page.
 			if (!clientId) {
 				await page
@@ -281,10 +239,9 @@ export async function captureWithCloakBrowser(
 }
 
 /**
- * The API login comes from a throwaway profile. The gate browser then signs
- * in like Initialize logins (which saves soundcloud-cookies.json), reusing the
- * sign-in session so it gets its own tokens without asking again; each keeps
- * its own refresh-token chain. The gate browser opens only after the
+ * The API login comes from a throwaway profile. The gate browser then takes
+ * over the sign-in session and saves soundcloud-cookies.json, so it gets its
+ * own tokens without asking again; each keeps its own refresh-token chain. The gate browser opens only after the
  * sign-in window closed, so only one window waits for the user at a time.
  */
 export async function loginToSoundcloud(
@@ -320,9 +277,7 @@ export async function loginToSoundcloud(
 	}
 	const clientId = session.clientId ?? seenClientId;
 	if (!clientId) {
-		throw new Error(
-			'Could not read the SoundCloud client id. Run `bun start --login` again.',
-		);
+		throw new Error('Could not read the SoundCloud client id. Sign in again.');
 	}
 	return { ...session, clientId };
 }
@@ -331,14 +286,12 @@ export async function loginToSoundcloud(
  * The user's own account signs in in a throwaway profile only, so no gate
  * browser ever holds its session.
  */
-export async function loginToManagedAccount(
-	captureApiLogin: () => Promise<CapturedSoundcloudLogin> = captureSoundcloudApiLogin,
-): Promise<SoundcloudSession> {
-	const { session } = await captureApiLogin();
+async function loginToManagedAccount(): Promise<SoundcloudSession> {
+	const { session } = await captureSoundcloudApiLogin();
 	// Every web login uses the same client id.
 	const clientId = session.clientId ?? process.env.SC_CLIENT_ID;
 	if (!clientId) {
-		throw new Error('Could not read the SoundCloud client id. Try again.');
+		throw new Error('Could not read the SoundCloud client id. Sign in again.');
 	}
 	return { ...session, clientId };
 }
@@ -348,7 +301,7 @@ export async function loginToSpotify(browser: Browser): Promise<void> {
 	const context = browser.defaultBrowserContext();
 	// Ask for a new login instead of copying a session that may be dead.
 	const old = (await context.cookies()).filter(
-		(cookie) => cookie.name === 'sp_dc' && isCookieOf(SPOTIFY_HOST_RE)(cookie),
+		(cookie) => cookie.name === 'sp_dc' && isSpotifyCookie(cookie),
 	);
 	if (old.length > 0) await context.deleteCookie(...old);
 
@@ -381,18 +334,19 @@ export async function loginToSpotify(browser: Browser): Promise<void> {
 
 /**
  * The guided login is the only writer of these `.env` values. Rotated tokens
- * stay in soundcloud-token.json, because SC_REFRESH_TOKEN is the seed that
+ * stay in the account's token file, because SC_REFRESH_TOKEN is the seed that
  * file is matched against. An access token from an older login is blanked.
  */
-export async function saveSoundcloudSession(
+async function saveSession(
+	prefix: '' | 'MANAGED_',
 	session: SoundcloudSession,
 	envPath: string,
 	env: Partial<Record<string, string>>,
 ): Promise<void> {
 	const values = {
-		SC_CLIENT_ID: session.clientId,
-		SC_REFRESH_TOKEN: session.refreshToken,
-		SC_OAUTH_TOKEN: session.accessToken ?? '',
+		[`${prefix}SC_CLIENT_ID`]: session.clientId,
+		[`${prefix}SC_REFRESH_TOKEN`]: session.refreshToken,
+		[`${prefix}SC_OAUTH_TOKEN`]: session.accessToken ?? '',
 	};
 	await setEnvValues(envPath, values);
 	Object.assign(env, values);
@@ -407,14 +361,15 @@ export interface GuidedLoginOptions {
 	spotify?: (browser: Browser) => Promise<void>;
 	envPath?: string;
 	env?: Partial<Record<string, string>>;
+	/** Why a login failed, without its label. */
+	onFailure?: (message: string) => void;
 	log?: (line: string) => void;
 }
 
 /**
- * Logs in to each provider in a visible browser with the shared
- * `./browser-data` profile, opened when a provider first needs it. One
- * provider failing does not stop the other. Returns the providers that logged
- * in. Never logs a token.
+ * Logs in to each provider. The gate browser, with the shared `./browser-data`
+ * profile, opens only when a provider needs it. One provider failing does not
+ * stop the other. Returns the providers that logged in. Never logs a token.
  */
 export async function runGuidedLogin(
 	providers: LoginProvider[],
@@ -426,6 +381,7 @@ export async function runGuidedLogin(
 		spotify = loginToSpotify,
 		envPath = '.env',
 		env = process.env,
+		onFailure,
 		log = console.log,
 	}: GuidedLoginOptions = {},
 ): Promise<LoginProvider[]> {
@@ -440,16 +396,10 @@ export async function runGuidedLogin(
 		for (const provider of providers) {
 			try {
 				if (provider === 'soundcloud') {
-					await saveSoundcloudSession(
-						await soundcloud(gateBrowser),
-						envPath,
-						env,
-					);
-					log(
-						`✓ SoundCloud: saved the login to ${envPath}. Restart a running sc-gate-dl server to use it.`,
-					);
+					await saveSession('', await soundcloud(gateBrowser), envPath, env);
+					log(`✓ SoundCloud: saved the login to ${envPath}.`);
 				} else if (provider === 'feed') {
-					await saveManagedSession(await feed(), envPath, env);
+					await saveSession('MANAGED_', await feed(), envPath, env);
 					log(`✓ Your own SoundCloud account: saved the login to ${envPath}.`);
 				} else {
 					await spotify(await gateBrowser());
@@ -457,17 +407,15 @@ export async function runGuidedLogin(
 				}
 				done.push(provider);
 			} catch (error) {
-				log(`${LABELS[provider]} login failed: ${errorMessage(error)}`);
+				const message = errorMessage(error);
+				log(`${LABELS[provider]} login failed: ${message}`);
+				onFailure?.(message);
 			}
 		}
 	} finally {
 		await browser?.then((opened) => opened.close()).catch(() => {});
 	}
 	return done;
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 export interface CliLoginOptions {
@@ -479,8 +427,7 @@ export interface CliLoginOptions {
 	login?: (providers: LoginProvider[]) => Promise<unknown>;
 	confirm: (message: string, defaultValue: boolean) => Promise<boolean>;
 	log?: (line: string) => void;
-	/** Shows the login states; without it they are logged as one line. */
-	showStatus?: (state: {
+	showStatus: (state: {
 		soundcloud: SoundcloudLoginState;
 		spotify: SpotifyLoginState;
 	}) => void;
@@ -496,11 +443,15 @@ export async function prepareCliLogins({
 	interactive,
 	checkSoundcloud = checkSoundcloudLogin,
 	checkSpotify = () => checkSpotifyCookies(),
-	login = (providers) => runGuidedLogin(providers),
+	login = async (providers) => {
+		const done = await runGuidedLogin(providers);
+		if (done.includes('soundcloud')) {
+			console.log('Restart a running sc-gate-dl server to use the new login.');
+		}
+	},
 	confirm,
 	log = console.log,
-	showStatus = ({ soundcloud, spotify }) =>
-		log(`SoundCloud login: ${soundcloud} | Spotify login: ${spotify}`),
+	showStatus,
 }: CliLoginOptions): Promise<SoundcloudLoginState> {
 	const check = async () => {
 		const [soundcloud, spotify] = await Promise.all([
@@ -511,14 +462,12 @@ export async function prepareCliLogins({
 		return { soundcloud, spotify };
 	};
 	const before = await check();
+	let after = before;
 	const broken = {
 		soundcloud:
 			before.soundcloud === 'missing' || before.soundcloud === 'invalid',
 		spotify: before.spotify !== 'present',
 	};
-	const ask = (message: string, defaultValue: boolean) =>
-		interactive ? confirm(message, defaultValue) : defaultValue;
-
 	const providers: LoginProvider[] = [];
 	if (force && !interactive) {
 		// A sign-in opens a browser window and waits for someone to use it.
@@ -533,7 +482,7 @@ export async function prepareCliLogins({
 		for (const provider of ['soundcloud', 'spotify'] as const) {
 			if (
 				broken[provider] ||
-				(await ask(
+				(await confirm(
 					`${LABELS[provider]} login: ${before[provider]}. Log in again anyway?`,
 					false,
 				))
@@ -545,7 +494,7 @@ export async function prepareCliLogins({
 		if (!interactive) {
 			log(`SoundCloud login is ${before.soundcloud}. ${LOGIN_HINT}`);
 		} else if (
-			await ask('Log in to SoundCloud now in a browser window?', true)
+			await confirm('Log in to SoundCloud now in a browser window?', true)
 		) {
 			providers.push('soundcloud');
 		}
@@ -553,14 +502,10 @@ export async function prepareCliLogins({
 
 	if (providers.length > 0) {
 		await login(providers);
-		const after = await check();
-		if (after.spotify !== 'present') {
-			log(`Spotify gates need a Spotify login. ${LOGIN_HINT}`);
-		}
-		return after.soundcloud;
+		after = await check();
 	}
-	if (broken.spotify) {
+	if (after.spotify !== 'present') {
 		log(`Spotify gates need a Spotify login. ${LOGIN_HINT}`);
 	}
-	return before.soundcloud;
+	return after.soundcloud;
 }

@@ -114,3 +114,25 @@ export async function renameDownloadFileExclusive(options: {
 		return finalName;
 	});
 }
+
+/**
+ * Rename a downloads/ file without replacing another one. Returns the name it
+ * got.
+ */
+export function renameToFreeDownloadName(
+	downloadsDir: string,
+	from: string,
+	desired: string,
+): Promise<string> {
+	return withDownloadRenameLock(async () => {
+		const filename = pickUniqueDownloadFilename({
+			desiredFilename: desired,
+			currentFilename: from,
+			jobId: crypto.randomUUID(),
+			exists: (name) => existsSync(join(downloadsDir, name)),
+			isOwnedByOtherJob: () => false,
+		});
+		await rename(join(downloadsDir, from), join(downloadsDir, filename));
+		return filename;
+	});
+}

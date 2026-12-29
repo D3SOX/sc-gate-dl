@@ -1,23 +1,11 @@
-import { Presets, SingleBar } from 'cli-progress';
-import type { Browser, CookieData, Frame, Page } from 'puppeteer';
-import { CancellableBrowserLaunch } from './browserLaunch';
-import { progressBarStream } from './downloadStream';
-import { PhaseTimer } from './phaseTimer';
-import { loadSoundcloudCookies } from './soundcloudAuth';
-import {
-	clickSoundcloudAllow,
-	findSoundcloudAuthorizePage,
-	isSoundcloudHost,
-	signInToSoundcloud,
-	waitForSoundcloudLogin,
-} from './soundcloudLogin';
+import type { Frame, Page } from 'puppeteer-core';
+import { captureBrowserDownload } from './downloadStream';
+import { fillInputs, GateDownloader } from './gateDownloader';
 import {
 	completeSpotifyAuthorization,
-	injectSpotifyCookies,
 	missingSpotifyCookiesError,
 } from './spotifyAuth';
-import type { GateConfig, ProgressCallback } from './types';
-import { isNavigationError, timeout } from './utils';
+import { isNavigationError } from './utils';
 
 const DG_EMAIL_INPUT =
 	'section.gate-flow .email-capture-row input[type="email"]';
@@ -31,49 +19,60 @@ type Pane =
 	| 'spotify'
 	| 'spotify-oauth'
 	| 'youtube'
+	| 'finish'
 	| 'download'
 	| 'unknown';
 
-export class DownloadgaterDownloader {
-	private browser!: Browser;
-	private readonly browserLaunch = new CancellableBrowserLaunch();
-	private downloadFilename: string | null = null;
-	private config: GateConfig;
-	private progressCallback: ProgressCallback | null = null;
-	private cancelPendingDownloadWait: (() => void) | null = null;
-	private hasSpotifyCookies = false;
+/** A step that only opens a page in a popup and asks to confirm the visit. */
+interface HonorStep {
+	message: string;
+	percent: number;
+	gate: string;
+	/** `data-gate-key` values of the step's open button. */
+	gateKeys: string[];
+	open: string;
+	confirm: string;
+	maxAttempts: number;
+}
 
-	constructor(config: GateConfig) {
-		this.config = config;
-	}
+const HONOR_STEPS: Partial<Record<Pane, HonorStep>> = {
+	spotify: {
+		message: 'Handling DownloadGater Spotify step...',
+		percent: 35,
+		gate: 'sp',
+		gateKeys: ['spotifyFollow', 'spotifyPlaylistFollow'],
+		open: '^(follow|save|open).*spotify$',
+		confirm: "^(i followed|i saved it|i opened it|i['’]?(?:ve)? done it)$",
+		maxAttempts: 8,
+	},
+	// Several accounts are served one at a time.
+	instagram: {
+		message: 'Handling DownloadGater Instagram follows...',
+		percent: 40,
+		gate: 'ig',
+		gateKeys: ['instagramFollow'],
+		open: 'follow on instagram',
+		confirm: '^(i followed|i opened it)$',
+		maxAttempts: 8,
+	},
+	youtube: {
+		message: 'Handling DownloadGater YouTube step...',
+		percent: 50,
+		gate: 'yt',
+		gateKeys: ['youtubeSubscribe'],
+		open: '^subscribe on youtube$',
+		confirm: '^i subscribed$',
+		maxAttempts: 4,
+	},
+};
 
-	setProgressCallback(callback: ProgressCallback): void {
-		this.progressCallback = callback;
-	}
+/** The page shows no known step for a moment while it hydrates. */
+const UNKNOWN_STEP_GRACE_MS = 15_000;
 
-	private emitProgress(
-		stage: Parameters<ProgressCallback>[0],
-		message: string,
-		percent: number,
-		extra?: Parameters<ProgressCallback>[3],
-	): void {
-		this.progressCallback?.(stage, message, percent, extra);
-	}
+const soundcloudUrlError = (page: Page) =>
+	new URL(page.url()).searchParams.get('soundcloud_error');
 
-	async initialize() {
-		this.browser = await this.browserLaunch.launchConfigured(this.config);
-
-		const browserContext = this.browser.defaultBrowserContext();
-		const soundCloudCookies = await loadSoundcloudCookies();
-		await browserContext.setCookie(...soundCloudCookies);
-		this.hasSpotifyCookies = await injectSpotifyCookies(this.browser);
-	}
-
-	/** `signInCookies`: a session from `soundcloudSessionFromFirefox`. */
-	async prepareLogins(signInCookies?: CookieData[]) {
-		await signInToSoundcloud(this.browser, { signInCookies });
-	}
-
+export class DownloadgaterDownloader extends GateDownloader {
 	async downloadAudio(url: string): Promise<string | null> {
 		console.log('Navigating to DownloadGater gate...');
 		this.emitProgress(
@@ -82,88 +81,55 @@ export class DownloadgaterDownloader {
 			25,
 		);
 
-		const timer = new PhaseTimer('DownloadGater');
-		let outcome = 'stopped';
 		const page = await this.browser.newPage();
 		try {
 			await page.setViewport({ width: 1920, height: 1080 });
 			// clickFreeDownload waits for the gate flow to open, which says more
 			// than network idle and never waits on analytics.
-			await timer.time('page load', async () => {
-				await page.goto(url, { waitUntil: 'domcontentloaded' });
-				await this.clickFreeDownload(page);
-			});
+			await page.goto(url, { waitUntil: 'domcontentloaded' });
+			await this.clickFreeDownload(page);
 
 			let soundcloudAttempted = false;
+			let lastPane: Pane | null = null;
+			let paneSince = 0;
 			let deadline = Date.now() + 180_000;
-			while (Date.now() < deadline) {
-				if (await this.hasDownloadButton(page)) break;
-
-				// Post-OAuth UI can show "Verified unlock" / Finish before Download file.
-				await this.clickUnlockFinishIfPresent(page);
-				if (await this.hasDownloadButton(page)) break;
-
+			while (true) {
 				const pane = await this.detectPane(page);
-				console.log('DownloadGater pane:', pane);
+				if (pane === 'download') break;
+				if (Date.now() >= deadline) {
+					throw new Error(
+						'DownloadGater download button never appeared after completing gates.',
+					);
+				}
+				if (pane !== lastPane) {
+					console.log('DownloadGater pane:', pane);
+					lastPane = pane;
+					paneSince = Date.now();
+				}
 
-				if (pane === 'email') {
+				const honor = HONOR_STEPS[pane];
+				if (honor) {
+					this.emitProgress('handling_gates', honor.message, honor.percent, {
+						currentGate: honor.gate,
+					});
+					await this.handleHonorStep(page, pane, honor);
+				} else if (pane === 'email') {
 					this.emitProgress(
 						'handling_gates',
 						'Submitting DownloadGater email...',
 						30,
 						{ currentGate: 'email' },
 					);
-					await timer.time('email', () => this.handleEmailStep(page));
-					continue;
-				}
-
-				if (pane === 'spotify-oauth') {
+					await this.handleEmailStep(page);
+				} else if (pane === 'spotify-oauth') {
 					this.emitProgress(
 						'handling_gates',
 						'Connecting Spotify on DownloadGater...',
 						45,
 						{ currentGate: 'sp' },
 					);
-					await timer.time('spotify oauth', () =>
-						this.handleSpotifyOauthStep(page),
-					);
-					continue;
-				}
-
-				if (pane === 'youtube') {
-					this.emitProgress(
-						'handling_gates',
-						'Handling DownloadGater YouTube step...',
-						50,
-						{ currentGate: 'yt' },
-					);
-					await timer.time('youtube', () => this.handleYoutubeStep(page));
-					continue;
-				}
-
-				if (pane === 'instagram') {
-					this.emitProgress(
-						'handling_gates',
-						'Handling DownloadGater Instagram follows...',
-						40,
-						{ currentGate: 'ig' },
-					);
-					await timer.time('instagram', () => this.handleInstagramStep(page));
-					continue;
-				}
-
-				if (pane === 'soundcloud') {
-					if (soundcloudAttempted) {
-						const urlError = await this.readSoundcloudUrlError(page);
-						if (urlError) {
-							throw new Error(
-								`DownloadGater SoundCloud unlock failed: ${urlError}`,
-							);
-						}
-						// Still hydrating unlock → Download file; do not re-click Connect.
-						await timeout(500);
-						continue;
-					}
+					await this.handleSpotifyOauthStep(page);
+				} else if (pane === 'soundcloud' && !soundcloudAttempted) {
 					soundcloudAttempted = true;
 					this.emitProgress(
 						'handling_gates',
@@ -171,46 +137,37 @@ export class DownloadgaterDownloader {
 						55,
 						{ currentGate: 'sc' },
 					);
-					await timer.time('soundcloud', () =>
-						this.handleSoundcloudConnect(page),
-					);
-					deadline = Math.max(deadline, Date.now() + 180_000);
+					await this.handleSoundcloudConnect(page);
+				} else {
+					if (pane === 'finish') {
+						// Shown after OAuth, before Download file.
+						await this.clickFinish(page);
+					} else if (pane === 'soundcloud') {
+						// Still hydrating unlock → Download file; do not re-click Connect.
+						const urlError = soundcloudUrlError(page);
+						if (urlError) {
+							throw new Error(
+								`DownloadGater SoundCloud unlock failed: ${urlError}`,
+							);
+						}
+					} else if (Date.now() - paneSince > UNKNOWN_STEP_GRACE_MS) {
+						const title = await page.evaluate(() =>
+							document.querySelector('#gate-flow-title')?.textContent?.trim(),
+						);
+						if (title) {
+							throw new Error(`Unsupported DownloadGater step: ${title}`);
+						}
+					}
+					await this.wait(500);
 					continue;
 				}
-
-				if (pane === 'spotify') {
-					this.emitProgress(
-						'handling_gates',
-						'Handling DownloadGater Spotify step...',
-						35,
-						{ currentGate: 'sp' },
-					);
-					await timer.time('spotify', () => this.handleSpotifyStep(page));
-					continue;
-				}
-
-				await timeout(500);
+				deadline = Date.now() + 180_000;
 			}
 
-			if (!(await this.hasDownloadButton(page))) {
-				throw new Error(
-					'DownloadGater download button never appeared after completing gates.',
-				);
-			}
-
-			await timer.time('download', () => this.handleDownload(page));
-			if (this.downloadFilename) outcome = 'finished';
-			return this.downloadFilename;
+			return await this.handleDownload(page);
 		} finally {
-			console.log(timer.summary(outcome));
 			await page.close().catch(() => {});
 		}
-	}
-
-	async close() {
-		this.cancelPendingDownloadWait?.();
-		this.cancelPendingDownloadWait = null;
-		await this.browserLaunch.close();
 	}
 
 	private async clickFreeDownload(page: Page) {
@@ -261,9 +218,8 @@ export class DownloadgaterDownloader {
 			const hasButton = (pattern: RegExp) =>
 				buttons.some((btn) => pattern.test(buttonText(btn)));
 
-			if (hasButton(/^(download file|download zip|finish)$/i)) {
-				return 'download';
-			}
+			if (hasButton(/^(download file|download zip)$/i)) return 'download';
+			if (hasButton(/^finish$/i)) return 'finish';
 			if (document.querySelector(emailInput)) return 'email';
 
 			const heading = document.querySelector('#gate-flow-title');
@@ -312,35 +268,13 @@ export class DownloadgaterDownloader {
 		}, DG_EMAIL_INPUT);
 	}
 
-	private async hasDownloadButton(page: Page): Promise<boolean> {
-		return page.evaluate(() =>
-			Array.from(document.querySelectorAll('button')).some((btn) =>
-				/^(download file|download zip)$/i.test((btn.textContent || '').trim()),
-			),
-		);
-	}
-
 	/**
-	 * Shared honor-system gate flow: open the requested social page, wait for
-	 * DownloadGater's confirmation, close the popup, and confirm completion.
+	 * Opens the requested social page, waits for DownloadGater's confirmation,
+	 * closes the popup, and confirms completion.
 	 */
-	private async handleHonorSystemPopupStep(
-		page: Page,
-		options: {
-			pane: 'instagram' | 'spotify' | 'youtube';
-			/** `data-gate-key` values of the step's open button. */
-			gateKeys: string[];
-			actionButtonPattern: string;
-			confirmButtonPattern: string;
-			popupUrlPattern: string;
-			maxAttempts: number;
-			confirmationTimeoutMs: number;
-		},
-	) {
-		const popupUrlPattern = new RegExp(options.popupUrlPattern, 'i');
-		for (let attempt = 0; attempt < options.maxAttempts; attempt++) {
-			if ((await this.detectPane(page)) !== options.pane) return;
-			if (await this.hasDownloadButton(page)) return;
+	private async handleHonorStep(page: Page, pane: Pane, step: HonorStep) {
+		for (let attempt = 0; attempt < step.maxAttempts; attempt++) {
+			if ((await this.detectPane(page)) !== pane) return;
 
 			const pagesBefore = new Set(await this.browser.pages(true));
 			const opened = await page.evaluate(
@@ -358,29 +292,27 @@ export class DownloadgaterDownloader {
 					btn?.click();
 					return btn ? (btn.textContent || '').trim() : null;
 				},
-				options.actionButtonPattern,
-				options.gateKeys,
+				step.open,
+				step.gateKeys,
 			);
 
 			if (opened === null) {
-				await timeout(500);
+				await this.wait(500);
 				continue;
 			}
 
+			// The artist chooses the link, so its host can be any.
 			let popup: Page | undefined;
 			const popupDeadline = Date.now() + 8_000;
-			while (!popup && Date.now() < popupDeadline) {
-				const pages = await this.browser.pages(true);
-				popup = pages.find(
-					(candidate) =>
-						candidate !== page &&
-						!pagesBefore.has(candidate) &&
-						popupUrlPattern.test(candidate.url()),
+			while (Date.now() < popupDeadline) {
+				popup = (await this.browser.pages(true)).find(
+					(candidate) => candidate !== page && !pagesBefore.has(candidate),
 				);
-				if (!popup) await timeout(200);
+				if (popup && !['', 'about:blank'].includes(popup.url())) break;
+				await this.wait(200);
 			}
 			if (!popup) {
-				await timeout(500);
+				await this.wait(500);
 				continue;
 			}
 
@@ -409,16 +341,14 @@ export class DownloadgaterDownloader {
 							(next.textContent || '').trim() !== clicked
 						);
 					},
-					{ timeout: options.confirmationTimeoutMs },
-					options.confirmButtonPattern,
-					options.gateKeys,
+					{ timeout: 8_000 },
+					step.confirm,
+					step.gateKeys,
 					opened,
 				)
 				.catch(() => {});
 
-			if (popup && !popup.isClosed()) {
-				await popup.close().catch(() => {});
-			}
+			await popup.close().catch(() => {});
 
 			const confirmed = await page.evaluate((pattern) => {
 				const confirmPattern = new RegExp(pattern, 'i');
@@ -429,29 +359,15 @@ export class DownloadgaterDownloader {
 				) as HTMLButtonElement | undefined;
 				btn?.click();
 				return !!btn;
-			}, options.confirmButtonPattern);
+			}, step.confirm);
 
-			await timeout(confirmed ? 800 : 500);
-			if ((await this.detectPane(page)) !== options.pane) return;
+			await this.wait(confirmed ? 800 : 500);
 		}
+		if ((await this.detectPane(page)) !== pane) return;
 
 		throw new Error(
-			`DownloadGater ${options.pane} step did not advance. Allow popups and retry.`,
+			`DownloadGater ${pane} step did not advance. Allow popups and retry.`,
 		);
-	}
-
-	/** Honor-system Spotify gate; no Spotify OAuth is required. */
-	private async handleSpotifyStep(page: Page) {
-		await this.handleHonorSystemPopupStep(page, {
-			pane: 'spotify',
-			gateKeys: ['spotifyFollow', 'spotifyPlaylistFollow'],
-			actionButtonPattern: '^(follow|save|open).*spotify$',
-			confirmButtonPattern:
-				"^(i followed|i saved it|i opened it|i['’]?(?:ve)? done it)$",
-			popupUrlPattern: 'open\\.spotify\\.com',
-			maxAttempts: 8,
-			confirmationTimeoutMs: 8_000,
-		});
 	}
 
 	/** "Email capture": one email field and a Next button that enables once valid. */
@@ -461,20 +377,7 @@ export class DownloadgaterDownloader {
 				'This DownloadGater gate requires an email. Set GATE_EMAIL in your .env file.',
 			);
 		}
-		await page.evaluate(
-			(selector, value) => {
-				const el = document.querySelector<HTMLInputElement>(selector);
-				if (!el) return;
-				// React-controlled input: use the native setter so onChange sees it.
-				Object.getOwnPropertyDescriptor(
-					window.HTMLInputElement.prototype,
-					'value',
-				)?.set?.call(el, value);
-				el.dispatchEvent(new Event('input', { bubbles: true }));
-			},
-			DG_EMAIL_INPUT,
-			this.config.email,
-		);
+		await page.evaluate(fillInputs, DG_EMAIL_INPUT, this.config.email);
 		await page.waitForFunction(
 			(selector) =>
 				document.querySelector<HTMLButtonElement>(selector)?.disabled === false,
@@ -515,13 +418,9 @@ export class DownloadgaterDownloader {
 		let spotifyError: string | null = null;
 		const onNavigated = (frame: Frame) => {
 			if (frame !== page.mainFrame()) return;
-			try {
-				const params = new URL(frame.url()).searchParams;
-				unlocked ||= params.has('spotify_unlock');
-				spotifyError = params.get('spotify_error') ?? spotifyError;
-			} catch {
-				// not a URL yet
-			}
+			const params = new URL(frame.url()).searchParams;
+			unlocked ||= params.has('spotify_unlock');
+			spotifyError = params.get('spotify_error') ?? spotifyError;
 		};
 		page.on('framenavigated', onNavigated);
 		try {
@@ -537,7 +436,10 @@ export class DownloadgaterDownloader {
 				throw new Error('DownloadGater Spotify connect button not found.');
 			}
 
-			const authorization = await completeSpotifyAuthorization(this.browser);
+			const authorization = await completeSpotifyAuthorization(
+				this.browser,
+				this.signal,
+			);
 			console.log(`DownloadGater: Spotify authorization ${authorization}`);
 
 			const deadline = Date.now() + 60_000;
@@ -565,7 +467,7 @@ export class DownloadgaterDownloader {
 						'DownloadGater did not open Spotify authorization. Review the gate in the remote browser.',
 					);
 				}
-				await timeout(500);
+				await this.wait(500);
 			}
 			throw new Error(
 				'DownloadGater did not unlock after Spotify authorization.',
@@ -575,53 +477,12 @@ export class DownloadgaterDownloader {
 		}
 	}
 
-	/** Honor-system YouTube subscribe: open the channel, then confirm. */
-	private async handleYoutubeStep(page: Page) {
-		await this.handleHonorSystemPopupStep(page, {
-			pane: 'youtube',
-			gateKeys: ['youtubeSubscribe'],
-			actionButtonPattern: '^subscribe on youtube$',
-			confirmButtonPattern: '^i subscribed$',
-			popupUrlPattern: 'youtube\\.com|youtu\\.be',
-			maxAttempts: 4,
-			confirmationTimeoutMs: 8_000,
-		});
-	}
-
-	private async clickUnlockFinishIfPresent(page: Page): Promise<boolean> {
-		return page.evaluate(() => {
-			const btn = Array.from(document.querySelectorAll('button')).find(
-				(el) =>
-					/^finish$/i.test((el.textContent || '').trim()) &&
-					!(el as HTMLButtonElement).disabled,
-			) as HTMLButtonElement | undefined;
-			btn?.click();
-			return !!btn;
-		});
-	}
-
-	private async readSoundcloudUrlError(page: Page): Promise<string | null> {
-		try {
-			return new URL(page.url()).searchParams.get('soundcloud_error');
-		} catch {
-			return null;
-		}
-	}
-
-	/**
-	 * Honor-system Instagram: open each target (popup), wait for the 5s unlock
-	 * timer, then confirm. Multiple IG targets are served one at a time.
-	 */
-	private async handleInstagramStep(page: Page) {
-		await this.handleHonorSystemPopupStep(page, {
-			pane: 'instagram',
-			gateKeys: ['instagramFollow'],
-			actionButtonPattern: 'follow on instagram',
-			confirmButtonPattern: '^(i followed|i opened it)$',
-			popupUrlPattern: 'instagram\\.com',
-			maxAttempts: 8,
-			confirmationTimeoutMs: 8_000,
-		});
+	private async clickFinish(page: Page) {
+		await page.evaluate(() =>
+			Array.from(document.querySelectorAll('button'))
+				.find((button) => /^finish$/i.test((button.textContent || '').trim()))
+				?.click(),
+		);
 	}
 
 	private async handleSoundcloudConnect(page: Page) {
@@ -636,18 +497,8 @@ export class DownloadgaterDownloader {
 				);
 			}
 			await page.focus('textarea');
-			await page.evaluate((value) => {
-				const el = document.querySelector('textarea');
-				if (!el) return;
-				const setter = Object.getOwnPropertyDescriptor(
-					window.HTMLTextAreaElement.prototype,
-					'value',
-				)?.set;
-				setter?.call(el, value);
-				el.dispatchEvent(new Event('input', { bubbles: true }));
-				el.dispatchEvent(new Event('change', { bubbles: true }));
-			}, comment);
-			await timeout(300);
+			await page.evaluate(fillInputs, 'textarea', comment);
+			await this.wait(300);
 		}
 
 		const clicked = await page.evaluate(() => {
@@ -667,238 +518,58 @@ export class DownloadgaterDownloader {
 			throw new Error('DownloadGater SoundCloud connect button not found.');
 		}
 
-		// Same-tab OAuth (window.location.assign) — keep one loop like the working
-		// Nico Chromium flow: wait for authorize → click Allow → wait for unlock.
-		// Never treat "still on downloadgater Connecting…" as done, and never click
-		// email "Continue".
-		const hardDeadline = Date.now() + 12 * 60_000;
-		let deadline = Date.now() + 120_000;
-		while (Date.now() < deadline) {
-			// Authorize may open in this tab or in another one.
-			const active =
-				(await findSoundcloudAuthorizePage(this.browser)) ??
-				[page, ...(await this.browser.pages(true))].find(
-					(candidate) =>
-						!candidate.isClosed() && isSoundcloudHost(candidate.url()),
-				) ??
-				page;
-
-			if (active.isClosed()) {
-				await timeout(300);
-				continue;
+		// OAuth normally runs in this tab. Never navigate it away from the callback
+		// endpoint; that drops the unlock token.
+		await this.approveSoundcloudOauth('DownloadGater', async () => {
+			if (!/^https:\/\/(www\.)?downloadgater\.com\/(?!api\/)/i.test(page.url()))
+				return false;
+			const error = soundcloudUrlError(page);
+			if (error) {
+				throw new Error(`DownloadGater SoundCloud unlock failed: ${error}`);
 			}
-
-			const url = active.url();
-
-			if (isSoundcloudHost(url)) {
-				const allowed = await this.clickSoundcloudOauthAllow(active);
-				if (!allowed) {
-					// Authorize shell can render before #submit_approval is attached.
-					await timeout(400);
-				} else {
-					deadline = Math.min(
-						hardDeadline,
-						Math.max(deadline, Date.now() + 120_000),
-					);
-					await timeout(1_000);
-				}
-				continue;
-			}
-
-			if (!url.includes('downloadgater.com')) {
-				await timeout(300);
-				continue;
-			}
-
-			// Still on the OAuth callback endpoint — wait for the gate redirect.
-			// Do not navigate away; that drops the unlock token.
-			if (/\/api\/soundcloud\/callback/i.test(url)) {
-				await timeout(300);
-				continue;
-			}
-
-			const soundcloudError = await this.readSoundcloudUrlError(active);
-			if (soundcloudError) {
-				throw new Error(
-					`DownloadGater SoundCloud unlock failed: ${soundcloudError}`,
-				);
-			}
-
-			try {
-				if (await this.soundcloudStepDone(page, active)) return;
-			} catch (error) {
-				// The gate's tab itself goes to SoundCloud and back.
-				if (!isNavigationError(error)) throw error;
-			}
-
-			await timeout(400);
-		}
-
-		throw new Error(
-			'DownloadGater did not unlock after SoundCloud OAuth. Check Allow was clicked / Initialize Logins.',
-		);
+			return this.soundcloudStepDone(page).catch((error) => {
+				if (isNavigationError(error)) return false;
+				throw error;
+			});
+		});
 	}
 
 	/** Whether the gate went on after the SoundCloud step. */
-	private async soundcloudStepDone(page: Page, active: Page): Promise<boolean> {
-		await this.clickUnlockFinishIfPresent(active);
-		if (await this.hasDownloadButton(active)) {
-			await timeout(500);
-			return true;
-		}
-		// Unlock query is present briefly, then stripped into localStorage by the SPA.
-		if (/[?&]unlock=/i.test(active.url())) {
-			await timeout(1_500);
-			return true;
-		}
-		if (page.isClosed()) return false;
+	private async soundcloudStepDone(page: Page): Promise<boolean> {
 		const pane = await this.detectPane(page);
+		// Unlock query is present briefly, then stripped into localStorage by the SPA.
+		if (/[?&]unlock=/i.test(page.url())) {
+			await this.wait(1_500);
+			return true;
+		}
 		if (pane === 'soundcloud' || pane === 'unknown') return false;
-		await timeout(500);
+		await this.wait(500);
 		return true;
 	}
 
-	private async clickSoundcloudOauthAllow(oauthPage: Page): Promise<boolean> {
-		if (await clickSoundcloudAllow(oauthPage)) {
-			console.log('DownloadGater: clicked SoundCloud Allow');
-			return true;
-		}
-		const loggedIn = await waitForSoundcloudLogin(oauthPage, {
-			interactive: this.config.browserMode === 'headed',
-			onWaiting: () =>
-				this.emitProgress(
-					'handling_gates',
-					'Log in to SoundCloud in the browser to continue...',
-					50,
-					{
-						currentGate: 'soundcloud',
-						browserActive: true,
-						requiresAttention: true,
-					},
-				),
-		});
-		return loggedIn && clickSoundcloudAllow(oauthPage);
-	}
-
-	private async handleDownload(page: Page) {
+	private async handleDownload(page: Page): Promise<string> {
 		this.emitProgress(
 			'handling_gates',
 			'Preparing DownloadGater download...',
 			75,
 		);
 
-		const client = await page.createCDPSession();
-		await client.send('Browser.setDownloadBehavior', {
-			behavior: 'allow',
-			downloadPath: './downloads',
-			eventsEnabled: true,
-		});
-
-		let downloadGuid: string | null = null;
-		let downloadCompleteResolve: (value: string) => void;
-		let downloadCompleteReject: (reason: Error) => void;
-		const downloadCompletePromise = new Promise<string>((resolve, reject) => {
-			downloadCompleteResolve = resolve;
-			downloadCompleteReject = reject;
-		});
-		const cancelPendingDownloadWait = () => {
-			downloadCompleteReject(new Error('Download was canceled'));
-		};
-		this.cancelPendingDownloadWait = cancelPendingDownloadWait;
-		const downloadTimer = setTimeout(
-			() =>
-				downloadCompleteReject(
-					new Error('DownloadGater download did not complete in time'),
+		return captureBrowserDownload(page, {
+			label: 'DownloadGater',
+			click: () =>
+				page.evaluate(() =>
+					Array.from(document.querySelectorAll('button'))
+						.find((button) =>
+							/^(download file|download zip)$/i.test(
+								(button.textContent || '').trim(),
+							),
+						)
+						?.click(),
 				),
-			5 * 60_000,
-		);
-
-		const pBar = new SingleBar(
-			{
-				format:
-					'{prefix} {bar} {percentage}% | {current_mb}/{total_mb} MB | ETA: {eta_formatted}',
-				hideCursor: true,
-				stream: progressBarStream(),
-			},
-			{
-				barCompleteChar: '█',
-				barIncompleteChar: '░',
-				format: Presets.shades_classic.format,
-			},
-		);
-
-		client.on('Browser.downloadWillBegin', (event) => {
-			downloadGuid = event.guid;
-			this.downloadFilename = event.suggestedFilename;
-			console.log('Download started:', this.downloadFilename);
-			this.emitProgress(
-				'downloading',
-				`Downloading ${this.downloadFilename}...`,
-				0,
-			);
+			signal: this.signal,
+			onProgress: this.progressCallback,
+			// The server may have to build a ZIP first.
+			startTimeoutMs: 5 * 60_000,
 		});
-
-		client.on('Browser.downloadProgress', (event) => {
-			if (event.guid !== downloadGuid || !this.downloadFilename) return;
-			if (event.state === 'completed') {
-				pBar.stop();
-				console.log('Download completed');
-				this.emitProgress('downloading', 'Download complete', 100);
-				downloadCompleteResolve(this.downloadFilename);
-			} else if (event.state === 'inProgress') {
-				const { receivedBytes, totalBytes } = event;
-				if (pBar.isActive) {
-					pBar.update(receivedBytes, {
-						total_mb: Number((totalBytes / 1024 / 1024).toFixed(2)),
-						current_mb: Number((receivedBytes / 1024 / 1024).toFixed(2)),
-					});
-				} else {
-					pBar.start(totalBytes, receivedBytes, { prefix: 'Downloading' });
-				}
-				this.emitProgress(
-					'downloading',
-					`Downloading... ${(receivedBytes / 1024 / 1024).toFixed(1)} / ${(totalBytes / 1024 / 1024).toFixed(1)} MB`,
-					0,
-					{ downloadBytes: receivedBytes, totalBytes },
-				);
-			} else if (event.state === 'canceled') {
-				pBar.stop();
-				downloadCompleteReject(new Error('Download was canceled'));
-			}
-		});
-
-		const clickDownload = async () => {
-			await page.evaluate(() => {
-				const btn = Array.from(document.querySelectorAll('button')).find((el) =>
-					/^(download file|download zip)$/i.test((el.textContent || '').trim()),
-				) as HTMLButtonElement | undefined;
-				btn?.click();
-			});
-		};
-
-		const retryTimer = setTimeout(async () => {
-			if (!downloadGuid) {
-				console.log(
-					'Download not started after 10 seconds, clicking button again...',
-				);
-				try {
-					await clickDownload();
-				} catch {
-					// ignore
-				}
-			}
-		}, 10_000);
-
-		try {
-			await Promise.all([clickDownload(), downloadCompletePromise]);
-		} finally {
-			if (this.cancelPendingDownloadWait === cancelPendingDownloadWait) {
-				this.cancelPendingDownloadWait = null;
-			}
-			clearTimeout(downloadTimer);
-			clearTimeout(retryTimer);
-			pBar.stop();
-			await client.detach().catch(() => {});
-		}
 	}
 }

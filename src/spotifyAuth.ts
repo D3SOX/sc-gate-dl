@@ -1,8 +1,9 @@
-import type { Browser, Page } from 'puppeteer';
-import Selectors from './selectors';
-import { loadCookies, timeout } from './utils';
+import type { Browser, Page } from 'puppeteer-core';
+import * as Selectors from './selectors';
+import { errorMessage, loadCookies, timeout } from './utils';
 
 export const SPOTIFY_COOKIES_FILE = 'spotify-cookies.json';
+const SIGN_IN_HINT = `Sign in to Spotify under Settings > Accounts in the Web UI or with \`bun start --login\`, or export your cookies to ${SPOTIFY_COOKIES_FILE}.`;
 
 /** Loads spotify-cookies.json into the browser. False when the file is missing. */
 export async function injectSpotifyCookies(browser: Browser): Promise<boolean> {
@@ -12,9 +13,7 @@ export async function injectSpotifyCookies(browser: Browser): Promise<boolean> {
 		cookies = await loadCookies(SPOTIFY_COOKIES_FILE);
 	} catch (error) {
 		// Spotify is optional; a broken export must not stop SoundCloud-only gates.
-		console.warn(
-			`Ignoring ${SPOTIFY_COOKIES_FILE}: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		console.warn(`Ignoring ${SPOTIFY_COOKIES_FILE}: ${errorMessage(error)}`);
 		return false;
 	}
 	await browser.defaultBrowserContext().setCookie(...cookies);
@@ -23,7 +22,7 @@ export async function injectSpotifyCookies(browser: Browser): Promise<boolean> {
 
 export function missingSpotifyCookiesError(platform: string): Error {
 	return new Error(
-		`${platform} requires Spotify for this gate. Export your Spotify cookies and save them to ${SPOTIFY_COOKIES_FILE} in the project root.`,
+		`${platform} requires Spotify for this gate. ${SIGN_IN_HINT}`,
 	);
 }
 
@@ -56,11 +55,12 @@ export async function findSpotifyAuthorizePage(
  */
 export async function completeSpotifyAuthorization(
 	browser: Browser,
-	{ appearTimeoutMs = 15_000, finishTimeoutMs = 60_000 } = {},
+	signal: AbortSignal,
 ): Promise<'approved' | 'redirected' | 'not_opened'> {
-	const appearDeadline = Date.now() + appearTimeoutMs;
+	const appearDeadline = Date.now() + 15_000;
 	let authPage: Page | null = null;
 	while (!authPage && Date.now() < appearDeadline) {
+		signal.throwIfAborted();
 		authPage = await findSpotifyAuthorizePage(browser);
 		if (!authPage) await timeout(250);
 	}
@@ -68,14 +68,13 @@ export async function completeSpotifyAuthorization(
 
 	const finished = () =>
 		authPage.isClosed() || !isSpotifyAuthorizeUrl(authPage.url());
-	const finishDeadline = Date.now() + finishTimeoutMs;
+	const finishDeadline = Date.now() + 60_000;
 	let clicked = false;
 	let lastClickAt = 0;
 	while (!finished() && Date.now() < finishDeadline) {
+		signal.throwIfAborted();
 		if (/\/login/.test(new URL(authPage.url()).pathname)) {
-			throw new Error(
-				`Spotify asked to sign in. Refresh ${SPOTIFY_COOKIES_FILE} with cookies from a logged-in session.`,
-			);
+			throw new Error(`Spotify asked to sign in. ${SIGN_IN_HINT}`);
 		}
 		// Agree shifts down as the consent page settles, so the first click can
 		// miss it. Click again while the consent page stays open.

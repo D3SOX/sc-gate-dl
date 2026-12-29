@@ -1,10 +1,8 @@
-import { basename, join } from 'node:path';
-import { filenameFromContentDisposition } from './contentDisposition';
-import { reserveDownloadFilename } from './downloadRename';
-import { downloadProgressReporter, saveDownloadStream } from './downloadStream';
-import { inspectHypedditPage, NoHypedditDownloadError } from './hypedditLinks';
+import { cookieHeader, storeCookies } from './cookieJar';
+import { DirectDownloader } from './directDownload';
+import { HypedditGateError, inspectHypedditPage } from './hypedditLinks';
 import type { GateConfig, ProgressCallback } from './types';
-import { sanitizeFilenamePart } from './utils';
+import { CHROME_USER_AGENT, errorMessage } from './utils';
 
 // Steps whose Hypeddit "gate" is purely client-side: clicking through them only
 // toggles CSS classes and, on the download request, declares the step as skipped
@@ -32,18 +30,7 @@ const BROWSERLESS_WHEN_MARKUP: Record<string, RegExp> = {
 // skip_gate_steps[], so neither do we.
 const UNDECLARED_STEPS = new Set(['dn']);
 
-/** Config errors must not fall through as "try the browser" — browser fails the same way. */
-export class BrowserlessConfigError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = 'BrowserlessConfigError';
-	}
-}
-
 const HYPEDDIT_ORIGIN = 'https://hypeddit.com';
-const USER_AGENT =
-	'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-
 interface GateData {
 	csrfToken: string;
 	gvt: string;
@@ -164,35 +151,28 @@ export function planBrowserlessGate(
 	return unsupported.length ? { unsupported } : { chosen, skipGateSteps };
 }
 
-// Smart-link selection pages list multiple platforms; follow the Hypeddit anchor.
-function findSmartLinkHypedditUrl(html: string): string | null {
-	const anchor = html.match(
-		/<a[^>]*data-type=["']hypeddit["'][^>]*href=["']([^"']+)["']/,
-	)?.[1];
-	if (anchor) {
-		return anchor;
-	}
-	return (
-		html.match(
-			/<a[^>]*href=["']([^"']+)["'][^>]*data-type=["']hypeddit["']/,
-		)?.[1] ?? null
-	);
-}
-
 export class HypedditHttpDownloader {
 	private readonly config: GateConfig;
 	private readonly progressCallback: ProgressCallback | null;
 	private cookies = new Map<string, string>();
 	private csrfToken = '';
 	private abortController = new AbortController();
+	private readonly direct = new DirectDownloader();
 
 	constructor(config: GateConfig, progressCallback?: ProgressCallback) {
 		this.config = config;
 		this.progressCallback = progressCallback ?? null;
+		this.direct.setProgressCallback((stage, message, percent, extra) =>
+			progressCallback?.(stage, message, percent, {
+				...extra,
+				browserless: true,
+			}),
+		);
 	}
 
 	async close(): Promise<void> {
 		this.abortController.abort();
+		await this.direct.close();
 	}
 
 	// Attempts to download the file without a browser. Returns the saved filename,
@@ -222,7 +202,7 @@ export class HypedditHttpDownloader {
 			const needsEmail = plan.chosen.includes('email');
 
 			if (needsEmail && !this.config.email) {
-				throw new BrowserlessConfigError(
+				throw new HypedditGateError(
 					'This Hypeddit gate requires an email. Set GATE_EMAIL in your .env file.',
 				);
 			}
@@ -264,19 +244,14 @@ export class HypedditHttpDownloader {
 				return null;
 			}
 
-			return await this.saveFile(downloadUrl);
+			return await this.direct.downloadAudio(downloadUrl);
 		} catch (error) {
 			if (this.abortController.signal.aborted) {
 				throw new Error('Download cancelled');
 			}
-			if (
-				error instanceof BrowserlessConfigError ||
-				error instanceof NoHypedditDownloadError
-			) {
-				throw error;
-			}
+			if (error instanceof HypedditGateError) throw error;
 			console.log(
-				`Browserless attempt failed (${error instanceof Error ? error.message : 'unknown error'}), falling back to browser`,
+				`Browserless attempt failed (${errorMessage(error)}), falling back to browser`,
 			);
 			return null;
 		}
@@ -320,48 +295,6 @@ export class HypedditHttpDownloader {
 		return null;
 	}
 
-	private async saveFile(downloadUrl: string): Promise<string> {
-		this.progressCallback?.('downloading', 'Downloading file...', 0);
-		const response = await fetch(downloadUrl, {
-			signal: this.abortController.signal,
-		});
-		if (!response.ok || !response.body) {
-			throw new Error(`Download request failed: ${response.status}`);
-		}
-
-		const suggestedFilename =
-			filenameFromContentDisposition(
-				response.headers.get('content-disposition'),
-			) ??
-			filenameFromContentDisposition(
-				new URL(downloadUrl).searchParams.get('response-content-disposition'),
-			) ??
-			'download';
-		const filename =
-			sanitizeFilenamePart(basename(suggestedFilename)) || 'download';
-
-		const totalBytes = Number(response.headers.get('content-length')) || 0;
-		const reservedFilename = await reserveDownloadFilename(
-			'./downloads',
-			filename,
-		);
-		await saveDownloadStream(
-			response.body,
-			join('./downloads', reservedFilename),
-			{
-				totalBytes,
-				signal: this.abortController.signal,
-				onProgress: downloadProgressReporter(this.progressCallback, {
-					browserless: true,
-				}),
-			},
-		);
-
-		console.log(`Browserless: downloaded ${reservedFilename}`);
-		this.progressCallback?.('downloading', 'Download complete', 100);
-		return reservedFilename;
-	}
-
 	private async fetchGatePage(
 		url: string,
 	): Promise<{ html: string; finalUrl: string }> {
@@ -372,16 +305,14 @@ export class HypedditHttpDownloader {
 		// A custom smartlink button can point to a real Hypeddit gate too.
 		const visited = new Set([finalUrl]);
 		for (let hop = 0; hop < 5 && !matchHiddenInput(html, 'gvt'); hop++) {
-			const smartLinkUrl =
-				inspectHypedditPage(html, finalUrl) || findSmartLinkHypedditUrl(html);
-			if (smartLinkUrl) {
-				if (visited.has(smartLinkUrl))
-					throw new Error('Hypeddit smartlink loop detected.');
-				visited.add(smartLinkUrl);
-				console.log(`Browserless: following smart link to ${smartLinkUrl}`);
-				finalUrl = smartLinkUrl;
-				html = await this.get(finalUrl);
-			} else break;
+			const smartLinkUrl = inspectHypedditPage(html, finalUrl);
+			if (!smartLinkUrl) break;
+			if (visited.has(smartLinkUrl))
+				throw new Error('Hypeddit smartlink loop detected.');
+			visited.add(smartLinkUrl);
+			console.log(`Browserless: following smart link to ${smartLinkUrl}`);
+			finalUrl = smartLinkUrl;
+			html = await this.get(finalUrl);
 		}
 
 		return { html, finalUrl };
@@ -389,11 +320,11 @@ export class HypedditHttpDownloader {
 
 	private async get(url: string): Promise<string> {
 		const response = await fetch(url, {
-			headers: { 'User-Agent': USER_AGENT },
+			headers: { 'User-Agent': CHROME_USER_AGENT },
 			redirect: 'follow',
 			signal: this.abortController.signal,
 		});
-		this.storeCookies(response);
+		storeCookies(this.cookies, response);
 		return await response.text();
 	}
 
@@ -407,36 +338,19 @@ export class HypedditHttpDownloader {
 		const response = await fetch(`${HYPEDDIT_ORIGIN}${path}`, {
 			method: 'POST',
 			headers: {
-				'User-Agent': USER_AGENT,
+				'User-Agent': CHROME_USER_AGENT,
 				'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
 				Accept: 'application/json, text/javascript, */*; q=0.01',
 				'X-Requested-With': 'XMLHttpRequest',
 				'X-CSRF-TOKEN': this.csrfToken,
 				Origin: HYPEDDIT_ORIGIN,
 				Referer: referer,
-				Cookie: this.cookieHeader(),
+				Cookie: cookieHeader(this.cookies),
 			},
 			body: params.toString(),
 			signal: this.abortController.signal,
 		});
-		this.storeCookies(response);
+		storeCookies(this.cookies, response);
 		return response;
-	}
-
-	private storeCookies(response: Response): void {
-		const setCookie = response.headers.getSetCookie?.() ?? [];
-		for (const entry of setCookie) {
-			const pair = entry.split(';')[0] ?? '';
-			const eq = pair.indexOf('=');
-			if (eq > 0) {
-				this.cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
-			}
-		}
-	}
-
-	private cookieHeader(): string {
-		return Array.from(this.cookies.entries())
-			.map(([name, value]) => `${name}=${value}`)
-			.join('; ');
 	}
 }

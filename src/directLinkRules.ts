@@ -1,10 +1,16 @@
+import { LOSSLESS_EXTENSIONS, LOSSY_EXTENSIONS } from './outputFormat';
+
 /**
  * Shared direct-download URL rules (no imports from utils / downloaders) so
  * matchers and the downloader cannot drift apart.
  */
 
-export const AUDIO_OR_ARCHIVE_EXT_RE =
-	/\.(mp3|wav|flac|aiff|aif|m4a|aac|ogg|opus|zip|rar)(\?|$)/i;
+export const AUDIO_OR_ARCHIVE_EXT_RE = new RegExp(
+	`(?:${['.mp3', ...LOSSLESS_EXTENSIONS, ...LOSSY_EXTENSIONS, '.zip', '.rar']
+		.join('|')
+		.replaceAll('.', '\\.')})(?:\\?|$)`,
+	'i',
+);
 
 /** Drive share links and the download host they are rewritten to. */
 const DRIVE_HOST_RE = /(?:^|\.)drive(?:\.usercontent)?\.google\.com$/i;
@@ -22,7 +28,7 @@ export function isKnownDirectDownloadHost(hostname: string): boolean {
 }
 
 /** Extract a validated Drive file id from path (`/file/d/ID`) or `id` query. */
-export function extractDriveFileId(url: URL): string | null {
+function extractDriveFileId(url: URL): string | null {
 	const fromPath = url.pathname.match(/\/file\/d\/([^/]+)/)?.[1];
 	if (fromPath && DRIVE_FILE_ID_RE.test(fromPath)) return fromPath;
 	const fromQuery = url.searchParams.get('id');
@@ -33,18 +39,13 @@ export function extractDriveFileId(url: URL): string | null {
 /** True when a parsed URL looks like a direct file link, not an HTML gate page. */
 export function urlLooksLikeDirectDownload(url: URL): boolean {
 	if (!/^https?:$/i.test(url.protocol)) return false;
-	const host = url.hostname.toLowerCase();
-	if (
-		/(?:^|\.)dropbox\.com$/i.test(host) ||
-		/(?:^|\.)dropboxusercontent\.com$/i.test(host)
-	) {
-		return true;
-	}
-	if (DRIVE_HOST_RE.test(host)) {
+	if (DRIVE_HOST_RE.test(url.hostname)) {
 		return extractDriveFileId(url) !== null;
 	}
-	if (AUDIO_OR_ARCHIVE_EXT_RE.test(url.pathname)) return true;
-	return false;
+	return (
+		isKnownDirectDownloadHost(url.hostname) ||
+		AUDIO_OR_ARCHIVE_EXT_RE.test(url.pathname)
+	);
 }
 
 /**

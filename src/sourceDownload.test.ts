@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { DirectDownloader } from './directDownload';
 import { DroploudDownloader } from './droploud';
 import { HypedditDownloader } from './hypeddit';
 import { HypedditHttpDownloader } from './hypedditHttp';
@@ -59,6 +60,25 @@ describe('downloadSource', () => {
 		http.mockResolvedValueOnce(null);
 		expect(await downloadSource(hypeddit, options(events))).toBe('track.wav');
 		expect(events).toEqual(['config', 'open', 'ready', 'gate', 'close']);
+	});
+
+	test('reports a direct download as browserless', async () => {
+		spyOn(DirectDownloader.prototype, 'downloadAudio').mockImplementation(
+			async function (this: DirectDownloader) {
+				// biome-ignore lint/complexity/useLiteralKeys: the callback the gates set is private.
+				this['progressCallback']?.('downloading', 'Downloading...', 10);
+				return 'track.wav';
+			},
+		);
+		const seen: unknown[] = [];
+		await downloadSource(
+			{ provider: 'direct', url: 'https://cdn.test/track.wav' },
+			options([], {
+				onProgress: (_stage, _message, percent, extra) =>
+					seen.push([percent, extra]),
+			}),
+		);
+		expect(seen).toEqual([[10, { browserless: true }]]);
 	});
 
 	test('closes the browser when the gate fails or the user cancels', async () => {
