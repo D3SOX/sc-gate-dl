@@ -47,7 +47,7 @@ const inDocs = path.startsWith('/docs');
 			</a>
 			<nav aria-label="Site">
 				<Search />
-				<a href="/docs/" aria-current={inDocs ? 'page' : undefined}><BookOpen size={18} aria-hidden="true" /> Docs</a>
+				<a href="/docs/" aria-current={inDocs ? 'page' : undefined}><BookOpen size={18} /> Docs</a>
 				<a href={repoUrl}><BrandIcon icon={siGithub} size={17} /> GitHub</a>
 			</nav>
 		</header>
@@ -56,11 +56,11 @@ const inDocs = path.startsWith('/docs');
 		</main>
 		<footer class="site-footer">
 			<p>
-				<Scale size={16} aria-hidden="true" /> <span class="nowrap">sc-gate-dl</span> is free software under <a href={`${repoUrl}/blob/master/LICENSE`}>AGPL-3.0</a>.
+				<Scale size={16} /> <span class="nowrap">sc-gate-dl</span> is free software under <a href={`${repoUrl}/blob/master/LICENSE`}>AGPL-3.0</a>.
 				Not affiliated with SoundCloud or any gate site.
 			</p>
 			<p>
-				<Bug size={16} aria-hidden="true" /><a href={`${repoUrl}/issues`}>Report an issue</a>
+				<Bug size={16} /><a href={`${repoUrl}/issues`}>Report an issue</a>
 			</p>
 		</footer>
 		<CodeCopy />
@@ -117,7 +117,7 @@ const inDocs = path.startsWith('/docs');
 
 	nav a[aria-current='page'] {
 		text-decoration: underline;
-		text-decoration-color: var(--label);
+		text-decoration-color: var(--accent);
 		text-decoration-thickness: 2px;
 		text-underline-offset: 0.45em;
 	}

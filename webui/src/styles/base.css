@@ -1,0 +1,96 @@
+/* The look shared by the Web UI and the docs site. */
+:root {
+	color-scheme: dark;
+
+	/* Page and surfaces */
+	--bg: #0a0a0f;
+	--surface: #12121a;
+	--surface-raised: #1a1a26;
+
+	/* Type and lines */
+	--type: #f0f0f5;
+	--type-soft: #8888a0;
+	--rule: #5a5a70;
+	--hairline: #2a2a3a;
+	--scrollbar: #6e6e86; /* 3:1 on every surface */
+
+	/* Action and progress; focus */
+	--accent: #ff6b35;
+	--accent-hover: #ff8a5c;
+	--on-accent: #0a0a0f;
+	--focus: #00d9ff;
+
+	--ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+}
+
+body {
+	font-family: var(--font);
+	color: var(--type);
+	background-color: var(--bg);
+	/* Faint glow and grain */
+	background-image:
+		radial-gradient(ellipse at top, rgb(255 107 53 / 3%) 0%, transparent 50%),
+		radial-gradient(
+			ellipse at bottom right,
+			rgb(0 217 255 / 2%) 0%,
+			transparent 50%
+		),
+		url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+	background-attachment: fixed;
+	min-height: 100svh;
+	-webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 3px;
+}
+
+::selection {
+	background: var(--accent);
+	color: var(--on-accent);
+}
+
+/* A slim thumb without arrow buttons. Chromium ignores these rules when
+   scrollbar-color is set, and touch devices keep their overlay scrollbars. */
+@media not (pointer: coarse) {
+	::-webkit-scrollbar {
+		width: 0.75rem;
+		height: 0.75rem;
+	}
+
+	::-webkit-scrollbar-track,
+	::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+
+	::-webkit-scrollbar-thumb {
+		background: var(--scrollbar) content-box;
+		border: 3px solid transparent;
+		border-radius: 999px;
+	}
+
+	::-webkit-scrollbar-thumb:hover,
+	::-webkit-scrollbar-thumb:active {
+		background-color: var(--type-soft);
+	}
+}
+
+/* Firefox. Checks the thumb because Firefox 153 only knows ::-webkit-scrollbar. */
+@supports not selector(::-webkit-scrollbar-thumb) {
+	:root {
+		scrollbar-color: var(--scrollbar) transparent;
+	}
+}

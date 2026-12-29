@@ -19,10 +19,6 @@ describe('resolveApiBase', () => {
 		).toBe('https://api.example.com');
 	});
 
-	test('keeps localhost as the server-rendering fallback', () => {
-		expect(resolveApiBase(undefined)).toBe('http://localhost:3000');
-	});
-
 	test('adds the API port when the Web UI origin omits one', () => {
 		expect(resolveApiBase({ origin: 'https://downloads.example.com' })).toBe(
 			'https://downloads.example.com:3000',

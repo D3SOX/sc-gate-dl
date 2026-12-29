@@ -1,13 +1,11 @@
-export type MobileTouch = {
-	identifier: number;
-	clientX: number;
-	clientY: number;
-};
+type MobileTouch = Pick<Touch, 'identifier' | 'clientX' | 'clientY'>;
+
+/** How far a finger may slip, in px, before it counts as a drag. */
+const MOVE_TOLERANCE = 10;
+const LONG_PRESS_MS = 550;
 
 type MobileRemoteControlOptions = {
 	getZoom: () => number;
-	moveTolerance: number;
-	longPressMs: number;
 	schedule: (callback: () => void, delay: number) => () => void;
 	movePointerBy: (deltaX: number, deltaY: number) => void;
 	click: (button: 0 | 2) => void;
@@ -30,18 +28,13 @@ type TouchSession = {
 	cancelHold: (() => void) | null;
 };
 
-const centerOfFirstTwoTouches = (touches: readonly MobileTouch[]) => {
-	if (touches.length < 2) return null;
-	return {
-		x: (touches[0].clientX + touches[1].clientX) / 2,
-		y: (touches[0].clientY + touches[1].clientY) / 2,
-	};
-};
+const centerOfFirstTwoTouches = ([first, second]: readonly MobileTouch[]) => ({
+	x: (first.clientX + second.clientX) / 2,
+	y: (first.clientY + second.clientY) / 2,
+});
 
 export function createMobileRemoteControls({
 	getZoom,
-	moveTolerance,
-	longPressMs,
 	schedule,
 	movePointerBy,
 	click,
@@ -86,7 +79,7 @@ export function createMobileRemoteControls({
 		session.cancelHold = schedule(() => {
 			if (!session || session.moved || session.multiple) return;
 			session.longPressed = true;
-		}, longPressMs);
+		}, LONG_PRESS_MS);
 	};
 
 	return {
@@ -94,6 +87,7 @@ export function createMobileRemoteControls({
 			if (touches.length >= 2) {
 				if (session) session.multiple = true;
 				cancelHold();
+				finishZoom();
 				panCenter = centerOfFirstTwoTouches(touches);
 				setPanning(getZoom() > 1);
 				return;
@@ -106,7 +100,7 @@ export function createMobileRemoteControls({
 				if (session) session.multiple = true;
 				cancelHold();
 				const nextCenter = centerOfFirstTwoTouches(touches);
-				if (getZoom() > 1 && panCenter && nextCenter) {
+				if (getZoom() > 1 && panCenter) {
 					panBy(nextCenter.x - panCenter.x, nextCenter.y - panCenter.y);
 				}
 				panCenter = nextCenter;
@@ -118,20 +112,13 @@ export function createMobileRemoteControls({
 				(candidate) => candidate.identifier === session?.identifier,
 			);
 			if (!touch) return;
-			const previousX = session.lastX;
-			const previousY = session.lastY;
-			session.lastX = touch.clientX;
-			session.lastY = touch.clientY;
-			let startedMoving = false;
-			if (
-				!session.moved &&
-				Math.hypot(
+			if (!session.moved) {
+				const distance = Math.hypot(
 					touch.clientX - session.startX,
 					touch.clientY - session.startY,
-				) > moveTolerance
-			) {
+				);
+				if (distance <= MOVE_TOLERANCE) return;
 				session.moved = true;
-				startedMoving = true;
 				if (session.longPressed) {
 					session.zooming = true;
 					setZooming(true);
@@ -139,32 +126,23 @@ export function createMobileRemoteControls({
 					cancelHold();
 				}
 			}
-			if (!session.moved) return;
-			if (session.zooming) {
-				zoomBy(
-					(startedMoving ? session.startY : previousY) - touch.clientY,
-					session.startX,
-					session.startY,
-				);
-				return;
-			}
-			movePointerBy(
-				touch.clientX - (startedMoving ? session.startX : previousX),
-				touch.clientY - (startedMoving ? session.startY : previousY),
-			);
+			const deltaX = touch.clientX - session.lastX;
+			const deltaY = touch.clientY - session.lastY;
+			session.lastX = touch.clientX;
+			session.lastY = touch.clientY;
+			if (session.zooming) zoomBy(-deltaY, session.startX, session.startY);
+			else movePointerBy(deltaX, deltaY);
 		},
 
-		end(
-			touches: readonly MobileTouch[],
-			_changedTouches: readonly MobileTouch[],
-		) {
-			if (touches.length > 0) {
-				if (touches.length < 2) {
-					finishPan();
-					if (touches[0]) {
-						startSingleTouch(touches[0], true);
-					}
-				}
+		/** With the fingers that are still down. */
+		end(touches: readonly MobileTouch[]) {
+			if (touches.length >= 2) {
+				panCenter = centerOfFirstTwoTouches(touches);
+				return;
+			}
+			if (touches[0]) {
+				finishPan();
+				startSingleTouch(touches[0], true);
 				return;
 			}
 

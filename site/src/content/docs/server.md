@@ -34,7 +34,7 @@ Then open the Web UI at `http://SERVER:4321`, go to **Settings**, and sign in to
 - **Data:** Logins, settings, history, the queue, and downloads are in the `data` volume, mounted at `/data`. Its `.env` holds what you save in **Settings**.
 - **Other settings:** Add [variables](/docs/configuration/) that **Settings** doesn't show under `environment` in `compose.yaml`. Variables set there override **Settings**.
 - **Server music folder:** To save finished files into a folder on the server, uncomment the two `/music` lines in `compose.yaml`. The folder must be writable for UID `1000`.
-- **Ports:** Keep the host ports `3000` and `4321`, because the Web UI calls the API on port `3000` of its own host. If you change `6080`, set `BROWSER_VIEW_URL` too.
+- **Ports:** The Web UI calls the API on port `3000` of its own host. If you change host port `3000`, set `PUBLIC_API_BASE_URL` too (e.g. `http://192.168.1.50:4000`). If you change `4321`, add the new address to `SC_GATE_DL_ALLOWED_ORIGINS`, and if you change `6080`, set `BROWSER_VIEW_URL`.
 - **Published address:** For [Tailscale](#private-access-with-tailscale) or a reverse proxy running directly on the host, publish the ports as `127.0.0.1:3000:3000` and so on. A Tailscale container with bridge networking can't reach `127.0.0.1` of the host, so publish them on the address of Docker's bridge instead, usually `172.17.0.1:3000:3000`.
 
 The Web UI tells you when a new version is out. Update to the newest image, which is also rebuilt once a week for a current yt-dlp and Firefox:
@@ -67,182 +67,11 @@ What it does:
 
 Afterwards, fill in the gate variables in `.env` (see [Installation](/docs/installation/#1-create-the-env-file)) and restart `sc-gate-app.service`.
 
-**To update,** run the same command again. It installs the newest release, updates yt-dlp on Debian, rewrites the systemd unit files, and restarts the stack. Your `.env`, logins, and VNC password stay.
+**To update,** run the same command again. It installs the newest release, updates noVNC, curl-impersonate and (on Debian) yt-dlp, rewrites the systemd unit files, and restarts the stack. Your `.env`, logins, and VNC password stay.
 
-### Manual setup
+To see what the script does before you run it, [read it first](https://github.com/D3SOX/sc-gate-dl/blob/release/install-server.sh). It also works on other distributions with systemd and takes over an existing manual setup: it asks you to install the packages it names, and keeps your `.env` and VNC password.
 
-Requires a Linux host with systemd user services, `~/sc-gate-dl` [installed](/docs/installation/), and LAN/proxy access to ports `3000` (API), `4321` (Web UI), and `6080` (noVNC). Keep raw VNC (`5900`) bound to localhost.
-
-#### 1. Install packages
-
-On Arch Linux / Arch Linux ARM (`at-spi2-core` and `libxtst` are only needed for Droploud Firefox reposts):
-
-```bash
-sudo pacman -S --needed xorg-server-xvfb xorg-xauth x11vnc python at-spi2-core libxtst
-```
-
-#### 2. Install noVNC and set a VNC password
-
-```bash
-mkdir -p ~/.local/share/sc-gate-dl ~/.vnc
-git clone --depth 1 --branch v1.7.0 https://github.com/novnc/noVNC.git \
-  ~/.local/share/sc-gate-dl/noVNC
-~/sc-gate-dl/tools/unblock-novnc.sh ~/.local/share/sc-gate-dl/noVNC
-x11vnc -storepasswd
-chmod 600 ~/.vnc/passwd
-```
-
-`unblock-novnc.sh` renames a noVNC script that some ad blockers block, which would leave the page empty.
-
-VNC passwords only use the first 8 characters and `~/.vnc/passwd` is trivially reversible, so keep it mode `600`. To change it later, run `x11vnc -storepasswd` and `systemctl --user restart sc-gate-x11vnc.service`.
-
-#### 3. Create a private Xauthority file
-
-```bash
-mkdir -p ~/.local/state/sc-gate-dl
-sh -c 'umask 077; touch "$HOME/.local/state/sc-gate-dl/xauthority"; chmod 600 "$HOME/.local/state/sc-gate-dl/xauthority"; xauth -f "$HOME/.local/state/sc-gate-dl/xauthority" add :99 . "$(mcookie)"'
-```
-
-#### 4. Add display settings to `.env`
-
-```dotenv
-DISPLAY=:99
-XAUTHORITY=/home/YOUR_USER/.local/state/sc-gate-dl/xauthority
-XDG_SESSION_TYPE=x11
-OZONE_PLATFORM=x11
-SC_GATE_DL_DISABLE_GPU=true
-SC_GATE_DL_DISABLE_DEV_SHM=true
-BROWSER_VIEW_URL="http://{host}:6080/vnc.html?autoconnect=true&resize=scale"
-```
-
-`{host}` is replaced with the Web UI's hostname/IP so both LAN and Tailscale work automatically. Drop `SC_GATE_DL_DISABLE_DEV_SHM` if your host doesn't have a constrained `/dev/shm`.
-
-#### 5. Create systemd user services
-
-Create these files in `~/.config/systemd/user/`, replacing `YOUR_USER` and `/home/YOUR_USER/sc-gate-dl`:
-
-<details>
-<summary><code>sc-gate-xvfb.service</code></summary>
-
-```ini
-[Unit]
-Description=sc-gate-dl virtual X server
-PartOf=sc-gate-dl.target
-
-[Service]
-Type=simple
-# -noreset keeps the display up when its last client disconnects, so a
-# restarted x11vnc can connect right away.
-# Xvfb 26.1 confines the pointer to 1280x1024 without -crtcs, which older
-# versions do not know.
-ExecStart=/bin/sh -c 'if Xvfb -help 2>&1 | grep -q -e -crtcs; then set -- -crtcs 1; fi; \
-  exec Xvfb :99 -noreset -screen 0 1920x1080x24 "$$@" -nolisten tcp \
-  -auth /home/YOUR_USER/.local/state/sc-gate-dl/xauthority'
-Restart=on-failure
-RestartSec=2
-```
-
-</details>
-
-<details>
-<summary><code>sc-gate-x11vnc.service</code></summary>
-
-```ini
-[Unit]
-Description=sc-gate-dl VNC server
-Requires=sc-gate-xvfb.service
-After=sc-gate-xvfb.service
-PartOf=sc-gate-dl.target
-
-[Service]
-Type=simple
-# Wait for display :99 before starting x11vnc.
-ExecStartPre=/usr/bin/timeout 10 /bin/sh -c 'until [ -S /tmp/.X11-unix/X99 ]; do sleep 0.1; done'
-ExecStart=/usr/bin/x11vnc -display :99 \
-  -auth /home/YOUR_USER/.local/state/sc-gate-dl/xauthority \
-  -forever -shared -localhost -usepw -rfbport 5900 -noxdamage -repeat
-Restart=on-failure
-RestartSec=2
-SuccessExitStatus=2
-```
-
-</details>
-
-<details>
-<summary><code>sc-gate-novnc.service</code></summary>
-
-```ini
-[Unit]
-Description=sc-gate-dl noVNC web gateway
-# Wants=, not Requires=: restarting x11vnc shouldn't stop noVNC.
-Wants=sc-gate-x11vnc.service
-After=sc-gate-x11vnc.service
-PartOf=sc-gate-dl.target
-
-[Service]
-Type=simple
-ExecStart=/home/YOUR_USER/.local/share/sc-gate-dl/noVNC/utils/novnc_proxy \
-  --listen 6080 --vnc localhost:5900
-Restart=on-failure
-RestartSec=2
-SuccessExitStatus=143
-TimeoutStopSec=10
-```
-
-</details>
-
-<details>
-<summary><code>sc-gate-app.service</code></summary>
-
-```ini
-[Unit]
-Description=sc-gate-dl API and Web UI
-Requires=sc-gate-xvfb.service
-Wants=sc-gate-novnc.service
-After=sc-gate-xvfb.service sc-gate-novnc.service
-PartOf=sc-gate-dl.target
-
-[Service]
-Type=simple
-WorkingDirectory=/home/YOUR_USER/sc-gate-dl
-Environment=PATH=/home/YOUR_USER/.bun/bin:/usr/local/bin:/usr/bin
-Environment=DISPLAY=:99
-Environment=XAUTHORITY=/home/YOUR_USER/.local/state/sc-gate-dl/xauthority
-Environment=XDG_SESSION_TYPE=x11
-Environment=OZONE_PLATFORM=x11
-ExecStart=/home/YOUR_USER/.bun/bin/bun run serve
-Restart=on-failure
-RestartSec=3
-```
-
-</details>
-
-<details>
-<summary><code>sc-gate-dl.target</code></summary>
-
-```ini
-[Unit]
-Description=sc-gate-dl remote headed browser stack
-Wants=sc-gate-xvfb.service sc-gate-x11vnc.service \
-  sc-gate-novnc.service sc-gate-app.service
-After=sc-gate-xvfb.service sc-gate-x11vnc.service \
-  sc-gate-novnc.service sc-gate-app.service
-
-[Install]
-WantedBy=default.target
-```
-
-</details>
-
-Enable lingering (so services start at boot) and start the stack:
-
-```bash
-systemd-analyze --user verify ~/.config/systemd/user/sc-gate-*.service \
-  ~/.config/systemd/user/sc-gate-dl.target
-sudo loginctl enable-linger "$USER"
-systemctl --user daemon-reload
-systemctl --user enable --now sc-gate-dl.target
-```
+The browser view's VNC server listens on port `5900` on localhost only; keep it that way. To change the VNC password, run `x11vnc -storepasswd` and `systemctl --user restart sc-gate-x11vnc.service`. Only its first 8 characters count, and anyone who can read `~/.vnc/passwd` can recover it.
 
 ### Managing the services
 
@@ -253,22 +82,11 @@ systemctl --user status sc-gate-dl.target
 journalctl --user -u sc-gate-app.service -f
 ```
 
-**Update sc-gate-dl** when the Web UI tells you that a new version is out. If you used the [install script](#install-script), run it again:
+**Update sc-gate-dl** when the Web UI tells you that a new version is out by running the [install script](#install-script) again:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/D3SOX/sc-gate-dl/release/install-server.sh | bash
 ```
-
-After a manual setup, pull the new version and restart the app, which rebuilds it:
-
-```bash
-cd ~/sc-gate-dl
-git pull --ff-only
-bun install --frozen-lockfile
-systemctl --user restart sc-gate-app.service
-```
-
-If you installed it before version 1.0.0, [switch to releases](/docs/installation/#updating) first. The install script does this for you.
 
 **Restart the whole stack:**
 

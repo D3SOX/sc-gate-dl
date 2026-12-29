@@ -25,7 +25,7 @@ export async function readAnswer<T>(
 	fallback: string,
 ): Promise<T> {
 	const data = await response.json().catch(() => null);
-	if (!response.ok) throw new Error(data?.error || fallback);
+	if (!response.ok || data === null) throw new Error(data?.error || fallback);
 	return data as T;
 }
 

@@ -1,13 +1,13 @@
 import type {
+	CleanupResult,
 	HistoryEntry,
 	HistoryStatus,
+	LoginProvider,
 	SettingField,
 	SettingValue,
+	SoundcloudLoginState,
+	SpotifyLoginState,
 } from '../../../src/types';
-
-export type SoundcloudLogin = 'valid' | 'missing' | 'invalid' | 'unverifiable';
-export type SpotifyLogin = 'present' | 'missing' | 'invalid' | 'expired';
-export type LoginProvider = 'soundcloud' | 'feed' | 'spotify';
 
 export const LOGIN_NAMES: Record<LoginProvider, string> = {
 	soundcloud: 'SoundCloud',
@@ -15,20 +15,8 @@ export const LOGIN_NAMES: Record<LoginProvider, string> = {
 	spotify: 'Spotify',
 };
 
-/** `GET /api/logins`. */
-export interface Logins {
-	soundcloud: SoundcloudLogin;
-	spotify: SpotifyLogin;
-	/** The user's own SoundCloud account and its name. */
-	feed: SoundcloudLogin;
-	feedAccount: string | null;
-	signingIn: LoginProvider | null;
-	last: { provider: LoginProvider; ok: boolean; message: string } | null;
-	warning: string | null;
-}
-
 /** How a login state reads in Settings → Accounts. */
-export function loginView(state: SoundcloudLogin | SpotifyLogin): {
+export function loginView(state: SoundcloudLoginState | SpotifyLoginState): {
 	label: string;
 	ok: boolean;
 } {
@@ -119,18 +107,6 @@ export function formatFinishedAt(iso: string, now = new Date()): string {
 		month: 'short',
 		year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
 	});
-}
-
-/** `POST /api/soundcloud/cleanup` and `/api/job/:id/soundcloud-cleanup`. */
-export interface CleanupResult {
-	unfollowed: number;
-	unliked: number;
-	deletedComments: number;
-	deletedReposts: number;
-	failed?: number;
-	firstError?: string | null;
-	/** One track's cleanup did not know whom its gate followed. */
-	unfollowsSkipped?: boolean;
 }
 
 function counted(count: number, one: string, many: string): string {

@@ -1,8 +1,9 @@
-import { X } from 'lucide-react';
+import { Music2, X } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import type { BrowserMode, JobDestination } from '../../../src/types';
 import { BROWSER_MODE_HINTS, BROWSER_MODE_LABELS } from './serverOptions';
 import { readStorage, writeStorage } from './storage';
+import { searchThumbnailUrl } from './trackSearch';
 
 /**
  * Lays `children` over a hidden copy of `reserve`, so the element keeps the
@@ -24,6 +25,56 @@ export function KeepHeight({
 				</span>
 			) : null}
 		</span>
+	);
+}
+
+/** A track's cover, or a note without one. */
+export function Cover({
+	artworkUrl,
+	className = '',
+}: {
+	artworkUrl: string | null;
+	className?: string;
+}) {
+	return artworkUrl ? (
+		<img
+			src={searchThumbnailUrl(artworkUrl)}
+			alt=""
+			className={`search-result-artwork ${className}`}
+			loading="lazy"
+		/>
+	) : (
+		<span className={`search-result-artwork ${className}`}>
+			<Music2 aria-hidden="true" />
+		</span>
+	);
+}
+
+/** A progress bar, which sweeps while there is no [percent]. */
+export function Meter({
+	label,
+	percent,
+	text,
+}: {
+	label: string;
+	percent?: number;
+	/** Read out instead of the percentage. */
+	text?: string;
+}) {
+	return (
+		<div
+			className="meter"
+			role="progressbar"
+			aria-label={label}
+			aria-valuenow={percent && Math.round(percent)}
+			aria-valuetext={text}
+		>
+			{percent === undefined ? (
+				<div className="meter-fill is-indeterminate" />
+			) : (
+				<div className="meter-fill" style={{ width: `${percent}%` }} />
+			)}
+		</div>
 	);
 }
 
@@ -126,7 +177,7 @@ export function BrowserModeField({
 	return (
 		<fieldset className="field">
 			<legend>Browser</legend>
-			<div className="modes">
+			<div>
 				{availableBrowserModes.map((mode) => (
 					<label key={mode} className="mode">
 						<input

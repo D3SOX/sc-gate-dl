@@ -1,23 +1,11 @@
 .tool-dialog {
 	width: min(36rem, calc(100vw - 2 * var(--space-md)));
 	max-height: min(48rem, calc(100dvh - 2 * var(--space-md)));
-	/* The global reset zeroes the margin that centres modal dialogs. */
-	margin: auto;
-	padding: 0;
-	color: var(--type);
-	background: var(--surface-raised);
-	border: 1px solid var(--rule);
-	border-radius: var(--radius-lg);
-	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
 }
 
 .tool-dialog[open] {
 	display: flex;
 	flex-direction: column;
-}
-
-.tool-dialog::backdrop {
-	background: rgb(0 0 0 / 60%);
 }
 
 .tool-dialog-header {
@@ -89,16 +77,7 @@ legend.tool-section-title {
 	color: var(--type-soft);
 }
 
-.tool-status {
-	color: var(--type-soft);
-}
-
 /* Accounts */
-.account-list {
-	list-style: none;
-	border-top: 1px solid var(--hairline);
-}
-
 .account {
 	display: flex;
 	flex-wrap: wrap;
@@ -165,11 +144,6 @@ legend.tool-section-title {
 	flex: 1 1 8rem;
 }
 
-.history-list {
-	list-style: none;
-	border-top: 1px solid var(--hairline);
-}
-
 .history-entry {
 	display: flex;
 	align-items: center;
@@ -178,48 +152,10 @@ legend.tool-section-title {
 	border-bottom: 1px solid var(--hairline);
 }
 
-.history-entry-info {
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	min-width: 0;
-}
-
-.history-entry-title {
-	display: -webkit-box;
-	overflow: hidden;
-	font-weight: 500;
-	line-height: 1.3;
-	overflow-wrap: anywhere;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
-}
-
-.history-entry-title a {
-	color: inherit;
-	text-decoration: none;
-}
-
-.history-entry-title a:hover {
-	text-decoration: underline;
-}
-
-.history-entry-meta {
-	font-size: 0.875rem;
-	color: var(--type-soft);
-	overflow-wrap: anywhere;
-}
-
-.history-entry-meta .is-error {
+.history-entry .is-error {
 	color: var(--error);
 }
 
-.history-entry-meta .is-cancelled {
+.history-entry .is-cancelled {
 	color: var(--warning);
-}
-
-.history-entry-actions {
-	display: flex;
-	flex: none;
 }

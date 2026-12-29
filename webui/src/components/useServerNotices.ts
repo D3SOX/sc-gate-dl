@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import type { ServerVersion } from '../../../src/updateCheck';
 import { API_BASE } from './apiBase';
-import { parseOutdatedServer } from './deepLink';
 
 const SERVER_OUTDATED_TOAST_ID = 'server-outdated';
 const VERSION_RECHECK_MS = 60 * 60 * 1000;
@@ -40,31 +40,30 @@ export function useServerNotices(): string | null {
 			try {
 				const response = await fetch(`${API_BASE}/api/version`);
 				if (!response.ok || cancelled) return;
-				const answer = await response.json();
+				const { version, latestVersion, outdated, releaseUrl }: ServerVersion =
+					await response.json();
 				if (cancelled) return;
-				setServerVersion(answer.version ?? null);
-				const outdated = parseOutdatedServer(answer);
+				setServerVersion(version);
 				if (!outdated) {
 					toast.dismiss(SERVER_OUTDATED_TOAST_ID);
 					notifiedVersion = null;
 					return;
 				}
-				if (outdated.latestVersion === notifiedVersion) return;
-				notifiedVersion = outdated.latestVersion;
-				toast.info(`sc-gate-dl ${outdated.latestVersion} is out`, {
+				if (latestVersion === notifiedVersion) return;
+				notifiedVersion = latestVersion;
+				toast.info(`sc-gate-dl ${latestVersion} is out`, {
 					id: SERVER_OUTDATED_TOAST_ID,
-					description: `The server runs ${outdated.version}. Update it and restart it.`,
-					action: outdated.releaseUrl
+					description: `The server runs ${version}. Update it and restart it.`,
+					action: releaseUrl
 						? {
 								label: 'What’s new',
-								onClick: () =>
-									window.open(outdated.releaseUrl ?? '', '_blank', 'noopener'),
+								onClick: () => window.open(releaseUrl, '_blank', 'noopener'),
 							}
 						: undefined,
 					duration: Number.POSITIVE_INFINITY,
 				});
 			} catch {
-				// An older server has no version endpoint.
+				// The server is unreachable; the next check may reach it.
 			}
 		};
 		let lastCheck = Date.now();

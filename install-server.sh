@@ -252,8 +252,10 @@ clone_tag() {
 	local url=$1 tag=$2 dir=$3
 	if [ "$(git -C "$dir" describe --tags 2>/dev/null)" != "$tag" ]; then
 		step "Installing $(basename "$url" .git) $tag"
-		rm -rf "$dir"
-		git clone --depth 1 --branch "$tag" "$url" "$dir"
+		# The old copy stays until the new one is complete.
+		rm -rf "$dir.part" &&
+			git clone --depth 1 --branch "$tag" "$url" "$dir.part" &&
+			rm -rf "$dir" && mv "$dir.part" "$dir"
 	fi
 }
 

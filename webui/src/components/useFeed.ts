@@ -77,13 +77,13 @@ export function useFeed() {
 
 	return {
 		...feed,
-		refresh: useCallback(() => load(null), [load]),
-		retry: useCallback(() => load(cursorRef.current), [load]),
+		refresh: () => load(null),
+		retry: () => load(cursorRef.current),
 		/** Forgets another account's feed. The section loads the new one once it shows. */
-		reset: useCallback(() => {
+		reset: () => {
 			latestRef.current++;
 			setFeed(EMPTY_FEED);
-		}, []),
+		},
 		loadMore: useCallback(
 			(limit?: number) => load(feed.nextCursor, limit),
 			[load, feed.nextCursor],

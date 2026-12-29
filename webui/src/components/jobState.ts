@@ -1,5 +1,5 @@
 import type {
-	BrowserMode,
+	Job,
 	JobProgress,
 	Metadata,
 	OutputFormat,
@@ -7,38 +7,24 @@ import type {
 
 export type Step = 'url' | 'gate' | 'download' | 'metadata' | 'complete';
 
-export interface TrackInfo {
-	title: string;
-	artworkUrl: string | null;
-	user: { username: string; fullName?: string; avatarUrl: string };
-	genre?: string;
-}
-
 export const GATE_PROGRESS_STAGES = new Set<string>([
 	'queued',
 	'initializing_browser',
-	'preparing_logins',
 	'handling_gates',
 	'waiting_bandcamp_track',
 	'cancelling',
 ]);
 
 export const ACTIVE_JOB_STAGES = new Set<string>([
-	'queued',
-	'initializing_browser',
-	'preparing_logins',
-	'handling_gates',
-	'waiting_bandcamp_track',
+	...GATE_PROGRESS_STAGES,
 	'downloading',
 	'processing_audio',
-	'cancelling',
 ]);
 
 export interface JobState {
 	jobId: string | null;
 	soundcloudUrl: string;
-	track: TrackInfo | null;
-	gateUrl: string | null;
+	track: Job['track'];
 	defaultMetadata: Metadata | null;
 	existingMetadata: Metadata | null;
 	hasExistingArtwork: boolean;
@@ -59,7 +45,6 @@ export function emptyJob(outputFormat: OutputFormat): JobState {
 		jobId: null,
 		soundcloudUrl: '',
 		track: null,
-		gateUrl: null,
 		defaultMetadata: null,
 		existingMetadata: null,
 		hasExistingArtwork: false,
@@ -99,26 +84,29 @@ export function formatElapsed(ms: number): string {
 	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export function formatFileSize(bytes: number): string {
-	if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-export const GATE_STEP_LABELS: Record<string, string> = {
+/** Hypeddit's own short codes, and the platform names of the other gates. */
+const GATE_STEP_LABELS: Record<string, string> = {
 	sc: 'SoundCloud',
 	soundcloud: 'SoundCloud',
 	ig: 'Instagram',
-	tt: 'TikTok',
+	tk: 'TikTok',
+	tiktok: 'TikTok',
 	yt: 'YouTube',
+	youtube: 'YouTube',
 	fb: 'Facebook',
+	tw: 'X (Twitter)',
+	dn: 'Donation',
+	ap: 'Apple Music',
+	dz: 'Deezer',
 	sp: 'Spotify',
 	bc: 'Bandcamp',
-	dl: 'Download',
+	dw: 'Download',
 };
 
+/** Artistfy names its steps like `soundcloud_follow`. */
 export function gateStepLabel(gate: string): string {
 	return (
-		GATE_STEP_LABELS[gate.toLowerCase()] ??
+		GATE_STEP_LABELS[gate.toLowerCase().split('_')[0] ?? ''] ??
 		gate.charAt(0).toUpperCase() + gate.slice(1)
 	);
 }
@@ -132,23 +120,4 @@ export function recordOutFor(step: Step, progress: JobProgress | null): number {
 		return 0.14 + 0.86 * Math.min(1, (progress.percent || 0) / 100);
 	}
 	return 1;
-}
-
-export function shouldActivateBrowserView(
-	browserMode: BrowserMode,
-	progress: Pick<JobProgress, 'browserActive'>,
-	browserViewUrl: string | null,
-): boolean {
-	return (
-		browserMode === 'headed' &&
-		progress.browserActive === true &&
-		Boolean(browserViewUrl)
-	);
-}
-
-export function shouldAutoCloseBrowserView(
-	stage: JobProgress['stage'],
-	alreadyClosed: boolean,
-): boolean {
-	return stage === 'downloading' && !alreadyClosed;
 }

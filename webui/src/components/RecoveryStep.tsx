@@ -73,7 +73,7 @@ export function RecoveryStep({
 						</button>
 					</li>
 				))}
-				<li className="recovery-option is-wide">
+				<li className="recovery-option">
 					<form
 						onSubmit={(event) => {
 							event.preventDefault();
@@ -156,7 +156,7 @@ export function RecoveryStep({
 			</ol>
 			<button
 				type="button"
-				className="btn-text search-again"
+				className="btn-text"
 				disabled={isLoading}
 				onClick={onBack}
 			>

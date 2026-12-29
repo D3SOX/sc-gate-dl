@@ -113,7 +113,7 @@ export function PlaylistBatch({
 				Download {selected.size} track{selected.size === 1 ? '' : 's'}
 			</button>
 			{error ? (
-				<p className="playlist-batch-error" role="alert">
+				<p className="feed-error" role="alert">
 					{error}
 				</p>
 			) : null}

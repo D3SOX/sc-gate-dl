@@ -1,28 +1,10 @@
-import { Music2, Pause, Play } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
+import { formatDuration } from '../../../src/format';
 import type { SearchResult } from '../../../src/types';
-import { API_BASE } from './apiBase';
 import { CopyLinkButton } from './CopyLinkButton';
-import {
-	formatDuration,
-	SEARCH_SOURCE_LABELS,
-	searchThumbnailUrl,
-} from './trackSearch';
+import { Cover } from './parts';
+import { SEARCH_SOURCE_LABELS } from './trackSearch';
 import type { TrackPlayer } from './usePlayer';
-
-function Cover({ track }: { track: SearchResult }) {
-	return track.artworkUrl ? (
-		<img
-			src={searchThumbnailUrl(API_BASE, track.artworkUrl)}
-			alt=""
-			className="search-result-artwork"
-			loading="lazy"
-		/>
-	) : (
-		<span className="search-result-artwork">
-			<Music2 aria-hidden="true" />
-		</span>
-	);
-}
 
 /** A track to download, whose cover plays it. */
 export function TrackRow({
@@ -67,7 +49,7 @@ export function TrackRow({
 						current ? player.setPaused(playing) : player.play(track, list)
 					}
 				>
-					<Cover track={track} />
+					<Cover artworkUrl={track.artworkUrl} />
 					<span className="track-play-icon" aria-hidden="true">
 						{playing ? <Pause /> : <Play />}
 					</span>
@@ -80,7 +62,7 @@ export function TrackRow({
 				disabled={disabled}
 				onClick={() => onPick(track)}
 			>
-				{playable ? null : <Cover track={track} />}
+				{playable ? null : <Cover artworkUrl={track.artworkUrl} />}
 				<span className="search-result-info">
 					<span className="search-result-title">{track.title}</span>
 					<span className="search-result-artist">{track.artist}</span>
@@ -98,9 +80,7 @@ export function TrackRow({
 							{SEARCH_SOURCE_LABELS[track.source]}
 						</span>
 					) : null}
-					<span className="search-result-duration">
-						{formatDuration(track.durationMs)}
-					</span>
+					<span>{formatDuration(track.durationMs)}</span>
 				</span>
 			</button>
 			<CopyLinkButton track={track} className="track-copy" />

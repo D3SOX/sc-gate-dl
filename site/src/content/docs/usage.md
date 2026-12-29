@@ -46,7 +46,7 @@ Running `bun start` with no arguments opens a menu where you can:
 
 - **Download a track** by pasting a URL or searching SoundCloud (`FREE DL`, `GATE`, and `NO LINK` badges mark each result).
 - **Download several tracks** by pasting URLs (one or more per line), or **from a list file** (defaults to `tracks.txt`).
-- **Change settings** (output format, folder, browser mode) and optionally save them to `.env`.
+- **Change settings** (output format, folder, browser mode, account cleanup) and optionally save them to `.env`.
 - **Open the output folder** or **log in again**.
 
 Press `Ctrl+C` at a prompt to return to the menu, or at the main menu to exit.
@@ -121,7 +121,7 @@ For production on a server, use `bun run serve` instead (see [Running on a serve
 - **Server music folder:** With [`SC_GATE_DL_LIBRARY_DIR`](/docs/configuration/#server) set, **Save to** lets you keep finished files in that folder on the server instead of downloading them to your device.
 - **SoundCloud cleanup:** Click **Undo this gate on SoundCloud** on the finished screen to revert just that track's follows, likes, reposts, and comments, or use **Clean up SoundCloud** in the menu to undo everything on the account.
 - **History:** Search, re-download, or clear past jobs from the menu (saved in `data/download-history.json`).
-- **Settings & logins:** Open **Settings** in the menu to check login status, sign in to SoundCloud/Spotify in the [browser view](/docs/server/#using-the-browser-view), or edit gate, audio, and proxy `.env` settings without restarting. Use **Initialize logins** in the menu to refresh an expired gate browser session.
+- **Settings & logins:** Open **Settings** in the menu to check login status, sign in to SoundCloud/Spotify in the [browser view](/docs/server/#using-the-browser-view), or edit gate, audio, and proxy `.env` settings without restarting. If the gate account's session has expired, sign in to SoundCloud there again.
 
 ### Playlist downloads
 
@@ -154,7 +154,7 @@ Adds a download icon next to store/buy links on SoundCloud. Clicking it opens th
 3. Start the Web UI (`bun webui` or a server).
 4. Click the download icon next to any track's store/cart button on SoundCloud.
 
-If Chrome asks for local network access, allow it. If the panel stays blank, click **open in tab** in its toolbar. Closing the panel (`×` or `Esc`) cancels any running job.
+If Chrome asks for local network access, allow it. If the panel stays blank, click **open in tab** in its toolbar. Closing the panel (`×`, or `Esc` while its toolbar has the focus) cancels any running job.
 
 Menu options (in Violentmonkey or the panel toolbar):
 

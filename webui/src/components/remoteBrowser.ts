@@ -1,6 +1,5 @@
 const PASSWORD_KEY_PREFIX = 'sc-gate-dl-vnc-password:';
 export const REMOTE_POINTER_RELEASE_EVENT = 'sc-gate-dl-release-remote-pointer';
-const internalRemotePointerReleaseEvents = new WeakSet<Event>();
 
 export type RemotePointer = { x: number; y: number };
 export type RemoteCanvasBounds = {
@@ -41,22 +40,6 @@ export function remotePointerClientPosition(
 				Math.max(0, bounds.height - 1),
 			),
 	};
-}
-
-export function markInternalRemotePointerRelease<T extends Event>(event: T): T {
-	internalRemotePointerReleaseEvents.add(event);
-	return event;
-}
-
-export function shouldBlockRemoteMouseEvent(
-	event: Event,
-	interactionActive: boolean,
-	suppressRemoteClick: boolean,
-): boolean {
-	return (
-		!internalRemotePointerReleaseEvents.has(event) &&
-		(interactionActive || suppressRemoteClick)
-	);
 }
 
 export function browserViewWebSocketUrl(browserViewUrl: string): string {

@@ -2,15 +2,13 @@
 	"name": "webui",
 	"type": "module",
 	"private": true,
-	"version": "0.0.1",
 	"scripts": {
 		"dev": "astro dev",
-		"build": "astro build",
-		"preview": "astro preview",
-		"astro": "astro"
+		"build": "astro build"
 	},
 	"dependencies": {
 		"@astrojs/react": "^7.1.10",
+		"@fontsource-variable/jost": "^6.0.0",
 		"@novnc/novnc": "1.7.0",
 		"@types/react": "^19.3.4",
 		"@types/react-dom": "^19.3.0",

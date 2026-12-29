@@ -42,7 +42,7 @@ bun start --login`;
 				comment, and email steps on a throwaway account, and saves the file with SoundCloud's tags and artwork.
 			</p>
 			<div class="actions">
-				<a class="button" href="/docs/installation/"><Download size={18} aria-hidden="true" /> Install sc-gate-dl</a>
+				<a class="button" href="/docs/installation/"><Download size={18} /> Install sc-gate-dl</a>
 				<a class="button quiet" href={repoUrl}><BrandIcon icon={siGithub} size={17} /> Source on GitHub</a>
 			</div>
 			<p class="fineprint">
@@ -64,7 +64,7 @@ bun start --login`;
 
 	<section class="sources" aria-labelledby="sources-title">
 		<div class="section-intro">
-			<h2 id="sources-title"><LockOpen class="heading-icon" aria-hidden="true" /> Gates it unlocks</h2>
+			<h2 id="sources-title"><LockOpen class="heading-icon" /> Gates it unlocks</h2>
 			<p>
 				<span class="nowrap">sc-gate-dl</span> checks the purchase link, track description, and Free download box,
 				following redirects and smart-link pages until it hits the gate. Where a browser isn't needed, it uses plain
@@ -87,10 +87,10 @@ bun start --login`;
 	</section>
 
 	<section class="clients" aria-labelledby="clients-title">
-		<h2 id="clients-title"><Rocket class="heading-icon" aria-hidden="true" /> Four ways to start a download</h2>
+		<h2 id="clients-title"><Rocket class="heading-icon" /> Four ways to start a download</h2>
 		<div class="client-grid">
 			<article>
-				<h3><SquareTerminal aria-hidden="true" /> Command line</h3>
+				<h3><SquareTerminal /> Command line</h3>
 				<p>
 					Download one track, a batch of URLs, or a list file, or search in the menu.
 					Dry runs and JSON output make it easy to script.
@@ -98,7 +98,7 @@ bun start --login`;
 				<Code code="bun start https://soundcloud.com/artist/track" lang="bash" theme="css-variables" />
 			</article>
 			<article>
-				<h3><AppWindow aria-hidden="true" /> Web UI</h3>
+				<h3><AppWindow /> Web UI</h3>
 				<p>
 					Search SoundCloud, play your feed, queue whole playlists, and review tags before saving.
 					Control the browser right in the page when a gate needs input.
@@ -106,15 +106,15 @@ bun start --login`;
 				<Code code="bun webui" lang="bash" theme="css-variables" />
 			</article>
 			<article>
-				<h3><Puzzle aria-hidden="true" /> On soundcloud.com</h3>
+				<h3><Puzzle /> On soundcloud.com</h3>
 				<p>
 					The userscript adds a download button beside buy links and opens the Web UI
 					in a floating panel. Click more tracks to queue them.
 				</p>
-				<a class="button quiet" href={userscriptUrl}><Download size={18} aria-hidden="true" /> Install userscript</a>
+				<a class="button quiet" href={userscriptUrl}><Download size={18} /> Install userscript</a>
 			</article>
 			<article>
-				<h3><Webhook aria-hidden="true" /> Your own client</h3>
+				<h3><Webhook /> Your own client</h3>
 				<p>
 					The HTTP API runs jobs, streams progress over SSE, and serves files or saves them
 					to your library. Clients like <a href="https://github.com/D3SOX/Nevumi">Nevumi</a> use it.
@@ -125,20 +125,20 @@ bun start --login`;
 	</section>
 
 	<section class="file" aria-labelledby="file-title">
-		<h2 id="file-title"><Disc3 class="heading-icon" aria-hidden="true" /> What you get</h2>
+		<h2 id="file-title"><Disc3 class="heading-icon" /> What you get</h2>
 		<ul>
-			<li><FileMusic aria-hidden="true" /> Lossless audio when available, unpacked from ZIP archives automatically.</li>
-			<li><AudioLines aria-hidden="true" /> Converted to MP3, M4A/AAC, or FLAC, or kept as the untouched original.</li>
-			<li><Tag aria-hidden="true" /> Tagged with SoundCloud's title, artist, and cover art, editable before saving.</li>
+			<li><FileMusic /> Lossless audio when available, unpacked from ZIP archives automatically.</li>
+			<li><AudioLines /> Converted to MP3, M4A/AAC, or FLAC, or kept as the untouched original.</li>
+			<li><Tag /> Tagged with SoundCloud's title, artist, and cover art, editable before saving.</li>
 			<li>
-				<Undo2 aria-hidden="true" /> Optional cleanup on SoundCloud to undo the follows, likes, reposts, and comments.
+				<Undo2 /> Optional cleanup on SoundCloud to undo the follows, likes, reposts, and comments.
 			</li>
 		</ul>
 	</section>
 
 	<section class="setup" aria-labelledby="setup-title">
 		<div>
-			<h2 id="setup-title"><Package class="heading-icon" aria-hidden="true" /> Set it up</h2>
+			<h2 id="setup-title"><Package class="heading-icon" /> Set it up</h2>
 			<p>
 				You'll need <a href="https://bun.sh">Bun</a>, ffmpeg, unzip, yt-dlp, and a throwaway
 				SoundCloud account. The installation guide walks through each dependency and your first login.
@@ -222,7 +222,6 @@ bun start --login`;
 
 	.hero h1 {
 		font-size: var(--text-3xl);
-		font-weight: 500;
 		line-height: 1.02;
 		letter-spacing: -0.03em;
 		max-width: 12ch;
@@ -234,13 +233,6 @@ bun start --login`;
 		font-size: var(--text-md);
 		line-height: 1.5;
 		color: var(--type-soft);
-	}
-
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.75rem;
-		margin-top: 2rem;
 	}
 
 	.fineprint {
@@ -315,7 +307,7 @@ bun start --login`;
 		align-items: flex-start;
 		gap: 1rem;
 		padding-top: 1.25rem;
-		border-top: 2px solid var(--label);
+		border-top: 2px solid var(--accent);
 	}
 
 	.client-grid p {

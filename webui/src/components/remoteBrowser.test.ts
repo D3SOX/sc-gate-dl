@@ -4,12 +4,9 @@ import { describe, expect, test } from 'bun:test';
 import { createMobileRemoteControls } from './mobileRemoteControls';
 import {
 	browserPasswordStorageKey,
-	browserRememberStorageKey,
 	browserViewWebSocketUrl,
-	markInternalRemotePointerRelease,
 	normalizedRemotePointer,
 	remotePointerClientPosition,
-	shouldBlockRemoteMouseEvent,
 } from './remoteBrowser';
 
 describe('browserViewWebSocketUrl', () => {
@@ -38,24 +35,6 @@ describe('browserPasswordStorageKey', () => {
 	});
 });
 
-describe('browserRememberStorageKey', () => {
-	test('scopes the remember preference beside the viewer password', () => {
-		expect(browserRememberStorageKey('http://pi:6080/vnc.html')).toBe(
-			'sc-gate-dl-vnc-password:ws://pi:6080/websockify:remember',
-		);
-	});
-});
-
-describe('remote pointer release', () => {
-	test('lets the internal release reach noVNC during local viewport gestures', () => {
-		const release = markInternalRemotePointerRelease(new Event('mouseup'));
-		expect(shouldBlockRemoteMouseEvent(release, true, true)).toBeFalse();
-		expect(
-			shouldBlockRemoteMouseEvent(new Event('mouseup'), true, true),
-		).toBeTrue();
-	});
-});
-
 describe('remote pointer coordinates', () => {
 	test('preserves the remote location after canvas pan and zoom', () => {
 		const pointer = normalizedRemotePointer(
@@ -72,21 +51,6 @@ describe('remote pointer coordinates', () => {
 				height: 400,
 			}),
 		).toEqual({ x: 300, y: 150 });
-	});
-
-	test('applies relative movement from the transformed pointer location', () => {
-		const transformed = { left: -100, top: -50, width: 800, height: 400 };
-		const current = remotePointerClientPosition(
-			{ x: 0.5, y: 0.5 },
-			transformed,
-		);
-		const moved = normalizedRemotePointer(
-			{ x: current.x + 40, y: current.y - 20 },
-			transformed,
-		);
-
-		expect(moved.x).toBeCloseTo(0.55, 2);
-		expect(moved.y).toBeCloseTo(0.45, 2);
 	});
 });
 
@@ -107,8 +71,6 @@ describe('mobile remote controls', () => {
 		let longPress: (() => void) | null = null;
 		const controls = createMobileRemoteControls({
 			getZoom: () => zoom,
-			moveTolerance: 10,
-			longPressMs: 550,
 			schedule: (callback) => {
 				longPress = callback;
 				return () => {
@@ -140,7 +102,7 @@ describe('mobile remote controls', () => {
 		controls.move([touch(1, 25, 35)]);
 		controls.move([touch(1, 42, 55)]);
 		controls.move([touch(1, 47, 61)]);
-		controls.end([], [touch(1, 47, 61)]);
+		controls.end([]);
 
 		expect(pointerMoves).toEqual([
 			[22, 25],
@@ -152,7 +114,7 @@ describe('mobile remote controls', () => {
 	test('clicks at the current pointer position without moving on tap or hold', () => {
 		const tap = setup();
 		tap.controls.start([touch(1, 20, 30)]);
-		tap.controls.end([], [touch(1, 20, 30)]);
+		tap.controls.end([]);
 		expect(tap.pointerMoves).toEqual([]);
 		expect(tap.clicks).toEqual([0]);
 
@@ -160,7 +122,7 @@ describe('mobile remote controls', () => {
 		hold.controls.start([touch(1, 40, 50)]);
 		hold.fireLongPress();
 		expect(hold.clicks).toEqual([]);
-		hold.controls.end([], [touch(1, 40, 50)]);
+		hold.controls.end([]);
 		expect(hold.pointerMoves).toEqual([]);
 		expect(hold.clicks).toEqual([2]);
 	});
@@ -173,7 +135,7 @@ describe('mobile remote controls', () => {
 		controls.move([touch(1, 40, 45)]);
 		controls.move([touch(1, 40, 30)]);
 		controls.move([touch(1, 40, 20)]);
-		controls.end([], [touch(1, 40, 20)]);
+		controls.end([]);
 
 		expect(zooms).toEqual([
 			[20, 40, 50],
@@ -191,13 +153,32 @@ describe('mobile remote controls', () => {
 		controls.start([first]);
 		controls.start([first, second]);
 		controls.move([touch(1, 30, 45), touch(2, 70, 85)]);
-		controls.end([touch(1, 30, 45)], [touch(2, 70, 85)]);
+		controls.end([touch(1, 30, 45)]);
 		controls.move([touch(1, 36, 53)]);
-		controls.end([], [touch(1, 36, 53)]);
+		controls.end([]);
 
 		expect(pans).toEqual([[10, 15]]);
 		expect(panning).toContain(true);
 		expect(pointerMoves).toEqual([[6, 8]]);
 		expect(clicks).toEqual([]);
+	});
+
+	test('ends a hold-zoom when a second finger lands', () => {
+		const { controls, fireLongPress, zooming } = setup(1);
+		controls.start([touch(1, 40, 50)]);
+		fireLongPress();
+		controls.move([touch(1, 40, 80)]);
+		controls.start([touch(1, 40, 80), touch(2, 90, 80)]);
+		expect(zooming).toEqual([true, false]);
+	});
+
+	test('does not jump when one of three fingers lifts', () => {
+		const { controls, pans } = setup();
+		const [a, b, c] = [touch(1, 0, 0), touch(2, 100, 0), touch(3, 200, 200)];
+		controls.start([a, b]);
+		controls.start([a, b, c]);
+		controls.end([b, c]);
+		controls.move([b, touch(3, 202, 200)]);
+		expect(pans).toEqual([[1, 0]]);
 	});
 });

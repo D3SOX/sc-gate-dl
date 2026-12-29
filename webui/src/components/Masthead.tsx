@@ -1,22 +1,14 @@
-import {
-	BrushCleaning,
-	Ellipsis,
-	History,
-	LogIn,
-	Settings,
-} from 'lucide-react';
+import { BrushCleaning, Ellipsis, History, Settings } from 'lucide-react';
 import { useRef } from 'react';
 
 /** The page's name, and the menu with the server's tools. */
 export function Masthead({
 	onHistory,
 	onSettings,
-	onInitializeLogins,
 	onCleanup,
 }: {
 	onHistory: () => void;
 	onSettings: () => void;
-	onInitializeLogins: () => void;
 	onCleanup: () => void;
 }) {
 	const serverMenuRef = useRef<HTMLDivElement>(null);
@@ -74,20 +66,6 @@ export function Masthead({
 					Settings
 					<span className="menu-hint">
 						Accounts, gate details, bitrate and proxies.
-					</span>
-				</button>
-				<button
-					type="button"
-					className="menu-item"
-					onClick={() => {
-						closeServerMenu();
-						onInitializeLogins();
-					}}
-				>
-					<LogIn />
-					Initialize logins
-					<span className="menu-hint">
-						Sign in to SoundCloud and Spotify on the server.
 					</span>
 				</button>
 				<button

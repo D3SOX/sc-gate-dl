@@ -7,9 +7,8 @@
 	place-items: center;
 	width: 44px;
 	height: 44px;
-	padding: 0;
 	color: var(--type-soft);
-	background: rgb(18 18 26 / 94%);
+	background: rgb(from var(--surface) r g b / 94%);
 	border: 1px solid var(--rule);
 	border-radius: 50%;
 	box-shadow: 0 8px 32px rgb(0 0 0 / 45%);
@@ -43,17 +42,9 @@
 }
 
 .remote-browser-launcher svg {
-	position: absolute;
-	inset: 0;
-	display: block;
 	width: 22px;
 	height: 22px;
-	margin: auto;
-	fill: none;
-	stroke: currentcolor;
 	stroke-width: 1.8;
-	stroke-linecap: round;
-	stroke-linejoin: round;
 }
 
 .remote-browser-launcher-dot {
@@ -77,13 +68,12 @@
 }
 
 .remote-browser-panel {
+	/* Also TOOLBAR_HEIGHT in remoteBrowserGeometry.ts. */
+	--remote-browser-toolbar-height: 49px;
 	position: fixed;
 	z-index: 1003;
 	display: flex;
 	flex-direction: column;
-	min-width: min(320px, 100vw);
-	min-height: min(240px, 100vh);
-	overflow: visible;
 	pointer-events: none;
 	visibility: hidden;
 	opacity: 0;
@@ -94,10 +84,6 @@
 	border: 1px solid var(--rule);
 	border-radius: var(--radius-lg);
 	box-shadow: 0 22px 90px rgb(0 0 0 / 70%);
-	transition:
-		opacity 180ms ease,
-		transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-		visibility 0s linear 220ms;
 	container-type: inline-size;
 }
 
@@ -105,11 +91,24 @@
 	pointer-events: auto;
 	visibility: visible;
 	opacity: 1;
-	transform: scale(1);
-	transition:
-		opacity 180ms ease,
-		transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-		visibility 0s;
+	transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.remote-browser-panel {
+		transition:
+			opacity 180ms ease,
+			transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+			visibility 0s linear 220ms;
+	}
+
+	.remote-browser-panel.is-open {
+		transition-delay: 0s;
+	}
+
+	.remote-browser-status.is-connecting .remote-browser-status-dot {
+		animation: pulse 1s ease-in-out infinite alternate;
+	}
 }
 
 .remote-browser-panel.is-maximized {
@@ -122,6 +121,7 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-sm);
+	height: var(--remote-browser-toolbar-height);
 	padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-md);
 	touch-action: none;
 	user-select: none;
@@ -187,7 +187,6 @@
 
 .remote-browser-status.is-connecting .remote-browser-status-dot {
 	background: var(--warning);
-	animation: remote-browser-pulse 1s ease-in-out infinite alternate;
 }
 
 .remote-browser-status.is-error {
@@ -196,12 +195,6 @@
 
 .remote-browser-status.is-error .remote-browser-status-dot {
 	background: var(--error);
-}
-
-@keyframes remote-browser-pulse {
-	to {
-		opacity: 0.3;
-	}
 }
 
 .remote-browser-toolbar-actions {
@@ -221,8 +214,6 @@
 	gap: var(--space-xs);
 	min-width: 32px;
 	height: 32px;
-	padding: 0;
-	font: inherit;
 	font-size: 0.875rem;
 	font-weight: 500;
 	color: var(--type-soft);
@@ -302,52 +293,33 @@
 	anchor-name: --remote-browser-help;
 }
 
-/* Popovers sit in the top layer, outside the panel's transform. Without
-   anchor positioning they open below the panel's top-right corner. */
+/* Popovers sit in the top layer, outside the panel's transform. */
 .remote-browser-popover {
-	position: fixed;
 	inset: auto;
-	top: calc(var(--remote-browser-top) + var(--remote-browser-toolbar-height));
-	left: calc(var(--remote-browser-right) - var(--popover-width));
-	width: var(--popover-width);
-	margin: var(--space-xs) 0 0;
+	top: anchor(bottom);
+	right: anchor(right);
+	position-try-fallbacks: flip-inline, flip-block;
+	margin-top: var(--space-xs);
 	padding: var(--space-xs);
-	color: var(--type);
 	cursor: auto;
-	background: var(--surface-raised);
-	border: 1px solid var(--rule);
 	border-radius: calc(var(--radius) + var(--space-xs));
-	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
 }
 
 .remote-browser-menu {
-	--popover-width: min(16rem, calc(100vw - 2 * var(--space-md)));
+	position-anchor: --remote-browser-more;
+	/* Ends at the button, unless that pushes it past the window's left edge. */
+	right: min(anchor(right), 100vw - 16rem - var(--space-md));
+	width: min(16rem, calc(100vw - 2 * var(--space-md)));
 }
 
 .remote-browser-help-panel {
-	--popover-width: min(19rem, calc(100vw - 2 * var(--space-md)));
+	position-anchor: --remote-browser-help;
+	right: auto;
+	left: anchor(left);
+	width: min(19rem, calc(100vw - 2 * var(--space-md)));
 	padding: var(--space-sm) var(--space-md) var(--space-md);
 	font-size: 0.8125rem;
 	line-height: 1.35;
-}
-
-@supports (anchor-name: --a) {
-	.remote-browser-popover {
-		top: anchor(bottom);
-		left: auto;
-		right: anchor(right);
-		position-try-fallbacks: flip-inline, flip-block;
-	}
-
-	.remote-browser-menu {
-		position-anchor: --remote-browser-more;
-	}
-
-	.remote-browser-help-panel {
-		position-anchor: --remote-browser-help;
-		right: auto;
-		left: anchor(left);
-	}
 }
 
 .remote-browser-help-heading {
@@ -411,15 +383,15 @@
 	cursor: zoom-in !important;
 }
 
-.remote-browser-screen.is-zooming,
-.remote-browser-screen.is-zooming * {
+.remote-browser-screen[data-interaction="zoom"],
+.remote-browser-screen[data-interaction="zoom"] * {
 	/* biome-ignore lint/complexity/noImportantStyles: the zoom gesture overrides noVNC's inline cursor. */
 	cursor: zoom-in !important;
 	user-select: none;
 }
 
-.remote-browser-screen.is-panning,
-.remote-browser-screen.is-panning * {
+.remote-browser-screen[data-interaction="pan"],
+.remote-browser-screen[data-interaction="pan"] * {
 	/* biome-ignore lint/complexity/noImportantStyles: the active drag cursor overrides modifier cursors. */
 	cursor: grabbing !important;
 	user-select: none;
@@ -439,8 +411,12 @@
 	overflow: auto;
 	overscroll-behavior: contain;
 	background:
-		radial-gradient(ellipse at top, rgb(255 107 53 / 6%), transparent 60%),
-		rgb(10 10 15 / 88%);
+		radial-gradient(
+			ellipse at top,
+			rgb(from var(--accent) r g b / 6%),
+			transparent 60%
+		),
+		rgb(from var(--bg) r g b / 88%);
 	backdrop-filter: blur(6px);
 	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 	container-type: size;
@@ -462,7 +438,7 @@
 	height: 44px;
 	margin-bottom: var(--space-xs);
 	color: var(--accent);
-	background: rgb(255 107 53 / 12%);
+	background: rgb(from var(--accent) r g b / 12%);
 	border-radius: 50%;
 }
 
@@ -478,13 +454,6 @@
 
 .remote-browser-login-hint {
 	margin-bottom: var(--space-sm);
-	font-size: 0.875rem;
-	color: var(--type-soft);
-}
-
-.remote-browser-login-label {
-	font-size: 0.875rem;
-	font-weight: 500;
 }
 
 .remote-browser-login-row {
@@ -495,13 +464,6 @@
 .remote-browser-login-row input {
 	flex: 1 1 auto;
 	min-width: 0;
-	min-height: var(--control-height);
-	padding: var(--space-sm) var(--space-md);
-	font: inherit;
-	color: var(--type);
-	background: var(--bg);
-	border: 1px solid var(--rule);
-	border-radius: var(--radius);
 }
 
 .remote-browser-login-row .btn-primary {
@@ -516,7 +478,7 @@
 	padding: var(--space-sm) var(--space-md);
 	font-size: 0.875rem;
 	color: var(--error);
-	background: rgb(255 107 107 / 8%);
+	background: rgb(from var(--error) r g b / 8%);
 	border-left: 2px solid var(--error);
 	border-radius: var(--radius-sm);
 }
@@ -557,41 +519,14 @@
 	);
 	padding: var(--space-md);
 	overflow: auto;
-	cursor: auto;
-	background: var(--surface-raised);
-	border: 1px solid var(--rule);
 	border-radius: var(--radius-lg);
-	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
-}
-
-.remote-browser-clipboard label {
-	font-weight: 700;
-}
-
-.remote-browser-clipboard-hint {
-	font-size: 0.875rem;
-	color: var(--type-soft);
 }
 
 .remote-browser-clipboard textarea {
+	height: auto;
 	min-height: 5.5rem;
-	padding: var(--space-sm) var(--space-md);
-	font: inherit;
-	color: var(--type);
+	padding-block: var(--space-sm);
 	resize: vertical;
-	background: var(--surface);
-	border: 1.5px solid var(--rule);
-	border-radius: var(--radius);
-	transition: border-color var(--transition-fast);
-}
-
-.remote-browser-clipboard textarea:hover {
-	border-color: var(--type-soft);
-}
-
-.remote-browser-clipboard textarea:focus-visible {
-	border-color: var(--focus);
-	outline: none;
 }
 
 .remote-browser-clipboard-actions {
@@ -677,11 +612,5 @@
 
 	.remote-browser-zoom .remote-browser-zoom-reset {
 		min-width: 2.75rem;
-	}
-}
-
-@media (max-width: 520px) {
-	.remote-browser-panel {
-		min-width: 280px;
 	}
 }

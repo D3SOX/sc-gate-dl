@@ -44,12 +44,12 @@ export const sources = [
 	{
 		name: 'Fangate',
 		short: 'JSON API',
-		how: 'Over its JSON API; opens a browser only for SoundCloud and Spotify sign-ins.',
+		how: 'Over its JSON API, using the browser only for SoundCloud and Spotify sign-ins.',
 	},
 	{
 		name: 'Backyard Mix',
 		short: 'JSON API',
-		how: 'Over its JSON API; opens a browser only for SoundCloud sign-in.',
+		how: 'Over its JSON API, using the browser only for the SoundCloud sign-in.',
 	},
 	{
 		name: 'Artistfy',

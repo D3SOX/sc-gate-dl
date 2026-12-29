@@ -5,12 +5,12 @@ import X from '@lucide/astro/icons/x';
 ---
 
 <button type="button" class="search-open" aria-haspopup="dialog">
-	<SearchIcon size={18} aria-hidden="true" /> <span class="search-label">Search</span> <kbd aria-hidden="true">Ctrl K</kbd>
+	<SearchIcon size={18} /> <span class="search-label">Search</span> <kbd aria-hidden="true">Ctrl K</kbd>
 </button>
 
 <dialog class="search" aria-label="Search the docs">
 	<form role="search">
-		<SearchIcon size={20} aria-hidden="true" />
+		<SearchIcon size={20} />
 		<input
 			type="text"
 			aria-label="Search the docs"
@@ -21,7 +21,7 @@ import X from '@lucide/astro/icons/x';
 			spellcheck="false"
 			autofocus
 		/>
-		<button type="button" class="search-close" aria-label="Close" title="Close"><X size={20} aria-hidden="true" /></button>
+		<button type="button" class="search-close" aria-label="Close" title="Close"><X size={20} /></button>
 	</form>
 	<div class="search-body">
 		<p class="search-status" role="status"></p>

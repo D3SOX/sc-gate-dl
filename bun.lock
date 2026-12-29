@@ -24,9 +24,8 @@
     },
     "site": {
       "name": "site",
-      "version": "0.0.1",
       "dependencies": {
-        "@fontsource-variable/jost": "^5.3.1",
+        "@fontsource-variable/jost": "^6.0.0",
         "@fontsource/fragment-mono": "^5.3.1",
         "@lucide/astro": "^1.94.0",
         "astro": "^7.5.2",
@@ -35,9 +34,9 @@
     },
     "webui": {
       "name": "webui",
-      "version": "0.0.1",
       "dependencies": {
         "@astrojs/react": "^7.1.10",
+        "@fontsource-variable/jost": "^6.0.0",
         "@novnc/novnc": "1.7.0",
         "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
@@ -154,7 +153,7 @@
 
     "@emnapi/wasi-threads": ["@emnapi/wasi-threads@2.2.0", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw=="],
 
-    "@fontsource-variable/jost": ["@fontsource-variable/jost@5.3.1", "", {}, "sha512-G0jKj36J7k8vSCp+akdgGceSJBe8bRifYdB620zScwvh9YU1hdlFa3CSRVQ8LmMhdsCy+MRZWB3X8eyf+wvCaw=="],
+    "@fontsource-variable/jost": ["@fontsource-variable/jost@6.0.0", "", {}, "sha512-YdvuoEE44E4WqpBJLtZCbcEuMQ1PHftI76tzY76wPbkkFGpRAJnnR7C5I2gDHID9ish2T5kyonlq8JgoT5vq6A=="],
 
     "@fontsource/fragment-mono": ["@fontsource/fragment-mono@5.3.1", "", {}, "sha512-qTMz0MoKqmYmqAEetMdeLjVjqG82Kn8h6kEIXdhU7YWzdWuPjSatB0/JjPztmCyovPFU6+un4JRa379HV1dzdQ=="],
 

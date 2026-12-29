@@ -99,6 +99,12 @@ test.each([false, true])(
 			const base = `http://localhost:${server.port}`;
 			await page.evaluate((base) => {
 				localStorage.setItem('sc-gate-dl-webui-base', base);
+				Object.assign(window, {
+					GM_getValue: (_key: string, fallback: unknown) => fallback,
+					GM_setValue: () => {},
+					GM_registerMenuCommand: () => {},
+					GM_unregisterMenuCommand: () => {},
+				});
 			}, base);
 			await page.evaluate(
 				await Bun.file(new URL('./sc-gate-dl.user.js', import.meta.url)).text(),

@@ -16,7 +16,11 @@ export function GateAttentionMessage({
 			<strong>The gate needs your help</strong>
 			<span>{attention.message}</span>
 			{onShowBrowser && (
-				<button type="button" onClick={onShowBrowser}>
+				<button
+					type="button"
+					className="btn-primary btn-small"
+					onClick={onShowBrowser}
+				>
 					<Monitor />
 					Open the browser
 				</button>

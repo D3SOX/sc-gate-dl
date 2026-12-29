@@ -28,7 +28,7 @@ const sections = headings.filter((heading) => heading.depth === 2);
 
 <Base title={title} description={description.replaceAll('`', '')}>
 	<div class="doc-shell">
-		<details class="doc-nav" open>
+		<details class="doc-nav">
 			<summary>
 				<DocIcon slug={slug} />
 				<span>{current ? `Page ${index + 1} of ${docs.length}: ${current.data.title}` : 'All pages'}</span>
@@ -60,7 +60,7 @@ const sections = headings.filter((heading) => heading.depth === 2);
 				{
 					previous && (
 						<a class="pager-previous" href={`/docs/${previous.id}/`}>
-							<ChevronLeft aria-hidden="true" />
+							<ChevronLeft />
 							<span class="pager-text">
 								<span>Previous</span>
 								{previous.data.title}
@@ -75,7 +75,7 @@ const sections = headings.filter((heading) => heading.depth === 2);
 								<span>{current ? 'Next' : 'Start here'}</span>
 								{next.data.title}
 							</span>
-							<ChevronRight aria-hidden="true" />
+							<ChevronRight />
 						</a>
 					) : (
 						<a class="pager-next" href="/docs/">
@@ -83,7 +83,7 @@ const sections = headings.filter((heading) => heading.depth === 2);
 								<span>End of docs</span>
 								Back to overview
 							</span>
-							<ChevronRight aria-hidden="true" />
+							<ChevronRight />
 						</a>
 					)
 				}
@@ -91,7 +91,7 @@ const sections = headings.filter((heading) => heading.depth === 2);
 			{
 				slug && (
 					<p class="edit">
-						<a href={`${repoUrl}/edit/master/site/src/content/docs/${slug}.md`}><Pencil size={15} aria-hidden="true" /> Edit this page on GitHub</a>
+						<a href={`${repoUrl}/edit/master/site/src/content/docs/${slug}.md`}><Pencil size={15} /> Edit this page on GitHub</a>
 					</p>
 				)
 			}
@@ -100,7 +100,7 @@ const sections = headings.filter((heading) => heading.depth === 2);
 		{
 			sections.length > 1 && (
 				<aside class="toc" aria-labelledby="toc-title">
-					<h2 id="toc-title"><List size={16} aria-hidden="true" /> On this page</h2>
+					<h2 id="toc-title"><List size={16} /> On this page</h2>
 					<ul>
 						{sections.map((heading) => (
 							<li>
@@ -115,15 +115,6 @@ const sections = headings.filter((heading) => heading.depth === 2);
 </Base>
 
 <script>
-	// The page list starts open for wide screens; on narrow ones it is a menu.
-	const nav = document.querySelector<HTMLDetailsElement>('.doc-nav');
-	const narrow = window.matchMedia('(max-width: 60rem)');
-	const sync = () => {
-		if (nav) nav.open = !narrow.matches;
-	};
-	sync();
-	narrow.addEventListener('change', sync);
-
 	// "On this page" marks the section you are reading: the last heading that
 	// has scrolled past the sticky header, or the last one at the page end.
 	const links = [...document.querySelectorAll<HTMLAnchorElement>('.toc a')];
@@ -175,18 +166,10 @@ const sections = headings.filter((heading) => heading.depth === 2);
 		display: none;
 	}
 
-	.doc-nav nav > a {
-		display: flex;
-		padding: 0.35rem 0;
-		margin-bottom: 0.5rem;
-		font-weight: 500;
-	}
-
 	.doc-nav ol {
 		list-style: none;
 		border-left: 1px solid var(--hairline);
 	}
-
 
 	.doc-nav a {
 		display: flex;
@@ -200,8 +183,10 @@ const sections = headings.filter((heading) => heading.depth === 2);
 	}
 
 	.doc-nav nav > a {
-		padding-left: 0;
+		padding: 0.35rem 0;
+		margin-bottom: 0.5rem;
 		border: 0;
+		font-weight: 500;
 	}
 
 	.doc-nav a :global(.doc-icon) {
@@ -220,7 +205,7 @@ const sections = headings.filter((heading) => heading.depth === 2);
 	}
 
 	.doc-nav li a[aria-current='page'] {
-		border-left-color: var(--label);
+		border-left-color: var(--accent);
 	}
 
 	.doc-nav a[aria-current='page'] :global(.doc-icon) {
@@ -254,7 +239,6 @@ const sections = headings.filter((heading) => heading.depth === 2);
 		align-items: center;
 		gap: 0.45rem;
 		font-size: var(--text-sm);
-		font-weight: 500;
 		color: var(--type-soft);
 		letter-spacing: 0;
 		margin-bottom: 0.6rem;
@@ -310,7 +294,7 @@ const sections = headings.filter((heading) => heading.depth === 2);
 	}
 
 	.pager a:hover {
-		border-color: var(--label);
+		border-color: var(--accent);
 		color: var(--type);
 	}
 
@@ -366,6 +350,13 @@ const sections = headings.filter((heading) => heading.depth === 2);
 		}
 	}
 
+	/* On narrow screens the page list is a menu; here it is always open. */
+	@media (width > 60rem) {
+		.doc-nav::details-content {
+			content-visibility: visible;
+		}
+	}
+
 	@media (max-width: 60rem) {
 		.doc-shell {
 			grid-template-columns: minmax(0, 1fr);
@@ -382,7 +373,6 @@ const sections = headings.filter((heading) => heading.depth === 2);
 		.doc-nav summary {
 			display: flex;
 			align-items: center;
-			gap: 0.6rem;
 			gap: 1rem;
 			padding: 0.75rem 1rem;
 			min-height: 3rem;

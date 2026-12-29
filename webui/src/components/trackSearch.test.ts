@@ -2,9 +2,9 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { SearchResult } from '../../../src/types';
+import { API_BASE } from './apiBase';
 import {
 	appendSearchResults,
-	formatDuration,
 	isTrackUrlInput,
 	searchThumbnailUrl,
 	splitLinks,
@@ -33,14 +33,6 @@ describe('isTrackUrlInput', () => {
 		expect(isTrackUrlInput('HTTP://soundcloud.com/artist/track')).toBe(true);
 		expect(isTrackUrlInput('artist - track')).toBe(false);
 		expect(isTrackUrlInput('soundcloud.com/artist/track')).toBe(false);
-	});
-});
-
-describe('formatDuration', () => {
-	test('formats tracks and long mixes', () => {
-		expect(formatDuration(245_000)).toBe('4:05');
-		expect(formatDuration(59_600)).toBe('1:00');
-		expect(formatDuration(3_725_000)).toBe('1:02:05');
 	});
 });
 
@@ -77,14 +69,9 @@ describe('splitLinks', () => {
 describe('searchThumbnailUrl', () => {
 	test('requests the small artwork size through the API proxy', () => {
 		const url = new URL(
-			searchThumbnailUrl(
-				'http://192.168.1.50:3000',
-				'https://i1.sndcdn.com/artworks-abc-t500x500.jpg',
-			),
+			searchThumbnailUrl('https://i1.sndcdn.com/artworks-abc-t500x500.jpg'),
 		);
-		expect(url.origin + url.pathname).toBe(
-			'http://192.168.1.50:3000/api/artwork',
-		);
+		expect(url.origin + url.pathname).toBe(`${API_BASE}/api/artwork`);
 		expect(url.searchParams.get('url')).toBe(
 			'https://i1.sndcdn.com/artworks-abc-large.jpg',
 		);

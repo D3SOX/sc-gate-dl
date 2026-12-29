@@ -48,7 +48,7 @@
 }
 
 .sleeve-face.has-artwork {
-	background: var(--ink);
+	background: var(--bg);
 	mask: none;
 }
 
@@ -142,9 +142,9 @@
 	overflow: hidden;
 	font-size: max(6px, calc(var(--s) * 0.031));
 	line-height: 1.15;
-	color: var(--ink);
+	color: var(--on-accent);
 	text-align: center;
-	background: var(--label);
+	background: var(--accent);
 	border-radius: 50%;
 }
 
@@ -213,27 +213,15 @@
 	gap: 0.2em;
 }
 
-.record-label-title,
-.record-label-artist {
-	display: -webkit-box;
-	overflow: hidden;
-	overflow-wrap: anywhere;
-	-webkit-box-orient: vertical;
-}
-
 .record-label-title {
 	font-size: 1.15em;
 	font-weight: 700;
 	letter-spacing: -0.01em;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
 }
 
 .record-label-artist {
 	font-size: 0.85em;
 	font-weight: 500;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
 }
 
 /* The sleeve settles in, and new artwork fades in. */

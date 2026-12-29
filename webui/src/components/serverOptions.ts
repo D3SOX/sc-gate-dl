@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react';
-import type {
-	BrowserMode,
-	JobDestination,
-	OutputFormat,
+import {
+	type BrowserMode,
+	type Capabilities,
+	isBrowserMode,
+	isOutputFormat,
+	type JobDestination,
+	type OutputFormat,
 } from '../../../src/types';
 import { API_BASE } from './apiBase';
 import {
 	parseAvailableBrowserModes,
 	parseBrowserViewUrl,
-	parseReviewTags,
-	parseSignInWarning,
 	readRequestedBrowserMode,
 	readRequestedOutputFormat,
-	readStoredBrowserMode,
-	readStoredOutputFormat,
 } from './deepLink';
 import { readStorage, writeStorage } from './storage';
 
@@ -62,11 +61,10 @@ function readCachedBrowserModes(): BrowserMode[] {
 function readPreferredBrowserMode(modes: BrowserMode[]): BrowserMode {
 	const requestedMode = readRequestedBrowserMode(window.location.search);
 	if (requestedMode && modes.includes(requestedMode)) return requestedMode;
-	const storedMode = readStoredBrowserMode(
-		{ getItem: readStorage },
-		BROWSER_MODE_STORAGE_KEY,
-	);
-	if (storedMode && modes.includes(storedMode)) return storedMode;
+	const storedMode = readStorage(BROWSER_MODE_STORAGE_KEY);
+	if (isBrowserMode(storedMode) && modes.includes(storedMode)) {
+		return storedMode;
+	}
 	return modes.includes('headed') ? 'headed' : 'headless';
 }
 
@@ -104,66 +102,60 @@ export function useServerOptions() {
 	const [browserMode, setBrowserMode] = useState<BrowserMode>(() =>
 		readPreferredBrowserMode(readCachedBrowserModes()),
 	);
-	const [availableBrowserModes, setAvailableBrowserModes] = useState(
-		readCachedBrowserModes,
-	);
 	const [browserModeHydrated, setBrowserModeHydrated] = useState(false);
-	const [browserViewUrl, setBrowserViewUrl] = useState<string | null>(null);
-	const [libraryAvailable, setLibraryAvailable] = useState(false);
-	/** Whether finished tags stop for a review; off with SC_GATE_DL_REVIEW_TAGS=false. */
-	const [reviewTags, setReviewTags] = useState(true);
-	const [signInWarning, setSignInWarning] = useState<string | null>(null);
+	const [server, setServer] = useState(() => ({
+		availableBrowserModes: readCachedBrowserModes(),
+		browserViewUrl: null as string | null,
+		libraryAvailable: false,
+		/** Whether finished tags stop for a review; off with SC_GATE_DL_REVIEW_TAGS=false. */
+		reviewTags: true,
+	}));
 	const [saveToChoice, setSaveToChoice] = useState<JobDestination>(() =>
 		readStorage(SAVE_TO_STORAGE_KEY) === 'library' ? 'library' : 'client',
 	);
 	const [skipAutomaticGateFetch, setSkipAutomaticGateFetch] = useState(false);
-	const [outputFormat, setOutputFormat] = useState<OutputFormat>(
-		() =>
+	const [outputFormat, setOutputFormat] = useState<OutputFormat>(() => {
+		const stored = readStorage(OUTPUT_FORMAT_STORAGE_KEY);
+		return (
 			readRequestedOutputFormat(window.location.search) ??
-			readStoredOutputFormat(
-				{ getItem: readStorage },
-				OUTPUT_FORMAT_STORAGE_KEY,
-			) ??
-			'mp3-320',
-	);
+			(isOutputFormat(stored) ? stored : 'mp3-320')
+		);
+	});
 
 	useEffect(() => {
 		let cancelled = false;
 
-		const hydrateBrowserModes = async () => {
+		const hydrate = async () => {
 			let modes = readCachedBrowserModes();
-			let viewUrl: string | null = null;
-			let signInWarning: string | null = null;
-			let libraryAvailable = false;
-			let reviewTags = true;
 			try {
 				const response = await fetch(`${API_BASE}/api/capabilities`);
 				if (response.ok) {
-					const capabilities = await response.json();
+					const capabilities: Capabilities = await response.json();
+					if (cancelled) return;
 					modes = parseAvailableBrowserModes(capabilities);
 					writeStorage(BROWSER_MODES_STORAGE_KEY, JSON.stringify(modes));
-					reviewTags = parseReviewTags(capabilities);
-					libraryAvailable = capabilities.libraryDestination === true;
-					signInWarning = parseSignInWarning(capabilities);
-					viewUrl = parseBrowserViewUrl(capabilities, window.location.hostname);
+					setServer({
+						availableBrowserModes: modes,
+						browserViewUrl: parseBrowserViewUrl(
+							capabilities,
+							window.location.hostname,
+						),
+						libraryAvailable: capabilities.libraryDestination,
+						reviewTags: capabilities.reviewTags,
+					});
 				}
 			} catch {
 				// Keep the last known modes when the API is unavailable.
 			}
 
 			if (cancelled) return;
-			setAvailableBrowserModes(modes);
-			setBrowserViewUrl(viewUrl);
-			setSignInWarning(signInWarning);
-			setLibraryAvailable(libraryAvailable);
-			setReviewTags(reviewTags);
 			// A mode or format from the URL is not saved: the userscript always sends
 			// its own, and that would replace what the user picked here.
 			setBrowserMode(readPreferredBrowserMode(modes));
 			setBrowserModeHydrated(true);
 		};
 
-		void hydrateBrowserModes();
+		void hydrate();
 		return () => {
 			cancelled = true;
 		};
@@ -185,19 +177,15 @@ export function useServerOptions() {
 	};
 
 	return {
+		...server,
 		skipAutomaticGateFetch,
 		setSkipAutomaticGateFetch,
 		browserMode,
 		updateBrowserMode,
-		availableBrowserModes,
 		browserModeHydrated,
-		browserViewUrl,
 		outputFormat,
 		updateOutputFormat,
-		saveTo: libraryAvailable ? saveToChoice : 'client',
+		saveTo: server.libraryAvailable ? saveToChoice : 'client',
 		updateSaveTo,
-		libraryAvailable,
-		reviewTags,
-		signInWarning,
 	};
 }

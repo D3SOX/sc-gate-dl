@@ -61,6 +61,8 @@ test('cleanupSummary names only what was removed', () => {
 			unliked: 1,
 			deletedComments: 0,
 			deletedReposts: 1,
+			failed: 0,
+			firstError: null,
 		}),
 	).toBe('2 unfollows, 1 unlike, 1 repost deleted');
 	expect(
@@ -69,6 +71,8 @@ test('cleanupSummary names only what was removed', () => {
 			unliked: 0,
 			deletedComments: 0,
 			deletedReposts: 0,
+			failed: 0,
+			firstError: null,
 		}),
 	).toBeNull();
 });

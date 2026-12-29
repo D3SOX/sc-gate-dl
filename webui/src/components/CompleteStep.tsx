@@ -1,7 +1,7 @@
 import { Download, LibraryBig, Plus, Undo2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { formatBytes } from '../../../src/format';
 import { API_BASE } from './apiBase';
-import { formatFileSize } from './jobState';
 import { type DownloadJob, notifyParent } from './useDownloadJob';
 
 /** Done: fetch the file, or see where it went. */
@@ -36,7 +36,7 @@ export function CompleteStep({
 						{[
 							job.libraryFilename ? "Saved to the server's music folder" : null,
 							outputExtension,
-							job.fileSize !== null ? formatFileSize(job.fileSize) : null,
+							job.fileSize !== null ? formatBytes(job.fileSize) : null,
 						]
 							.filter(Boolean)
 							.join(' · ')}

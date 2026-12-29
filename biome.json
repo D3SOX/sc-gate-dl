@@ -5,15 +5,7 @@
 		"clientKind": "git",
 		"useIgnoreFile": true
 	},
-	"files": {
-		"ignoreUnknown": false
-	},
-	"formatter": {
-		"enabled": true,
-		"indentStyle": "tab"
-	},
 	"linter": {
-		"enabled": true,
 		"rules": {
 			"preset": "recommended",
 			"performance": {
@@ -53,13 +45,5 @@
 				}
 			}
 		}
-	],
-	"assist": {
-		"enabled": true,
-		"actions": {
-			"source": {
-				"organizeImports": "on"
-			}
-		}
-	}
+	]
 }
