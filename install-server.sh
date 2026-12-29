@@ -85,6 +85,7 @@ main() {
 	# novnc_proxy uses this copy instead of cloning the newest one itself.
 	clone_tag https://github.com/novnc/websockify.git "$websockify_version" \
 		"$share_dir/noVNC/utils/websockify"
+	"$app_dir/tools/unblock-novnc.sh" "$share_dir/noVNC"
 
 	if [ ! -f "$HOME/.vnc/passwd" ]; then
 		step "Setting the VNC password (only the first 8 characters count)"

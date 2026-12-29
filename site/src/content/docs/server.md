@@ -87,9 +87,12 @@ sudo pacman -S --needed xorg-server-xvfb xorg-xauth x11vnc python at-spi2-core l
 mkdir -p ~/.local/share/sc-gate-dl ~/.vnc
 git clone --depth 1 --branch v1.7.0 https://github.com/novnc/noVNC.git \
   ~/.local/share/sc-gate-dl/noVNC
+~/sc-gate-dl/tools/unblock-novnc.sh ~/.local/share/sc-gate-dl/noVNC
 x11vnc -storepasswd
 chmod 600 ~/.vnc/passwd
 ```
+
+`unblock-novnc.sh` renames a noVNC script that some ad blockers block, which would leave the page empty.
 
 VNC passwords only use the first 8 characters and `~/.vnc/passwd` is trivially reversible, so keep it mode `600`. To change it later, run `x11vnc -storepasswd` and `systemctl --user restart sc-gate-x11vnc.service`.
 

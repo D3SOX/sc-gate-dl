@@ -8,6 +8,7 @@
 !site/package.json
 !webui
 !docker
+!tools/unblock-novnc.sh
 **/node_modules
 webui/dist
 webui/.astro
