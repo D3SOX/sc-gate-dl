@@ -89,6 +89,7 @@ main() {
 		git clone --depth 1 --branch "$websockify_version" https://github.com/novnc/websockify.git \
 			"$share_dir/noVNC/utils/websockify"
 	fi
+	"$app_dir/tools/unblock-novnc.sh" "$share_dir/noVNC"
 
 	if [ ! -f "$HOME/.vnc/passwd" ]; then
 		step "Setting the VNC password (only the first 8 characters count)"

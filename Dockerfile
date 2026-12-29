@@ -5,7 +5,6 @@
 FROM --platform=$BUILDPLATFORM docker.io/oven/bun:1.5.0-slim AS manifests
 WORKDIR /app
 COPY package.json bun.lock ./
-COPY patches patches
 COPY webui/package.json webui/
 COPY site/package.json site/
 
@@ -17,10 +16,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN bun install --frozen-lockfile --filter webui
 
 # The noVNC page, in the version the Web UI's own viewer uses.
+COPY tools/unblock-novnc.sh tools/
 RUN version=$(bun -p "require('./webui/package.json').dependencies['@novnc/novnc']") \
 	&& mkdir /novnc \
 	&& curl -fsSL -o /tmp/novnc.tar.gz "https://github.com/novnc/noVNC/archive/refs/tags/v$version.tar.gz" \
-	&& tar -xzf /tmp/novnc.tar.gz -C /novnc --strip-components=1
+	&& tar -xzf /tmp/novnc.tar.gz -C /novnc --strip-components=1 \
+	&& tools/unblock-novnc.sh /novnc
 
 COPY . .
 RUN bun run build:webui
