@@ -66,6 +66,14 @@ describe('DownloadHistory', () => {
 		);
 	});
 
+	test('leaves out entries that are not valid', async () => {
+		await new DownloadHistory(file).add(entry('a'));
+		await writeFile(file, JSON.stringify([null, { id: 'b' }, entry('a')]));
+		const history = new DownloadHistory(file);
+		await history.add(entry('c'));
+		expect((await history.list()).map((e) => e.id)).toEqual(['c', 'a']);
+	});
+
 	test('removes one entry or all of them', async () => {
 		const history = new DownloadHistory(file);
 		await history.add(entry('a'));

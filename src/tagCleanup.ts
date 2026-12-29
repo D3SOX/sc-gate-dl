@@ -25,11 +25,16 @@ const PROMO_PATTERNS = (
 
 /** The value without promo texts, or unchanged when it is nothing else. */
 export function cleanPromoTags(value: string): string {
-	let result = value;
-	for (const [pattern, replacement] of PROMO_PATTERNS) {
-		result = result.replace(pattern, replacement);
+	let result = value.trim();
+	// Again after each change, since `Track - Exclusive - FREE DL` has two.
+	for (let previous = ''; result !== previous; ) {
+		previous = result;
+		for (const [pattern, replacement] of PROMO_PATTERNS) {
+			result = result.replace(pattern, replacement);
+		}
+		result ||= previous;
 	}
-	return result || value;
+	return result;
 }
 
 function normalizedArtistCredits(value: string): string[] {

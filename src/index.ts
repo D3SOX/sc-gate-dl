@@ -714,7 +714,13 @@ async function runMenu(context: RunContext): Promise<number> {
 			session.push(...results);
 			if (results.length) {
 				printResults(results, context.output);
-				const retry = await saveFailures(results, context.args);
+				// Settings may have changed the format, folder or browser since.
+				const retry = await saveFailures(results, {
+					...context.args,
+					format: cliFormatName(context.output.format),
+					outputDir: context.output.dir ?? undefined,
+					browser: context.browserMode,
+				});
 				if (retry.includes(FAILED_URLS)) {
 					console.log(c.dim(`  Retry the failures later with: ${retry}`));
 				}

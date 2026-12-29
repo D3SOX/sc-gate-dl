@@ -13,7 +13,10 @@ export function resolveApiBase(
 
 export const API_BASE = resolveApiBase(
 	typeof window === 'undefined' ? undefined : window.location,
-	import.meta.env.PUBLIC_API_BASE_URL,
+	// webuiServer.ts puts PUBLIC_API_BASE_URL into the page it serves.
+	globalThis.document?.querySelector<HTMLMetaElement>(
+		'meta[name="api-base-url"]',
+	)?.content ?? import.meta.env.PUBLIC_API_BASE_URL,
 );
 
 /** The answer's JSON, or an error with the server's message or [fallback]. */

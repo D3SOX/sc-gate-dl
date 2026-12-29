@@ -18,6 +18,7 @@ describe('cleanPromoTags', () => {
 		['Track FREE DL', 'Track'],
 		['Free Download Track', 'Track'],
 		['Track - FREE DL **', 'Track'],
+		['Track - Exclusive - FREE DL', 'Track'],
 		// Real words, and a title that is nothing else, stay.
 		['Exclusive Love', 'Exclusive Love'],
 		['Mutually Exclusive', 'Mutually Exclusive'],
@@ -26,6 +27,7 @@ describe('cleanPromoTags', () => {
 		['Exclusive', 'Exclusive'],
 		['Free DL', 'Free DL'],
 		['', ''],
+		['   ', ''],
 	])('cleans %p to %p', (title, cleaned) => {
 		expect(cleanPromoTags(title)).toBe(cleaned);
 	});

@@ -26,6 +26,7 @@ export function useServerNotices(): string | null {
 						description: `${Number.isNaN(at.getTime()) ? '' : `${at.toLocaleString()}: `}${crash.message}. The queue continues, but a download on an open page has to be started again.`,
 						duration: Number.POSITIVE_INFINITY,
 					});
+					return fetch(`${API_BASE}/api/last-crash`, { method: 'DELETE' });
 				},
 			)
 			.catch(() => {});

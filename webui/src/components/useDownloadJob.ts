@@ -638,10 +638,11 @@ export function useDownloadJob({
 				});
 			} else if (customArtwork) {
 				const formData = new FormData();
-				formData.append('title', metadata.title || '');
-				formData.append('artist', metadata.artist || '');
-				formData.append('album', metadata.album || '');
-				formData.append('genre', metadata.genre || '');
+				for (const key of ['title', 'artist', 'album', 'genre'] as const) {
+					// An empty value removes the tag; a missing one keeps it.
+					const value = metadata[key];
+					if (value !== undefined) formData.append(key, value);
+				}
 				formData.append('nameAsArtistTitle', String(nameAsArtistTitle));
 				formData.append('artwork', customArtwork);
 

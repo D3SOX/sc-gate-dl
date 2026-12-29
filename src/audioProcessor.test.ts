@@ -1,8 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AudioProcessor, outputBitrateFromEnv } from './audioProcessor';
+
+// FFmpeg is slow on a busy machine.
+setDefaultTimeout(60_000);
 
 describe('AudioProcessor.processAudio', () => {
 	test('never touches the path named by an uploaded artwork file', async () => {

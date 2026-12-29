@@ -339,6 +339,9 @@ export class TrackStreams {
 	): Promise<OpenStream> {
 		const kept = this.streams.get(trackUrl);
 		const stream = await kept?.catch(() => null);
+		// Another request may have replaced it meanwhile.
+		const current = this.streams.get(trackUrl);
+		if (current && current !== kept) return current;
 		if (
 			stream &&
 			stream !== expired &&
@@ -346,9 +349,6 @@ export class TrackStreams {
 		) {
 			return stream;
 		}
-		// Another request may have replaced it meanwhile.
-		const current = this.streams.get(trackUrl);
-		if (current && current !== kept) return current;
 		const opening = this.load(trackUrl);
 		this.streams.delete(trackUrl);
 		this.streams.set(trackUrl, opening);

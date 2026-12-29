@@ -239,8 +239,11 @@ install_curl_impersonate() {
 	arch=$(uname -m)
 	case $arch in x86_64 | aarch64) ;; *) return 0 ;; esac
 	tag=$(basename "$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest")")
-	mkdir -p "$1"
-	curl -fsSL "$releases/download/$tag/curl-impersonate-$tag.$arch-linux-gnu.tar.gz" | tar -xzf - -C "$1"
+	# A download that breaks off must not damage the installed files.
+	local part=$1/curl-impersonate.part
+	rm -rf "$part" && mkdir -p "$part" &&
+		curl -fsSL "$releases/download/$tag/curl-impersonate-$tag.$arch-linux-gnu.tar.gz" | tar -xzf - -C "$part" &&
+		mv -f "$part"/* "$1" && rm -rf "$part"
 }
 
 # Clones one tag of a repository, replacing a copy of another version.

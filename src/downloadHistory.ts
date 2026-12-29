@@ -13,6 +13,16 @@ export function historyPathFromEnv(): string {
 	);
 }
 
+function isHistoryEntry(value: unknown): value is HistoryEntry {
+	const entry = value as Partial<HistoryEntry> | null;
+	return (
+		typeof entry?.id === 'string' &&
+		typeof entry.soundcloudUrl === 'string' &&
+		typeof entry.finishedAt === 'string' &&
+		['ready', 'error', 'cancelled'].includes(entry.status ?? '')
+	);
+}
+
 /** The part of a track link that stays the same however it was pasted. */
 function trackPath(url: string): string {
 	return URL.parse(url)?.pathname.toLowerCase().replace(/\/+$/, '') ?? url;
@@ -36,7 +46,7 @@ export class DownloadHistory {
 		if (this.entries) return this.entries;
 		try {
 			const parsed: unknown = JSON.parse(await readFile(this.path, 'utf8'));
-			this.entries = Array.isArray(parsed) ? parsed : [];
+			this.entries = Array.isArray(parsed) ? parsed.filter(isHistoryEntry) : [];
 		} catch (error) {
 			// Anything but a missing file is left alone, so a save cannot replace
 			// a history that was only unreadable for now.

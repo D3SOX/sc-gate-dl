@@ -1658,11 +1658,12 @@ const server = Bun.serve({
 					return jsonResponse({ error: 'Gate URL not set' }, { status: 400 });
 				}
 
+				const { stage } = job.progress;
 				if (
-					job.progress.stage !== 'pending' &&
-					job.progress.stage !== 'waiting_gate' &&
-					job.progress.stage !== 'error' &&
-					job.progress.stage !== 'cancelled'
+					stage !== 'pending' &&
+					stage !== 'waiting_gate' &&
+					stage !== 'error' &&
+					stage !== 'cancelled'
 				) {
 					return jsonResponse(
 						{ error: 'Job is already in progress or completed' },
@@ -1686,6 +1687,12 @@ const server = Bun.serve({
 
 				// A run that just failed still holds the queue slot while it cleans up.
 				await jobQueue.waitForCompletion(job.id);
+				if (job.progress.stage !== stage) {
+					return jsonResponse(
+						{ error: 'The job was cancelled or started meanwhile' },
+						{ status: 409 },
+					);
+				}
 				jobStore.update(job.id, {
 					browserMode,
 					cancelled: false,
