@@ -87,10 +87,40 @@ Submit tags with `POST /api/job/:id/metadata`:
 }
 ```
 
-- An empty tag removes it from the file. Leave a tag out to keep the file's own.
+- An empty tag (`""`) removes the tag from the file. A missing one keeps the file's own.
 - Set `preserveMetadata: true` to keep existing MP3 tags (`nameAsArtistTitle` defaults to `true`).
 - To replace the cover art, send the same fields as `multipart/form-data` with an `artwork` file.
 - Responds `{ "success": true }` immediately and continues through `processing_audio` to `ready` or `error`. Call `POST /api/job/:id/cancel` to abort.
+
+### Cleaning up tags
+
+SoundCloud titles often carry promo text such as `[FREE DL]` or repeat the artist. `POST /api/job/:id/metadata/preview` returns the tags without either, and the name the file will get. It takes the tags and `nameAsArtistTitle` in the same format as above and does not change the job. Call it with `defaultMetadata` when your form opens, and again after every edit:
+
+```json
+{
+  "title": "Artist - Track title [FREE DL]",
+  "artist": "Artist",
+  "album": "",
+  "nameAsArtistTitle": true
+}
+```
+
+The response:
+
+```json
+{
+  "cleanedMetadata": {
+    "title": "Track title",
+    "artist": "Artist",
+    "album": ""
+  },
+  "filename": "Artist - Artist - Track title [FREE DL].mp3"
+}
+```
+
+- `cleanedMetadata` only has the tags you sent. An empty tag stays empty, and a missing one stays missing.
+- `filename` is for the tags as sent, not for the cleaned ones. If the name is taken, it includes the suffix the file gets. Another download can still take the name before you submit the tags.
+- Answers `400` if the body is not a JSON object or the job has no downloaded file, `404` for an unknown job, and `409` when the job is not waiting for tags.
 
 ## Search and artwork
 
@@ -122,6 +152,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 | `POST /api/job/:id/start` | Start a waiting job |
 | `POST /api/job/:id/bandcamp-track` | Select `{ "trackUrl": "…" }` when waiting at `waiting_bandcamp_track` |
 | `POST /api/job/:id/metadata` | Submit tags to finish a [tag review](#reviewing-tags) |
+| `POST /api/job/:id/metadata/preview` | [Clean up tags](#cleaning-up-tags) and predict the file name |
 | `GET /api/job/:id/artwork`, `GET /api/job/:id/existing-artwork` | Cover images for tag review |
 | `GET /api/job/:id/file` | Download the finished file |
 | `POST /api/job/:id/library` | Move the finished file of a Web UI job into the server's music folder |

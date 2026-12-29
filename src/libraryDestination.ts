@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { copyFile, link, mkdir, open, rename, rm } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 
@@ -12,6 +12,22 @@ export function libraryDirFromEnv(
 
 function errorCode(error: unknown): unknown {
 	return error instanceof Error && 'code' in error ? error.code : undefined;
+}
+
+/** `Name.mp3`, then `Name (2).mp3`, `Name (3).mp3`, … */
+function* libraryNames(filename: string): Generator<string, never> {
+	const extension = extname(filename);
+	const stem = basename(filename, extension);
+	yield filename;
+	for (let n = 2; ; n += 1) yield `${stem} (${n})${extension}`;
+}
+
+/** The name `moveIntoLibrary` would give the file now. */
+export function freeLibraryName(libraryDir: string, filename: string): string {
+	const names = libraryNames(filename);
+	let name = names.next().value;
+	while (existsSync(join(libraryDir, name))) name = names.next().value;
+	return name;
 }
 
 export type LibraryFs = {
@@ -34,8 +50,6 @@ export async function moveIntoLibrary(
 ): Promise<string> {
 	await mkdir(libraryDir, { recursive: true });
 	const filename = basename(sourcePath);
-	const extension = extname(filename);
-	const stem = basename(filename, extension);
 	let staging: string | null = null;
 
 	/** Claim [target] without replacing a file; false when the name is taken. */
@@ -50,7 +64,7 @@ export async function moveIntoLibrary(
 				// Another filesystem or device.
 				staging = join(
 					libraryDir,
-					`.${crypto.randomUUID()}${extension}.partial`,
+					`.${crypto.randomUUID()}${extname(filename)}.partial`,
 				);
 				await fs.copyFile(sourcePath, staging, constants.COPYFILE_EXCL);
 				return placeAt(target);
@@ -74,8 +88,9 @@ export async function moveIntoLibrary(
 	}
 
 	try {
-		for (let n = 1; ; n += 1) {
-			const candidate = n === 1 ? filename : `${stem} (${n})${extension}`;
+		const names = libraryNames(filename);
+		for (;;) {
+			const candidate = names.next().value;
 			const target = join(libraryDir, candidate);
 			if (!(await placeAt(target))) continue;
 			try {

@@ -217,6 +217,8 @@ export interface Job {
 	outputFilename: string | null;
 	/** Whether the source codec is lossless; null for original output. */
 	sourceIsLossless: boolean | null;
+	/** The probed codec, such as `aac`; null for original output. */
+	sourceCodec: string | null;
 	artwork: Artwork | null;
 	/** Cover art embedded in the downloaded MP3, when present. */
 	existingArtwork: Artwork | null;

@@ -54,7 +54,7 @@ export function planAudioOutput(
 	filename: string,
 	sourceIsLossless: boolean | null,
 	outputFormat: Exclude<OutputFormat, 'original'>,
-	/** The probed codec when known; the Web UI preview has none and assumes AAC. */
+	/** The probed codec; without one, an .m4a counts as AAC. */
 	codecName?: string | null,
 ): AudioPlan {
 	if (!isMp3Format(filename) && !needsMp3Conversion(filename)) {
@@ -85,11 +85,14 @@ function processedExtension(
 	filename: string,
 	sourceIsLossless: boolean | null,
 	outputFormat: OutputFormat,
+	codecName: string | null,
 ): string {
 	const own = filename.match(/\.[^.]+$/)?.[0] ?? '';
 	if (outputFormat === 'original') return own;
 	const planned =
-		PLAN_EXTENSIONS[planAudioOutput(filename, sourceIsLossless, outputFormat)];
+		PLAN_EXTENSIONS[
+			planAudioOutput(filename, sourceIsLossless, outputFormat, codecName)
+		];
 	// A raw .aac stream is moved into an .m4a when it is tagged.
 	return planned ?? (own.toLowerCase() === '.aac' ? '.m4a' : own);
 }
@@ -126,15 +129,21 @@ export function previewProcessedFilename(
 		title?: string;
 		outputFormat?: OutputFormat;
 		sourceIsLossless?: boolean | null;
+		sourceCodec?: string | null;
 	},
 ): string {
 	const extension = processedExtension(
 		downloadFilename,
 		options.sourceIsLossless ?? null,
 		options.outputFormat ?? 'mp3-320',
+		options.sourceCodec ?? null,
 	);
 	if (options.nameAsArtistTitle) {
-		return artistTitleFilename(options.artist, options.title, extension);
+		return artistTitleFilename(
+			options.artist,
+			options.title,
+			extension || '.mp3',
+		);
 	}
 	return downloadFilename.replace(/(\.[^.]+)?$/, extension);
 }
