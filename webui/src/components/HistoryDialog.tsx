@@ -2,17 +2,17 @@ import { Download, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { HistoryEntry, HistoryStatus } from '../../../src/types';
+import { API_BASE, errorMessage, readAnswer } from './apiBase';
+import { Cover } from './parts';
 import {
 	filterHistory,
 	formatFinishedAt,
 	HISTORY_STATUS_LABELS,
 } from './serverTools';
 import { ToolDialog } from './ToolDialog';
-import { searchThumbnailUrl } from './trackSearch';
 
 type HistoryDialogProps = {
 	open: boolean;
-	apiBase: string;
 	onClose: () => void;
 	/** Null while a download runs, so another one cannot start. */
 	onDownloadAgain: ((url: string) => void) | null;
@@ -20,7 +20,6 @@ type HistoryDialogProps = {
 
 export function HistoryDialog({
 	open,
-	apiBase,
 	onClose,
 	onDownloadAgain,
 }: HistoryDialogProps) {
@@ -39,41 +38,33 @@ export function HistoryDialog({
 		setEntries(null);
 		void (async () => {
 			try {
-				const response = await fetch(`${apiBase}/api/history`);
-				const data = (await response.json()) as {
-					entries?: HistoryEntry[];
-					error?: string;
-				};
-				if (!response.ok) {
-					throw new Error(data.error || 'The server could not load it.');
-				}
-				if (!cancelled) setEntries(data.entries ?? []);
+				const { entries } = await readAnswer<{ entries: HistoryEntry[] }>(
+					await fetch(`${API_BASE}/api/history`),
+					'The server could not load it.',
+				);
+				if (!cancelled) setEntries(entries);
 			} catch (error) {
-				if (!cancelled) {
-					setLoadError(
-						error instanceof Error ? error.message : 'Check the server.',
-					);
-				}
+				if (!cancelled) setLoadError(errorMessage(error));
 			}
 		})();
 		return () => {
 			cancelled = true;
 		};
-	}, [open, apiBase]);
+	}, [open]);
 
 	const remove = async (id?: string) => {
 		try {
 			const params = id ? `?${new URLSearchParams({ id })}` : '';
-			const response = await fetch(`${apiBase}/api/history${params}`, {
-				method: 'DELETE',
-			});
-			if (!response.ok) throw new Error('The server could not change it.');
+			await readAnswer(
+				await fetch(`${API_BASE}/api/history${params}`, { method: 'DELETE' }),
+				'The server could not change it.',
+			);
 			setEntries((current) =>
 				id ? (current ?? []).filter((entry) => entry.id !== id) : [],
 			);
 		} catch (error) {
 			toast.error(id ? 'Not removed' : 'History not cleared', {
-				description: error instanceof Error ? error.message : undefined,
+				description: errorMessage(error),
 			});
 		} finally {
 			setConfirmingClear(false);
@@ -124,13 +115,13 @@ export function HistoryDialog({
 			}
 		>
 			{loadError ? (
-				<p className="tool-status" role="alert">
+				<p className="step-text" role="alert">
 					Could not load the history: {loadError}
 				</p>
 			) : !entries ? (
-				<p className="tool-status">Loading…</p>
+				<p className="step-text">Loading…</p>
 			) : entries.length === 0 ? (
-				<p className="tool-status">
+				<p className="step-text">
 					Finished downloads show up here. Turn the history off in Settings.
 				</p>
 			) : (
@@ -159,23 +150,14 @@ export function HistoryDialog({
 						</select>
 					</div>
 					{shown.length === 0 ? (
-						<p className="tool-status">No downloads match.</p>
+						<p className="step-text">No downloads match.</p>
 					) : (
 						<ul className="history-list">
 							{shown.map((entry) => (
 								<li key={entry.id} className="history-entry">
-									{entry.artworkUrl ? (
-										<img
-											src={searchThumbnailUrl(apiBase, entry.artworkUrl)}
-											alt=""
-											className="search-result-artwork"
-											loading="lazy"
-										/>
-									) : (
-										<span className="search-result-artwork" />
-									)}
-									<span className="history-entry-info">
-										<span className="history-entry-title">
+									<Cover artworkUrl={entry.artworkUrl} />
+									<span className="search-result-info">
+										<span className="search-result-title">
 											<a
 												href={entry.soundcloudUrl}
 												target="_blank"
@@ -184,14 +166,14 @@ export function HistoryDialog({
 												{entry.title ?? entry.soundcloudUrl}
 											</a>
 										</span>
-										<span className="history-entry-meta">
+										<span className="search-result-detail">
 											{[entry.artist, formatFinishedAt(entry.finishedAt)]
 												.filter(Boolean)
 												.join(' · ')}
 										</span>
 										{entry.status !== 'ready' ? (
 											<span
-												className="history-entry-meta"
+												className="search-result-detail"
 												title={entry.error ?? undefined}
 											>
 												<span className={`is-${entry.status}`}>
@@ -201,7 +183,7 @@ export function HistoryDialog({
 											</span>
 										) : null}
 									</span>
-									<span className="history-entry-actions">
+									<span className="queue-actions">
 										<button
 											type="button"
 											className="btn-icon"

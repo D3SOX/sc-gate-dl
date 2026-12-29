@@ -12,8 +12,8 @@ order: 1
 | [ffmpeg](https://ffmpeg.org) | Converting and tagging audio (must be on your `PATH`). |
 | [unzip](https://infozip.sourceforge.net/UnZip.html) | Unpacking ZIP archives from gates (`bsdtar` and built-in `tar` work as fallbacks). |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Bandcamp links and direct SoundCloud downloads. Bandcamp also needs `curl_cffi >= 0.10` (bundled in standalone `yt-dlp` builds, or `python-curl_cffi` on Arch / `pip install -U "yt-dlp[default,curl-cffi]"`). |
-| [Firefox](https://www.mozilla.org/firefox/) *(recommended)* | More reliable SoundCloud sign-ins (and Droploud reposts) than an automated browser. Set `SC_GATE_DL_FIREFOX` if it isn't on your `PATH`. On Linux, the reposts need [a few more packages](/docs/how-it-works/#gates-in-the-browser). |
-| [curl-impersonate](https://github.com/lexiforest/curl-impersonate) *(recommended)* | Avoids 403 blocks from SoundCloud on reposts and likes. Uses the newest `curl_chrome*` wrapper on your `PATH`. |
+| [Firefox](https://www.mozilla.org/firefox/) *(recommended)* | More reliable SoundCloud sign-ins than an automated browser. Droploud gates that require a repost, and most Artistfy gates, need it. Set `SC_GATE_DL_FIREFOX` if it isn't on your `PATH`. On Linux, those gates need [a few more packages](/docs/how-it-works/#gates-in-the-browser). |
+| [curl-impersonate](https://github.com/lexiforest/curl-impersonate) *(recommended)* | Can get through SoundCloud's 403 blocks on follows, likes, reposts, and comments. Uses the newest `curl_chrome*` wrapper on your `PATH`. |
 
 ### Accounts
 
@@ -65,8 +65,8 @@ Logins are saved to:
 Good to know:
 
 - **Automatic renewal:** SoundCloud tokens expire every 24 hours and renew automatically. Each renewal rotates the refresh token, so **log in separately on each machine**; sharing tokens between machines logs the other one out.
-- **Blocked during sign-in:** Reload the page if SoundCloud says "You have been blocked". If it persists, try another network or set a proxy (`CLOAKBROWSER_PROXY` for CloakBrowser, or system proxy for Firefox).
-- **Switching or refreshing logins:** Run `bun start --login` again (and restart the server if one is running). On a live server, **Initialize logins** in the Web UI refreshes the gate browser's SoundCloud session without a restart.
+- **Blocked during sign-in:** Reload the page if SoundCloud says "You have been blocked". If it persists, try another network or set a [proxy](/docs/configuration/#sign-in-browser-and-network) with `CLOAKBROWSER_PROXY`. Firefox can't use one that needs a login.
+- **Switching or refreshing logins:** Run `bun start --login` again (and restart the server if one is running). On a live server, sign in again under **Settings** in the Web UI, which needs no restart.
 
 ### Logging in manually
 
@@ -97,11 +97,7 @@ Install a cookie export extension: [EditThisCookie2](https://addons.mozilla.org/
 
 ## 3. Save CLI answers (optional)
 
-By default, the CLI asks a few setup questions on each run. To answer them once, copy the example config and adjust it (see [`config.json`](/docs/configuration/#configjson)):
-
-```bash
-cp config.example.json config.json
-```
+By default, the CLI asks a few setup questions on each run. To answer them once, pick the answers in the menu of `bun start` under **Settings**, which saves them to `.env`, or set [`SC_GATE_DL_CLI_BROWSER`](/docs/configuration/#sign-in-browser-and-network), [`SC_GATE_DL_CLI_DELETE_SOURCE`](/docs/configuration/#output), and [`SC_GATE_DL_CLI_CLEANUP`](/docs/configuration/#gates-and-accounts) yourself.
 
 ## Updating
 

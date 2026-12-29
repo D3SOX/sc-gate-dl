@@ -7,10 +7,20 @@ export function readStorage(key: string): string | null {
 	}
 }
 
-export function writeStorage(key: string, value: string) {
+/** Whether the value was stored; without it the choice only lasts for this page. */
+export function writeStorage(key: string, value: string): boolean {
 	try {
 		localStorage.setItem(key, value);
+		return true;
 	} catch {
-		// Keep the in-memory choice when persistent storage is unavailable.
+		return false;
+	}
+}
+
+export function removeStorage(key: string) {
+	try {
+		localStorage.removeItem(key);
+	} catch {
+		// Nothing was stored either.
 	}
 }

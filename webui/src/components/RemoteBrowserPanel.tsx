@@ -23,32 +23,27 @@ import {
 	useRef,
 	useState,
 } from 'react';
-import {
-	createMobileRemoteControls,
-	type MobileTouch,
-} from './mobileRemoteControls';
+import { errorMessage } from './apiBase';
+import { createMobileRemoteControls } from './mobileRemoteControls';
 import {
 	browserPasswordStorageKey,
 	browserRememberStorageKey,
 	browserViewWebSocketUrl,
-	markInternalRemotePointerRelease,
 	normalizedRemotePointer,
 	REMOTE_POINTER_RELEASE_EVENT,
 	remotePointerClientPosition,
-	shouldBlockRemoteMouseEvent,
 } from './remoteBrowser';
 import {
 	clampPanelGeometry,
-	DEFAULT_PANEL_CHROME_HEIGHT,
 	DEFAULT_REMOTE_ASPECT_RATIO,
 	defaultPanelGeometry,
-	maximizedPanelGeometry,
 	movePanelGeometry,
 	parseStoredPanelGeometry,
 	type ResizeEdges,
 	resizePanelGeometry,
 	restorePanelGeometryForDrag,
 } from './remoteBrowserGeometry';
+import { readStorage, removeStorage, writeStorage } from './storage';
 import './RemoteBrowserPanel.css';
 
 type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
@@ -68,14 +63,17 @@ type RemoteBrowserPanelProps = {
 };
 
 const GEOMETRY_STORAGE_KEY = 'sc-gate-dl-vnc-panel-geometry-v2';
-const initialGeometry = { x: 420, y: 68, width: 760, height: 560 };
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 2;
 const ZOOM_STEP = 0.25;
 const FINE_ZOOM_STEP = 0.05;
 const ZOOM_DRAG_PER_PIXEL = FINE_ZOOM_STEP / 20;
-const TOUCH_LONG_PRESS_MS = 550;
-const TOUCH_MOVE_TOLERANCE = 10;
+const RESIZE_HANDLES: { className: string; edges: ResizeEdges }[] = [
+	{ className: 'north-east', edges: { north: true } },
+	{ className: 'north-west', edges: { north: true, west: true } },
+	{ className: 'south-east', edges: {} },
+	{ className: 'south-west', edges: { west: true } },
+];
 
 type ZoomAnchor = {
 	x: number;
@@ -90,6 +88,19 @@ const viewport = () => ({
 	height: window.innerHeight,
 });
 
+/** Follows the pointer everywhere until its button is released. */
+function trackDrag(onMove: (event: PointerEvent) => void, onEnd: () => void) {
+	const handleEnd = () => {
+		window.removeEventListener('pointermove', onMove);
+		window.removeEventListener('pointerup', handleEnd);
+		window.removeEventListener('pointercancel', handleEnd);
+		onEnd();
+	};
+	window.addEventListener('pointermove', onMove);
+	window.addEventListener('pointerup', handleEnd);
+	window.addEventListener('pointercancel', handleEnd);
+}
+
 export function RemoteBrowserPanel({
 	open,
 	viewUrl,
@@ -98,34 +109,33 @@ export function RemoteBrowserPanel({
 }: RemoteBrowserPanelProps) {
 	const screenRef = useRef<HTMLDivElement>(null);
 	const screenContainerRef = useRef<HTMLDivElement>(null);
-	const toolbarRef = useRef<HTMLElement>(null);
 	const panelRef = useRef<HTMLElement>(null);
 	const rfbRef = useRef<RFB | null>(null);
-	const activeViewUrlRef = useRef(viewUrl);
 	const connectionGenerationRef = useRef(0);
 	const aspectRatioRef = useRef(DEFAULT_REMOTE_ASPECT_RATIO);
-	const remoteSizeRef = useRef({ width: 1280, height: 720 });
-	const chromeHeightRef = useRef(DEFAULT_PANEL_CHROME_HEIGHT);
-	const [chromeHeight, setChromeHeight] = useState(DEFAULT_PANEL_CHROME_HEIGHT);
-	const hasStoredGeometryRef = useRef(false);
-	const geometryRef = useRef(initialGeometry);
-	const restoredGeometryRef = useRef(initialGeometry);
-	const maximizedRef = useRef(false);
 	const remotePointerPositionRef = useRef<{ x: number; y: number } | null>(
 		null,
 	);
-	const viewportInteractionRef = useRef<'pan' | 'zoom' | null>(null);
-	const suppressRemoteClickRef = useRef(false);
 	const zoomRef = useRef(1);
 	const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
-	const [geometry, setGeometry] = useState(initialGeometry);
+	/** The panel's place while it is not maximized. */
+	const [geometry, setGeometry] = useState(
+		() =>
+			parseStoredPanelGeometry(readStorage(GEOMETRY_STORAGE_KEY), viewport()) ??
+			defaultPanelGeometry(viewport()),
+	);
+	const geometryRef = useRef(geometry);
+	/** Until the user places the panel, it takes the remote screen's size. */
+	const placedByUserRef = useRef(readStorage(GEOMETRY_STORAGE_KEY) !== null);
 	const [maximized, setMaximized] = useState(false);
 	const [zoom, setZoom] = useState(1);
 	const [shiftHeld, setShiftHeld] = useState(false);
 	const [altHeld, setAltHeld] = useState(false);
-	const [clipboardOpen, setClipboardOpen] = useState(false);
+	/** Why the paste form is open, which is there when the clipboard gave no text. */
+	const [clipboard, setClipboard] = useState<'empty' | 'unreadable' | null>(
+		null,
+	);
 	const [clipboardText, setClipboardText] = useState('');
-	const [clipboardError, setClipboardError] = useState<string | null>(null);
 	const [password, setPassword] = useState('');
 	const [remember, setRemember] = useState(true);
 	const [status, setStatus] = useState<ConnectionStatus>('idle');
@@ -172,135 +182,58 @@ export function RemoteBrowserPanel({
 		setGeometry(nextGeometry);
 	}, []);
 
-	const rememberGeometry = useCallback(() => {
-		try {
-			localStorage.setItem(
-				GEOMETRY_STORAGE_KEY,
-				JSON.stringify(geometryRef.current),
-			);
-		} catch {
-			// Storage may be unavailable in a restricted browser context.
-		}
-	}, []);
-
-	const updateMaximized = useCallback((value: boolean) => {
-		maximizedRef.current = value;
-		setMaximized(value);
-	}, []);
-
-	const toggleMaximized = useCallback(() => {
-		if (maximizedRef.current) {
-			updateMaximized(false);
-			updateGeometry(
-				clampPanelGeometry(
-					restoredGeometryRef.current,
-					viewport(),
-					aspectRatioRef.current,
-					chromeHeightRef.current,
-				),
-			);
-			return;
-		}
-		restoredGeometryRef.current = geometryRef.current;
-		updateMaximized(true);
-		updateGeometry(maximizedPanelGeometry(viewport()));
-	}, [updateGeometry, updateMaximized]);
-
 	useEffect(() => {
-		const currentViewport = viewport();
-		let restored = defaultPanelGeometry(currentViewport);
-		try {
-			const stored = localStorage.getItem(GEOMETRY_STORAGE_KEY);
-			hasStoredGeometryRef.current = Boolean(stored);
-			restored = parseStoredPanelGeometry(stored, currentViewport) ?? restored;
-		} catch {
-			// Storage may be unavailable in a restricted browser context.
-		}
-		updateGeometry(restored);
-		restoredGeometryRef.current = restored;
-
-		const handleResize = () => {
-			if (maximizedRef.current) {
-				updateGeometry(maximizedPanelGeometry(viewport()));
-				return;
-			}
+		const handleResize = () =>
 			updateGeometry(
 				clampPanelGeometry(
 					geometryRef.current,
 					viewport(),
 					aspectRatioRef.current,
-					chromeHeightRef.current,
 				),
 			);
-			rememberGeometry();
-		};
 		window.addEventListener('resize', handleResize);
 		return () => window.removeEventListener('resize', handleResize);
-	}, [rememberGeometry, updateGeometry]);
+	}, [updateGeometry]);
 
-	useEffect(() => {
-		const toolbar = toolbarRef.current;
-		if (!toolbar) return;
-		const observer = new ResizeObserver(([entry]) => {
-			const chromeHeight =
-				entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
-			if (!chromeHeight || chromeHeight === chromeHeightRef.current) return;
-			chromeHeightRef.current = chromeHeight;
-			setChromeHeight(chromeHeight);
-			if (maximizedRef.current) return;
-			const adjusted = clampPanelGeometry(
-				geometryRef.current,
-				viewport(),
-				aspectRatioRef.current,
-				chromeHeight,
-			);
-			restoredGeometryRef.current = adjusted;
-			updateGeometry(adjusted);
-			rememberGeometry();
-		});
-		observer.observe(toolbar);
-		return () => observer.disconnect();
-	}, [rememberGeometry, updateGeometry]);
+	const beginPointerInteraction = (
+		event: ReactPointerEvent,
+		edges?: ResizeEdges,
+	) => {
+		if (event.button !== 0) return;
+		if (
+			!edges &&
+			event.target instanceof Element &&
+			event.target.closest('button, [popover]')
+		) {
+			return;
+		}
+		event.preventDefault();
+		let start = geometryRef.current;
+		let startX = event.clientX;
+		let startY = event.clientY;
+		let pendingRestore = maximized;
+		let moved = false;
+		const previousUserSelect = document.body.style.userSelect;
+		document.body.style.userSelect = 'none';
 
-	const beginPointerInteraction = useCallback(
-		(event: ReactPointerEvent, edges?: ResizeEdges) => {
-			if (event.button !== 0) return;
-			if (
-				!edges &&
-				event.target instanceof Element &&
-				event.target.closest('button, [popover]')
-			) {
-				return;
-			}
-			event.preventDefault();
-			let start = geometryRef.current;
-			let startX = event.clientX;
-			let startY = event.clientY;
-			let pendingMaximizedRestore = !edges && maximizedRef.current;
-			const previousUserSelect = document.body.style.userSelect;
-			document.body.style.userSelect = 'none';
-
-			const handleMove = (moveEvent: PointerEvent) => {
-				if (
-					pendingMaximizedRestore &&
-					Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > 3
-				) {
+		trackDrag(
+			({ clientX, clientY }) => {
+				if (pendingRestore) {
+					if (Math.hypot(clientX - startX, clientY - startY) <= 3) return;
 					start = restorePanelGeometryForDrag(
-						restoredGeometryRef.current,
-						{ x: moveEvent.clientX, y: moveEvent.clientY },
+						geometryRef.current,
+						{ x: clientX, y: clientY },
 						viewport(),
 						aspectRatioRef.current,
-						chromeHeightRef.current,
 					);
-					startX = moveEvent.clientX;
-					startY = moveEvent.clientY;
-					pendingMaximizedRestore = false;
-					updateMaximized(false);
-					updateGeometry(start);
+					startX = clientX;
+					startY = clientY;
+					pendingRestore = false;
+					setMaximized(false);
 				}
-				if (pendingMaximizedRestore) return;
-				const deltaX = moveEvent.clientX - startX;
-				const deltaY = moveEvent.clientY - startY;
+				moved = true;
+				const deltaX = clientX - startX;
+				const deltaY = clientY - startY;
 				updateGeometry(
 					edges
 						? resizePanelGeometry(
@@ -310,7 +243,6 @@ export function RemoteBrowserPanel({
 								edges,
 								viewport(),
 								aspectRatioRef.current,
-								chromeHeightRef.current,
 							)
 						: movePanelGeometry(
 								start,
@@ -318,27 +250,17 @@ export function RemoteBrowserPanel({
 								deltaY,
 								viewport(),
 								aspectRatioRef.current,
-								chromeHeightRef.current,
 							),
 				);
-			};
-			const handleEnd = () => {
+			},
+			() => {
 				document.body.style.userSelect = previousUserSelect;
-				window.removeEventListener('pointermove', handleMove);
-				window.removeEventListener('pointerup', handleEnd);
-				window.removeEventListener('pointercancel', handleEnd);
-				if (!maximizedRef.current) {
-					restoredGeometryRef.current = geometryRef.current;
-					rememberGeometry();
-				}
-			};
-
-			window.addEventListener('pointermove', handleMove);
-			window.addEventListener('pointerup', handleEnd);
-			window.addEventListener('pointercancel', handleEnd);
-		},
-		[rememberGeometry, updateGeometry, updateMaximized],
-	);
+				if (!moved) return;
+				placedByUserRef.current = true;
+				writeStorage(GEOMETRY_STORAGE_KEY, JSON.stringify(geometryRef.current));
+			},
+		);
+	};
 
 	const disconnect = useCallback(() => {
 		connectionGenerationRef.current += 1;
@@ -363,65 +285,36 @@ export function RemoteBrowserPanel({
 				let authenticationFailed = false;
 				const rfb = new RFBClient(target, browserViewWebSocketUrl(viewUrl), {
 					credentials: { password: credential },
-					shared: true,
 				});
 				rfb.scaleViewport = true;
-				rfb.resizeSession = false;
-				rfb.focusOnClick = true;
 				rfb.background = '#0a0a0f';
 				rfb.addEventListener('connect', () => {
 					if (generation !== connectionGenerationRef.current) return;
 					setStatus('connected');
 					const canvas = target.querySelector('canvas');
 					if (canvas?.width && canvas.height) {
-						remoteSizeRef.current = {
-							width: canvas.width,
-							height: canvas.height,
-						};
 						aspectRatioRef.current = canvas.width / canvas.height;
-						if (!maximizedRef.current && !hasStoredGeometryRef.current) {
-							updateGeometry(
-								defaultPanelGeometry(
-									viewport(),
-									canvas.width,
-									canvas.height,
-									chromeHeightRef.current,
-								),
-							);
-						} else if (!maximizedRef.current) {
-							updateGeometry(
-								clampPanelGeometry(
-									geometryRef.current,
-									viewport(),
-									aspectRatioRef.current,
-									chromeHeightRef.current,
-								),
-							);
-						}
+						updateGeometry(
+							placedByUserRef.current
+								? clampPanelGeometry(
+										geometryRef.current,
+										viewport(),
+										aspectRatioRef.current,
+									)
+								: defaultPanelGeometry(viewport(), canvas.width, canvas.height),
+						);
 					}
-					try {
-						if (rememberCredential) {
-							localStorage.setItem(
-								browserPasswordStorageKey(viewUrl),
-								credential,
-							);
-						} else {
-							localStorage.removeItem(browserPasswordStorageKey(viewUrl));
-						}
-						setHasStoredPassword(rememberCredential);
-					} catch {
-						// Storage may be unavailable in a restricted browser context.
-					}
+					const passwordKey = browserPasswordStorageKey(viewUrl);
+					if (!rememberCredential) removeStorage(passwordKey);
+					setHasStoredPassword(
+						rememberCredential && writeStorage(passwordKey, credential),
+					);
 				});
 				rfb.addEventListener('securityfailure', () => {
 					if (generation !== connectionGenerationRef.current) return;
 					authenticationFailed = true;
 					setHasStoredPassword(false);
-					try {
-						localStorage.removeItem(browserPasswordStorageKey(viewUrl));
-					} catch {
-						// Storage may be unavailable in a restricted browser context.
-					}
+					removeStorage(browserPasswordStorageKey(viewUrl));
 					setStatus('error');
 					setError('Authentication failed. Check the viewer password.');
 				});
@@ -440,24 +333,13 @@ export function RemoteBrowserPanel({
 				});
 				rfbRef.current = rfb;
 			} catch (connectionError) {
+				if (generation !== connectionGenerationRef.current) return;
 				setStatus('error');
-				setError(
-					connectionError instanceof Error
-						? connectionError.message
-						: 'Could not connect to the remote browser.',
-				);
+				setError(errorMessage(connectionError));
 			}
 		},
 		[disconnect, updateGeometry, viewUrl],
 	);
-
-	useEffect(() => {
-		if (activeViewUrlRef.current === viewUrl) return;
-		activeViewUrlRef.current = viewUrl;
-		disconnect();
-		setStatus('idle');
-		setError(null);
-	}, [disconnect, viewUrl]);
 
 	useEffect(() => () => disconnect(), [disconnect]);
 
@@ -471,17 +353,13 @@ export function RemoteBrowserPanel({
 				canvas.getBoundingClientRect(),
 			);
 			canvas.dispatchEvent(
-				markInternalRemotePointerRelease(
-					new MouseEvent('mouseup', {
-						bubbles: true,
-						cancelable: true,
-						view: window,
-						button: 0,
-						buttons: 0,
-						clientX: client.x,
-						clientY: client.y,
-					}),
-				),
+				new MouseEvent('mouseup', {
+					bubbles: true,
+					cancelable: true,
+					view: window,
+					clientX: client.x,
+					clientY: client.y,
+				}),
 			);
 		};
 		window.addEventListener(REMOTE_POINTER_RELEASE_EVENT, releaseRemotePointer);
@@ -498,18 +376,11 @@ export function RemoteBrowserPanel({
 	useEffect(() => {
 		if (!open || rfbRef.current) return;
 
-		let remembered = '';
-		let rememberPreference = true;
-		try {
-			rememberPreference =
-				localStorage.getItem(browserRememberStorageKey(viewUrl)) !== 'false';
-			if (rememberPreference) {
-				remembered =
-					localStorage.getItem(browserPasswordStorageKey(viewUrl)) ?? '';
-			}
-		} catch {
-			// Storage may be unavailable in a restricted browser context.
-		}
+		const rememberPreference =
+			readStorage(browserRememberStorageKey(viewUrl)) !== 'false';
+		const remembered =
+			(rememberPreference && readStorage(browserPasswordStorageKey(viewUrl))) ||
+			'';
 		setPassword(remembered);
 		setRemember(rememberPreference);
 		setHasStoredPassword(Boolean(remembered));
@@ -518,17 +389,16 @@ export function RemoteBrowserPanel({
 
 	useEffect(() => {
 		if (!open) return;
-		const handleKeyDown = (event: KeyboardEvent) => {
+		const closeOnEscape = (event: KeyboardEvent) => {
 			if (
 				event.key === 'Escape' &&
-				!panelRef.current?.querySelector(':popover-open')
+				!event.defaultPrevented &&
+				!document.querySelector(':popover-open, dialog:modal')
 			) {
 				onClose();
 			}
-			setShiftHeld(event.shiftKey);
-			setAltHeld(event.altKey);
 		};
-		const handleKeyUp = (event: KeyboardEvent) => {
+		const updateModifiers = (event: KeyboardEvent) => {
 			setShiftHeld(event.shiftKey);
 			setAltHeld(event.altKey);
 		};
@@ -536,12 +406,15 @@ export function RemoteBrowserPanel({
 			setShiftHeld(false);
 			setAltHeld(false);
 		};
-		window.addEventListener('keydown', handleKeyDown);
-		window.addEventListener('keyup', handleKeyUp);
+		window.addEventListener('keydown', closeOnEscape);
+		// Captured, because noVNC keeps the keys pressed on its screen to itself.
+		window.addEventListener('keydown', updateModifiers, true);
+		window.addEventListener('keyup', updateModifiers, true);
 		window.addEventListener('blur', clearModifiers);
 		return () => {
-			window.removeEventListener('keydown', handleKeyDown);
-			window.removeEventListener('keyup', handleKeyUp);
+			window.removeEventListener('keydown', closeOnEscape);
+			window.removeEventListener('keydown', updateModifiers, true);
+			window.removeEventListener('keyup', updateModifiers, true);
 			window.removeEventListener('blur', clearModifiers);
 		};
 	}, [onClose, open]);
@@ -556,31 +429,12 @@ export function RemoteBrowserPanel({
 		zoomAnchorRef.current = null;
 	}, [zoom]);
 
-	const forgetPassword = () => {
-		try {
-			localStorage.removeItem(browserPasswordStorageKey(viewUrl));
-			localStorage.setItem(browserRememberStorageKey(viewUrl), 'false');
-		} catch {
-			// Storage may be unavailable in a restricted browser context.
-		}
-		setPassword('');
-		setRemember(false);
-		setHasStoredPassword(false);
-		disconnect();
-		setStatus('idle');
-		setError(null);
-	};
-
 	const updateRememberPreference = (value: boolean) => {
 		setRemember(value);
-		if (!value) setHasStoredPassword(false);
-		try {
-			localStorage.setItem(browserRememberStorageKey(viewUrl), String(value));
-			if (!value) {
-				localStorage.removeItem(browserPasswordStorageKey(viewUrl));
-			}
-		} catch {
-			// Keep the in-memory preference when storage is unavailable.
+		writeStorage(browserRememberStorageKey(viewUrl), String(value));
+		if (!value) {
+			setHasStoredPassword(false);
+			removeStorage(browserPasswordStorageKey(viewUrl));
 		}
 	};
 
@@ -590,13 +444,18 @@ export function RemoteBrowserPanel({
 		setError(null);
 	};
 
+	const forgetPassword = () => {
+		setPassword('');
+		updateRememberPreference(false);
+		disconnectFromViewer();
+	};
+
 	const sendClipboardText = (text: string) => {
 		const rfb = rfbRef.current;
 		if (!rfb || !text) return;
 		rfb.clipboardPasteFrom(text);
 		setClipboardText('');
-		setClipboardError(null);
-		setClipboardOpen(false);
+		setClipboard(null);
 		setTimeout(() => {
 			if (rfbRef.current !== rfb) return;
 			rfb.focus();
@@ -614,11 +473,10 @@ export function RemoteBrowserPanel({
 				sendClipboardText(text);
 				return;
 			}
-			setClipboardError('The clipboard is empty.');
+			setClipboard('empty');
 		} catch {
-			setClipboardError(null);
+			setClipboard('unreadable');
 		}
-		setClipboardOpen(true);
 	};
 
 	const updateZoom = useCallback(
@@ -641,6 +499,19 @@ export function RemoteBrowserPanel({
 		[],
 	);
 
+	/** Marks a drag of the view, for its cursor and so the pointer stays put. */
+	const setInteraction = useCallback(
+		(kind: 'pan' | 'zoom', active: boolean) => {
+			const screen = screenContainerRef.current;
+			if (!screen) return;
+			if (active) screen.dataset.interaction = kind;
+			else if (screen.dataset.interaction === kind) {
+				delete screen.dataset.interaction;
+			}
+		},
+		[],
+	);
+
 	useEffect(() => {
 		const screen = screenContainerRef.current;
 		if (!screen) return;
@@ -658,68 +529,16 @@ export function RemoteBrowserPanel({
 				},
 			);
 		};
-		const blockRemoteMouse = (event: MouseEvent) => {
-			if (
-				!shouldBlockRemoteMouseEvent(
-					event,
-					Boolean(viewportInteractionRef.current),
-					suppressRemoteClickRef.current,
-				)
-			) {
-				return;
-			}
-			if (!viewportInteractionRef.current && event.type === 'mousedown') {
-				suppressRemoteClickRef.current = false;
-				return;
-			}
-			event.preventDefault();
-			event.stopImmediatePropagation();
-			if (event.type === 'click') suppressRemoteClickRef.current = false;
-		};
-
 		screen.addEventListener('wheel', handleWheel, {
 			capture: true,
 			passive: false,
 		});
-		for (const type of [
-			'mousedown',
-			'mousemove',
-			'mouseup',
-			'click',
-		] as const) {
-			screen.addEventListener(type, blockRemoteMouse, true);
-		}
-		return () => {
-			screen.removeEventListener('wheel', handleWheel, true);
-			for (const type of [
-				'mousedown',
-				'mousemove',
-				'mouseup',
-				'click',
-			] as const) {
-				screen.removeEventListener(type, blockRemoteMouse, true);
-			}
-		};
+		return () => screen.removeEventListener('wheel', handleWheel, true);
 	}, [updateZoom]);
 
 	useEffect(() => {
 		const screen = screenContainerRef.current;
 		if (!screen) return;
-
-		const touchesFrom = (touches: TouchList): MobileTouch[] => {
-			const result: MobileTouch[] = [];
-			for (let index = 0; index < touches.length; index += 1) {
-				const touch = touches.item(index);
-				if (touch) {
-					result.push({
-						identifier: touch.identifier,
-						clientX: touch.clientX,
-						clientY: touch.clientY,
-					});
-				}
-			}
-			return result;
-		};
 
 		const dispatchRemoteMouse = (
 			type: 'mousedown' | 'mousemove' | 'mouseup',
@@ -765,8 +584,6 @@ export function RemoteBrowserPanel({
 
 		const controls = createMobileRemoteControls({
 			getZoom: () => zoomRef.current,
-			moveTolerance: TOUCH_MOVE_TOLERANCE,
-			longPressMs: TOUCH_LONG_PRESS_MS,
 			schedule: (callback, delay) => {
 				const timer = window.setTimeout(callback, delay);
 				return () => window.clearTimeout(timer);
@@ -793,17 +610,7 @@ export function RemoteBrowserPanel({
 				screen.scrollLeft -= deltaX;
 				screen.scrollTop -= deltaY;
 			},
-			setPanning: (active) => {
-				if (active) {
-					viewportInteractionRef.current = 'pan';
-					screen.classList.add('is-panning');
-				} else {
-					if (viewportInteractionRef.current === 'pan') {
-						viewportInteractionRef.current = null;
-					}
-					screen.classList.remove('is-panning');
-				}
-			},
+			setPanning: (active) => setInteraction('pan', active),
 			zoomBy: (deltaY, anchorX, anchorY) => {
 				const bounds = screen.getBoundingClientRect();
 				updateZoom(zoomRef.current + deltaY * ZOOM_DRAG_PER_PIXEL, {
@@ -811,72 +618,37 @@ export function RemoteBrowserPanel({
 					y: anchorY - bounds.top - screen.clientTop,
 				});
 			},
-			setZooming: (active) => {
-				if (active) {
-					viewportInteractionRef.current = 'zoom';
-					screen.classList.add('is-zooming');
-				} else {
-					if (viewportInteractionRef.current === 'zoom') {
-						viewportInteractionRef.current = null;
-					}
-					screen.classList.remove('is-zooming');
-				}
-			},
+			setZooming: (active) => setInteraction('zoom', active),
 		});
 
-		const handleTouchStart = (event: TouchEvent) => {
+		const handleTouch = (event: TouchEvent) => {
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			suppressRemoteClickRef.current = false;
-			controls.start(touchesFrom(event.touches));
+			const touches = Array.from(event.touches);
+			if (event.type === 'touchstart') controls.start(touches);
+			else if (event.type === 'touchmove') controls.move(touches);
+			else if (event.type === 'touchend') controls.end(touches);
+			else controls.cancel();
 		};
-
-		const handleTouchMove = (event: TouchEvent) => {
-			event.preventDefault();
-			event.stopImmediatePropagation();
-
-			controls.move(touchesFrom(event.touches));
-		};
-
-		const handleTouchEnd = (event: TouchEvent) => {
-			event.preventDefault();
-			event.stopImmediatePropagation();
-			controls.end(
-				touchesFrom(event.touches),
-				touchesFrom(event.changedTouches),
-			);
-		};
-
-		const handleTouchCancel = (event: TouchEvent) => {
-			event.preventDefault();
-			event.stopImmediatePropagation();
-			controls.cancel();
-		};
-
-		screen.addEventListener('touchstart', handleTouchStart, {
-			capture: true,
-			passive: false,
-		});
-		screen.addEventListener('touchmove', handleTouchMove, {
-			capture: true,
-			passive: false,
-		});
-		screen.addEventListener('touchend', handleTouchEnd, {
-			capture: true,
-			passive: false,
-		});
-		screen.addEventListener('touchcancel', handleTouchCancel, {
-			capture: true,
-			passive: false,
-		});
+		const types = [
+			'touchstart',
+			'touchmove',
+			'touchend',
+			'touchcancel',
+		] as const;
+		for (const type of types) {
+			screen.addEventListener(type, handleTouch, {
+				capture: true,
+				passive: false,
+			});
+		}
 		return () => {
 			controls.cancel();
-			screen.removeEventListener('touchstart', handleTouchStart, true);
-			screen.removeEventListener('touchmove', handleTouchMove, true);
-			screen.removeEventListener('touchend', handleTouchEnd, true);
-			screen.removeEventListener('touchcancel', handleTouchCancel, true);
+			for (const type of types) {
+				screen.removeEventListener(type, handleTouch, true);
+			}
 		};
-	}, [updateZoom]);
+	}, [setInteraction, updateZoom]);
 
 	const beginViewportPan = (event: ReactPointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0) return;
@@ -884,28 +656,18 @@ export function RemoteBrowserPanel({
 		if (!screen) return;
 		event.preventDefault();
 		event.stopPropagation();
-		viewportInteractionRef.current = 'pan';
-		suppressRemoteClickRef.current = true;
 		const startX = event.clientX;
 		const startY = event.clientY;
 		const startScrollLeft = screen.scrollLeft;
 		const startScrollTop = screen.scrollTop;
-		screen.classList.add('is-panning');
-
-		const handleMove = (moveEvent: PointerEvent) => {
-			screen.scrollLeft = startScrollLeft - (moveEvent.clientX - startX);
-			screen.scrollTop = startScrollTop - (moveEvent.clientY - startY);
-		};
-		const handleEnd = () => {
-			viewportInteractionRef.current = null;
-			screen.classList.remove('is-panning');
-			window.removeEventListener('pointermove', handleMove);
-			window.removeEventListener('pointerup', handleEnd);
-			window.removeEventListener('pointercancel', handleEnd);
-		};
-		window.addEventListener('pointermove', handleMove);
-		window.addEventListener('pointerup', handleEnd);
-		window.addEventListener('pointercancel', handleEnd);
+		setInteraction('pan', true);
+		trackDrag(
+			({ clientX, clientY }) => {
+				screen.scrollLeft = startScrollLeft - (clientX - startX);
+				screen.scrollTop = startScrollTop - (clientY - startY);
+			},
+			() => setInteraction('pan', false),
+		);
 	};
 
 	const beginViewportZoom = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -922,71 +684,36 @@ export function RemoteBrowserPanel({
 		};
 		event.preventDefault();
 		event.stopPropagation();
-		viewportInteractionRef.current = 'zoom';
-		suppressRemoteClickRef.current = true;
-		screen.classList.add('is-zooming');
-
-		const handleMove = (moveEvent: PointerEvent) => {
-			moveEvent.preventDefault();
-			moveEvent.stopPropagation();
-			const nextZoom =
-				Math.round(
-					(startZoom + (startY - moveEvent.clientY) * ZOOM_DRAG_PER_PIXEL) *
-						100,
-				) / 100;
-			updateZoom(nextZoom, anchor);
-		};
-		const handleEnd = () => {
-			if (viewportInteractionRef.current === 'zoom') {
-				viewportInteractionRef.current = null;
-			}
-			screen.classList.remove('is-zooming');
-			window.removeEventListener('pointermove', handleMove);
-			window.removeEventListener('pointerup', handleEnd);
-			window.removeEventListener('pointercancel', handleEnd);
-		};
-		window.addEventListener('pointermove', handleMove);
-		window.addEventListener('pointerup', handleEnd);
-		window.addEventListener('pointercancel', handleEnd);
+		setInteraction('zoom', true);
+		trackDrag(
+			({ clientY }) => {
+				const nextZoom = startZoom + (startY - clientY) * ZOOM_DRAG_PER_PIXEL;
+				updateZoom(Math.round(nextZoom * 100) / 100, anchor);
+			},
+			() => setInteraction('zoom', false),
+		);
 	};
 
-	const beginViewportInteraction = (
-		event: ReactPointerEvent<HTMLDivElement>,
-	) => {
-		if (event.shiftKey) {
-			beginViewportPan(event);
-			return;
-		}
-		if (event.altKey) {
-			beginViewportZoom(event);
-		}
+	const trackRemotePointer = (event: ReactPointerEvent) => {
+		if (event.shiftKey || event.altKey || event.pointerType === 'touch') return;
+		const canvas = screenRef.current?.querySelector('canvas');
+		if (!canvas) return;
+		remotePointerPositionRef.current = normalizedRemotePointer(
+			{ x: event.clientX, y: event.clientY },
+			canvas.getBoundingClientRect(),
+		);
 	};
 
-	const launcherCenter = {
-		x:
-			typeof window === 'undefined'
-				? geometry.x + geometry.width
-				: window.innerWidth - 38,
-		y: 38,
-	};
+	const placement = maximized ? { x: 0, y: 0, ...viewport() } : geometry;
 	const panelStyle = {
-		left: geometry.x,
-		top: geometry.y,
-		width: geometry.width,
-		height: geometry.height,
-		'--remote-browser-origin-x': `${launcherCenter.x - geometry.x}px`,
-		'--remote-browser-origin-y': `${launcherCenter.y - geometry.y}px`,
-		'--remote-browser-toolbar-height': `${chromeHeight}px`,
-		'--remote-browser-top': `${geometry.y}px`,
-		'--remote-browser-right': `${geometry.x + geometry.width}px`,
+		left: placement.x,
+		top: placement.y,
+		width: placement.width,
+		height: placement.height,
+		// The launcher's centre, which the panel grows out of.
+		'--remote-browser-origin-x': `${window.innerWidth - 38 - placement.x}px`,
+		'--remote-browser-origin-y': `${38 - placement.y}px`,
 	} as CSSProperties;
-
-	const resizeHandles: Array<{ className: string; edges: ResizeEdges }> = [
-		{ className: 'north-east', edges: { north: true, east: true } },
-		{ className: 'north-west', edges: { north: true, west: true } },
-		{ className: 'south-east', edges: { south: true, east: true } },
-		{ className: 'south-west', edges: { south: true, west: true } },
-	];
 
 	return (
 		<>
@@ -1013,7 +740,6 @@ export function RemoteBrowserPanel({
 				aria-labelledby="remote-browser-title"
 			>
 				<header
-					ref={toolbarRef}
 					className="remote-browser-toolbar"
 					role="toolbar"
 					aria-label="Remote browser window controls"
@@ -1025,7 +751,7 @@ export function RemoteBrowserPanel({
 						) {
 							return;
 						}
-						toggleMaximized();
+						setMaximized(!maximized);
 					}}
 				>
 					<div className="remote-browser-toolbar-heading">
@@ -1180,7 +906,7 @@ export function RemoteBrowserPanel({
 						<button
 							type="button"
 							className="remote-browser-icon-button"
-							onClick={toggleMaximized}
+							onClick={() => setMaximized(!maximized)}
 							aria-label={
 								maximized ? 'Restore browser window' : 'Maximize browser window'
 							}
@@ -1200,7 +926,7 @@ export function RemoteBrowserPanel({
 					</div>
 				</header>
 
-				{clipboardOpen ? (
+				{clipboard && status === 'connected' ? (
 					<form
 						className="remote-browser-clipboard"
 						onSubmit={(event) => {
@@ -1211,7 +937,7 @@ export function RemoteBrowserPanel({
 							if (event.key === 'Escape') {
 								// Close only this form, not the whole panel.
 								event.stopPropagation();
-								setClipboardOpen(false);
+								setClipboard(null);
 							} else if (
 								event.key === 'Enter' &&
 								(event.ctrlKey || event.metaKey)
@@ -1221,30 +947,29 @@ export function RemoteBrowserPanel({
 							}
 						}}
 					>
-						<label htmlFor="remote-browser-clipboard-text">
-							Paste into the remote browser
-						</label>
-						<p className="remote-browser-clipboard-hint">
-							The Web UI can't read your clipboard here. Paste the text below
-							and send it.
-						</p>
-						<textarea
-							id="remote-browser-clipboard-text"
-							value={clipboardText}
-							onChange={(event) => setClipboardText(event.target.value)}
-							// biome-ignore lint/a11y/noAutofocus: the form opens on request to take a paste.
-							autoFocus
-						/>
-						{clipboardError ? (
-							<p className="remote-browser-error" role="alert">
-								{clipboardError}
+						<div className="field">
+							<label htmlFor="remote-browser-clipboard-text">
+								Paste into the remote browser
+							</label>
+							<p className="field-hint">
+								{clipboard === 'empty'
+									? 'The clipboard is empty.'
+									: "The Web UI can't read your clipboard here."}{' '}
+								Paste the text below and send it.
 							</p>
-						) : null}
+							<textarea
+								id="remote-browser-clipboard-text"
+								value={clipboardText}
+								onChange={(event) => setClipboardText(event.target.value)}
+								// biome-ignore lint/a11y/noAutofocus: the form opens on request to take a paste.
+								autoFocus
+							/>
+						</div>
 						<div className="remote-browser-clipboard-actions">
 							<button
 								type="button"
 								className="btn-secondary btn-small"
-								onClick={() => setClipboardOpen(false)}
+								onClick={() => setClipboard(null)}
 							>
 								<X />
 								Cancel
@@ -1265,36 +990,13 @@ export function RemoteBrowserPanel({
 					className={`remote-browser-screen${shiftHeld ? ' is-shift-held' : ''}${altHeld ? ' is-alt-held' : ''}`}
 					ref={screenContainerRef}
 					onPointerDownCapture={(event) => {
-						beginViewportInteraction(event);
-						if (
-							!event.shiftKey &&
-							!event.altKey &&
-							event.pointerType !== 'touch'
-						) {
-							const canvas = screenRef.current?.querySelector('canvas');
-							if (canvas) {
-								remotePointerPositionRef.current = normalizedRemotePointer(
-									{ x: event.clientX, y: event.clientY },
-									canvas.getBoundingClientRect(),
-								);
-							}
-						}
+						if (event.shiftKey) beginViewportPan(event);
+						else if (event.altKey) beginViewportZoom(event);
+						else trackRemotePointer(event);
 					}}
 					onPointerMoveCapture={(event) => {
-						if (
-							viewportInteractionRef.current ||
-							event.shiftKey ||
-							event.altKey ||
-							event.pointerType === 'touch'
-						) {
-							return;
-						}
-						const canvas = screenRef.current?.querySelector('canvas');
-						if (canvas) {
-							remotePointerPositionRef.current = normalizedRemotePointer(
-								{ x: event.clientX, y: event.clientY },
-								canvas.getBoundingClientRect(),
-							);
+						if (!event.currentTarget.dataset.interaction) {
+							trackRemotePointer(event);
 						}
 					}}
 				>
@@ -1318,36 +1020,33 @@ export function RemoteBrowserPanel({
 								<Monitor />
 							</span>
 							<h3>Watch the server's browser</h3>
-							<p className="remote-browser-login-hint">
+							<p className="field-hint remote-browser-login-hint">
 								Connect with the VNC password you set on the server.
 							</p>
-							<label
-								className="remote-browser-login-label"
-								htmlFor="remote-browser-password"
-							>
-								Viewer password
-							</label>
-							<div className="remote-browser-login-row">
-								<input
-									id="remote-browser-password"
-									type="password"
-									autoComplete="current-password"
-									value={password}
-									onChange={(event) => setPassword(event.target.value)}
-									disabled={status === 'connecting'}
-								/>
-								<button
-									type="submit"
-									className="btn-primary"
-									disabled={!password || status === 'connecting'}
-								>
-									{status === 'connecting' ? (
-										<span className="spinner" aria-hidden="true" />
-									) : (
-										<Plug />
-									)}
-									{status === 'connecting' ? 'Connecting…' : 'Connect'}
-								</button>
+							<div className="field">
+								<label htmlFor="remote-browser-password">Viewer password</label>
+								<div className="remote-browser-login-row">
+									<input
+										id="remote-browser-password"
+										type="password"
+										autoComplete="current-password"
+										value={password}
+										onChange={(event) => setPassword(event.target.value)}
+										disabled={status === 'connecting'}
+									/>
+									<button
+										type="submit"
+										className="btn-primary"
+										disabled={!password || status === 'connecting'}
+									>
+										{status === 'connecting' ? (
+											<span className="spinner" aria-hidden="true" />
+										) : (
+											<Plug />
+										)}
+										{status === 'connecting' ? 'Connecting…' : 'Connect'}
+									</button>
+								</div>
 							</div>
 							<label className="checkbox-row">
 								<input
@@ -1369,7 +1068,7 @@ export function RemoteBrowserPanel({
 				) : null}
 
 				{!maximized &&
-					resizeHandles.map((handle) => (
+					RESIZE_HANDLES.map((handle) => (
 						<div
 							key={handle.className}
 							className={`remote-browser-resize-handle is-${handle.className}`}

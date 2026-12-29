@@ -10,6 +10,8 @@ on:
   pull_request:
     branches:
       - master
+  # The Release workflow checks a new version with this before it publishes.
+  workflow_call:
 
 permissions:
   contents: read
@@ -29,9 +31,9 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
-      - name: Install FFmpeg (Linux)
+      - name: Install FFmpeg and bsdtar (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libarchive-tools
 
       - name: Install FFmpeg (Windows)
         if: runner.os == 'Windows'
@@ -48,3 +50,7 @@ jobs:
 
       - name: Test
         run: bun run test
+
+      - name: Build the Web UI and the site
+        if: runner.os == 'Linux'
+        run: bun run build:webui && bun run build:site

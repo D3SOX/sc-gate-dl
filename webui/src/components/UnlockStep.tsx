@@ -1,6 +1,7 @@
 import { Check, Monitor, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatElapsed, gateStepLabel } from './jobState';
+import { Meter } from './parts';
 import type { DownloadJob } from './useDownloadJob';
 
 const toMegabytes = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
@@ -26,9 +27,8 @@ export function UnlockStep({
 		cancelDownload,
 		handleBandcampTrackSelect,
 	} = download;
+	const { progress } = job;
 	const [now, setNow] = useState(() => Date.now());
-	const hasDownloadTotal = typeof job.progress?.totalBytes === 'number';
-	const downloadPercent = Math.round(job.progress?.percent ?? 0);
 
 	// Tick the elapsed time only while a job is running.
 	useEffect(() => {
@@ -38,16 +38,18 @@ export function UnlockStep({
 		return () => window.clearInterval(timer);
 	}, [isWorking]);
 
+	if (!progress || startedAt === null) return null;
+	const elapsed = `${formatElapsed(now - startedAt)} elapsed`;
+	const { downloadBytes, totalBytes } = progress;
+	const percent = totalBytes === undefined ? undefined : progress.percent;
+
 	return (
 		<div className="step-block">
-			{job.progress?.stage === 'waiting_bandcamp_track' ? (
+			{progress.stage === 'waiting_bandcamp_track' ? (
 				<>
-					<p className="step-text">
-						{job.progress.message ||
-							'No track on this Bandcamp album matched. Pick the one to download.'}
-					</p>
+					<p className="step-text">{progress.message}</p>
 					<ol className="picklist">
-						{(job.progress.bandcampAlbumTracks ?? []).map((track) => (
+						{(progress.bandcampAlbumTracks ?? []).map((track) => (
 							<li key={track.url}>
 								<button
 									type="button"
@@ -74,20 +76,15 @@ export function UnlockStep({
 				<>
 					<div>
 						<h2 className="step-heading" aria-live="polite">
-							{job.progress?.requiresAttention && job.progress.attentionId
+							{progress.requiresAttention && progress.attentionId
 								? 'Waiting for you'
-								: isHandlingGate &&
-										job.progress?.stage === 'handling_gates' &&
-										gateLog.length > 0
+								: progress.stage === 'handling_gates' && gateLog.length > 0
 									? 'Unlocking the download'
-									: job.progress?.message ||
-										(job.progress?.downloadBytes !== undefined
-											? 'Downloading'
-											: 'Starting')}
+									: progress.message}
 						</h2>
-						{job.progress?.currentGate && (
+						{progress.currentGate && (
 							<p className="step-text">
-								Gate: {gateStepLabel(job.progress.currentGate)}
+								Gate: {gateStepLabel(progress.currentGate)}
 							</p>
 						)}
 					</div>
@@ -96,7 +93,7 @@ export function UnlockStep({
 							{gateLog.map((entry, index) => {
 								const isRunning =
 									index === gateLog.length - 1 &&
-									job.progress?.stage === 'handling_gates';
+									progress.stage === 'handling_gates';
 								return (
 									<li
 										key={entry}
@@ -120,65 +117,33 @@ export function UnlockStep({
 					)}
 					{isHandlingGate && (
 						<div className="meter-group">
-							<div
-								className="meter"
-								role="progressbar"
-								aria-label="Gate progress"
-								aria-valuetext={job.progress?.message || 'Handling gate'}
-							>
-								<div className="meter-fill is-indeterminate" />
-							</div>
-							{startedAt !== null ? (
-								<p className="meter-stats">
-									<span />
-									<span>{formatElapsed(now - startedAt)} elapsed</span>
-								</p>
-							) : null}
+							<Meter label="Gate progress" text={progress.message} />
+							<p className="meter-stats">
+								<span />
+								<span>{elapsed}</span>
+							</p>
 						</div>
 					)}
 					{step === 'download' && (
 						<div className="meter-group">
-							{hasDownloadTotal ? (
-								<div
-									className="meter"
-									role="progressbar"
-									aria-label="Download progress"
-									aria-valuemin={0}
-									aria-valuemax={100}
-									aria-valuenow={downloadPercent}
-								>
-									<div
-										className="meter-fill"
-										style={{ width: `${job.progress?.percent || 0}%` }}
-									/>
-								</div>
-							) : (
-								<div
-									className="meter"
-									role="progressbar"
-									aria-label="Download progress"
-									aria-valuetext={job.progress?.message || 'Downloading'}
-								>
-									<div className="meter-fill is-indeterminate" />
-								</div>
-							)}
+							<Meter
+								label="Download progress"
+								percent={percent}
+								text={percent === undefined ? progress.message : undefined}
+							/>
 							<p className="meter-stats">
-								{hasDownloadTotal ? <span>{downloadPercent}%</span> : <span />}
 								<span>
-									{job.progress?.downloadBytes !== undefined
-										? `${toMegabytes(job.progress.downloadBytes)}${
-												typeof job.progress.totalBytes === 'number'
-													? ` of ${toMegabytes(job.progress.totalBytes)}`
-													: ''
-											} MB`
-										: null}
-									{job.progress?.downloadBytes !== undefined &&
-									startedAt !== null
-										? ' · '
-										: null}
-									{startedAt !== null
-										? `${formatElapsed(now - startedAt)} elapsed`
-										: null}
+									{percent === undefined ? null : `${Math.round(percent)}%`}
+								</span>
+								<span>
+									{downloadBytes === undefined
+										? null
+										: `${toMegabytes(downloadBytes)}${
+												totalBytes === undefined
+													? ''
+													: ` of ${toMegabytes(totalBytes)}`
+											} MB · `}
+									{elapsed}
 								</span>
 							</p>
 						</div>

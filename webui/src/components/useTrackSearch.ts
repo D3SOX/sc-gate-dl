@@ -1,10 +1,10 @@
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type {
 	PlaylistResponse,
 	SearchResponse,
 	SearchResult,
 } from '../../../src/types';
-import { API_BASE } from './apiBase';
+import { API_BASE, errorMessage, readAnswer } from './apiBase';
 import { appendSearchResults } from './trackSearch';
 
 export interface SearchState {
@@ -17,8 +17,6 @@ export interface SearchState {
 	playlist?: Omit<PlaylistResponse, 'results'>;
 }
 
-export type TrackSearch = ReturnType<typeof useTrackSearch>;
-
 /** The search or playlist shown under the link field. */
 export function useTrackSearch(setError: (message: string | null) => void) {
 	const [search, setSearch] = useState<SearchState | null>(null);
@@ -29,41 +27,31 @@ export function useTrackSearch(setError: (message: string | null) => void) {
 	const searchRequestRef = useRef(0);
 
 	/** Lists a playlist's tracks where search results go, to pick one. */
-	const showPlaylist = useCallback(
-		async (url: string, query: string) => {
-			const request = ++searchRequestRef.current;
-			const current = () => searchRequestRef.current === request;
-			setSearchLoading('new');
-			setError(null);
-			try {
-				const response = await fetch(
-					`${API_BASE}/api/playlist?${new URLSearchParams({ url })}`,
-				);
-				const data = await response.json();
-				if (!response.ok) {
-					throw new Error(data.error || 'Could not load the playlist.');
-				}
-				const { results, ...playlist } = data as PlaylistResponse;
-				if (!current()) return;
-				// Keep the link that worked: a private playlist's own one lacks its secret.
-				setSearch({
-					id: request,
-					query,
-					results,
-					nextOffset: null,
-					playlist: { ...playlist, url },
-				});
-			} catch (err) {
-				if (!current()) return;
-				setError(
-					err instanceof Error ? err.message : 'The request failed. Try again.',
-				);
-			} finally {
-				if (current()) setSearchLoading(null);
-			}
-		},
-		[setError],
-	);
+	const showPlaylist = async (url: string, query: string) => {
+		const request = ++searchRequestRef.current;
+		const current = () => searchRequestRef.current === request;
+		setSearchLoading('new');
+		setError(null);
+		try {
+			const { results, ...playlist } = await readAnswer<PlaylistResponse>(
+				await fetch(`${API_BASE}/api/playlist?${new URLSearchParams({ url })}`),
+				'Could not load the playlist.',
+			);
+			if (!current()) return;
+			// Keep the link that worked: a private playlist's own one lacks its secret.
+			setSearch({
+				id: request,
+				query,
+				results,
+				nextOffset: null,
+				playlist: { ...playlist, url },
+			});
+		} catch (err) {
+			if (current()) setError(errorMessage(err));
+		} finally {
+			if (current()) setSearchLoading(null);
+		}
+	};
 
 	const runSearch = async (query: string, offset = 0) => {
 		// More results belong to the search shown; a new search replaces it.
@@ -75,14 +63,10 @@ export function useTrackSearch(setError: (message: string | null) => void) {
 
 		try {
 			const params = new URLSearchParams({ q: query, offset: String(offset) });
-			const response = await fetch(`${API_BASE}/api/search?${params}`);
-			const data = await response.json();
-
-			if (!response.ok) {
-				throw new Error(data.error || 'The search failed. Try again.');
-			}
-
-			const page = data as SearchResponse;
+			const page = await readAnswer<SearchResponse>(
+				await fetch(`${API_BASE}/api/search?${params}`),
+				'The search failed. Try again.',
+			);
 			if (!current()) return;
 			setSearch((prev) => {
 				if (offset > 0) {
@@ -102,10 +86,7 @@ export function useTrackSearch(setError: (message: string | null) => void) {
 				};
 			});
 		} catch (err) {
-			if (!current()) return;
-			setError(
-				err instanceof Error ? err.message : 'The request failed. Try again.',
-			);
+			if (current()) setError(errorMessage(err));
 		} finally {
 			if (current()) setSearchLoading(null);
 		}

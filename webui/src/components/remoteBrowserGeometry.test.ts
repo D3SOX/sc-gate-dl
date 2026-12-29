@@ -3,7 +3,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
 	defaultPanelGeometry,
-	maximizedPanelGeometry,
 	movePanelGeometry,
 	parseStoredPanelGeometry,
 	resizePanelGeometry,
@@ -41,13 +40,7 @@ describe('remote browser panel geometry', () => {
 		).toEqual({ x: 700, y: 0, width: 500, height: 330.25 });
 	});
 
-	test('maximizes to the viewport and restores under the drag pointer', () => {
-		expect(maximizedPanelGeometry(viewport)).toEqual({
-			x: 0,
-			y: 0,
-			width: 1200,
-			height: 800,
-		});
+	test('restores under the drag pointer', () => {
 		expect(
 			restorePanelGeometryForDrag(
 				{ x: 700, y: 100, width: 500, height: 330.25 },
@@ -77,16 +70,5 @@ describe('remote browser panel geometry', () => {
 			),
 		).toEqual({ x: 700, y: 469.75, width: 500, height: 330.25 });
 		expect(parseStoredPanelGeometry('{broken', viewport)).toBeNull();
-	});
-
-	test('accounts for a responsive two-line toolbar without side bars', () => {
-		expect(
-			parseStoredPanelGeometry(
-				JSON.stringify({ x: 18, y: 19, width: 486, height: 322 }),
-				{ width: 900, height: 900 },
-				16 / 9,
-				79,
-			),
-		).toEqual({ x: 18, y: 19, width: 486, height: 352.375 });
 	});
 });

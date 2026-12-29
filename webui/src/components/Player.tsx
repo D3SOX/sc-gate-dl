@@ -1,7 +1,6 @@
 import {
 	Download,
 	Info,
-	Music2,
 	Pause,
 	Play,
 	SkipBack,
@@ -13,16 +12,13 @@ import {
 } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { formatDuration } from '../../../src/format';
 import type { SearchResult } from '../../../src/types';
-import { API_BASE, errorMessage, readAnswer } from './apiBase';
+import { errorMessage, readAnswer } from './apiBase';
 import { CopyLinkButton } from './CopyLinkButton';
 import { PLAYER_DETAILS_ID, PlayerDetails } from './PlayerDetails';
-import {
-	artworkProxyUrl,
-	formatDuration,
-	searchThumbnailUrl,
-	streamUrl,
-} from './trackSearch';
+import { Cover } from './parts';
+import { artworkProxyUrl, streamUrl } from './trackSearch';
 import type { TrackPlayer } from './usePlayer';
 import './Player.css';
 
@@ -63,7 +59,7 @@ export function Player({
 	const [time, setTime] = useState(0);
 	const [duration, setDuration] = useState(0);
 	const [buffering, setBuffering] = useState(true);
-	const src = streamUrl(API_BASE, track.url);
+	const src = streamUrl(track.url);
 
 	// Before the effect that plays, so the first track never starts at full volume.
 	useEffect(() => {
@@ -113,7 +109,7 @@ export function Player({
 			artwork: track.artworkUrl
 				? [
 						{
-							src: artworkProxyUrl(API_BASE, track.artworkUrl),
+							src: artworkProxyUrl(track.artworkUrl),
 							sizes: '500x500',
 						},
 					]
@@ -201,17 +197,7 @@ export function Player({
 				}}
 			/>
 			<div className="player-bar">
-				{track.artworkUrl ? (
-					<img
-						src={searchThumbnailUrl(API_BASE, track.artworkUrl)}
-						alt=""
-						className="search-result-artwork player-artwork"
-					/>
-				) : (
-					<span className="search-result-artwork player-artwork">
-						<Music2 aria-hidden="true" />
-					</span>
-				)}
+				<Cover artworkUrl={track.artworkUrl} className="player-artwork" />
 				<span className="player-info">
 					<a
 						className="player-title player-title-link"

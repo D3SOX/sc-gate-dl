@@ -1,7 +1,7 @@
-import { BrushCleaning, Download, Monitor, Music2, X } from 'lucide-react';
+import { BrushCleaning, Download, Monitor, X } from 'lucide-react';
 import type { QueueItem } from '../../../src/types';
 import { API_BASE } from './apiBase';
-import { OptionsDisclosure } from './parts';
+import { Cover, Meter, OptionsDisclosure } from './parts';
 import {
 	countGroups,
 	queueGroup,
@@ -9,7 +9,6 @@ import {
 	queueSummary,
 	sortQueue,
 } from './queue';
-import { searchThumbnailUrl } from './trackSearch';
 import type { DownloadQueue as Queue } from './useDownloadQueue';
 
 /** Everything the server downloads apart from this page's own track. */
@@ -43,19 +42,11 @@ export function DownloadQueue({
 				current={queueSummary(items)}
 			>
 				{active > 0 ? (
-					<div
-						className="meter"
-						role="progressbar"
-						aria-label="Queue progress"
-						aria-valuemin={0}
-						aria-valuemax={items.length}
-						aria-valuenow={ended}
-					>
-						<div
-							className="meter-fill"
-							style={{ width: `${(100 * ended) / items.length}%` }}
-						/>
-					</div>
+					<Meter
+						label="Queue progress"
+						percent={(100 * ended) / items.length}
+						text={`${ended} of ${items.length}`}
+					/>
 				) : null}
 				<ul className="queue-list">
 					{sortQueue(items).map((item) => (
@@ -123,18 +114,7 @@ function QueueRow({
 
 	return (
 		<li className={`queue-item is-${group}`}>
-			{item.artworkUrl ? (
-				<img
-					src={searchThumbnailUrl(API_BASE, item.artworkUrl)}
-					alt=""
-					className="search-result-artwork"
-					loading="lazy"
-				/>
-			) : (
-				<span className="search-result-artwork">
-					<Music2 aria-hidden="true" />
-				</span>
-			)}
+			<Cover artworkUrl={item.artworkUrl} />
 			<span className="search-result-info">
 				<span className="search-result-title">
 					<a

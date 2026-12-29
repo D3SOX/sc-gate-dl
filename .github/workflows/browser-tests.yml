@@ -1,7 +1,8 @@
 name: Browser tests
 
 # These run the gates against local copies of their pages. Every run downloads
-# CloakBrowser (about 200 MB), so they run nightly instead of on every push.
+# CloakBrowser (about 200 MB), so they run nightly and for changes to src/ or the
+# userscript.
 on:
   schedule:
     - cron: "43 3 * * *"
@@ -9,6 +10,8 @@ on:
     branches:
       - master
     paths:
+      - "src/**"
+      - "userscript/**"
       - ".github/workflows/browser-tests.yml"
   workflow_dispatch:
 

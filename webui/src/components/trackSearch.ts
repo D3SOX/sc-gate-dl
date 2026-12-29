@@ -1,4 +1,5 @@
 import type { SearchResult, SearchSource } from '../../../src/types';
+import { API_BASE } from './apiBase';
 
 export const SEARCH_SOURCE_LABELS: Partial<Record<SearchSource, string>> = {
 	download: 'Free download',
@@ -23,17 +24,6 @@ export function isPlaylistUrlInput(value: string): boolean {
 	} catch {
 		return false;
 	}
-}
-
-/** `m:ss`, or `h:mm:ss` for mixes. */
-export function formatDuration(ms: number): string {
-	const totalSeconds = Math.round(ms / 1000);
-	const hours = Math.floor(totalSeconds / 3600);
-	const minutes = Math.floor((totalSeconds % 3600) / 60);
-	const seconds = String(totalSeconds % 60).padStart(2, '0');
-	return hours > 0
-		? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
-		: `${minutes}:${seconds}`;
 }
 
 /** Append a page, skipping tracks SoundCloud repeats across offsets. */
@@ -83,22 +73,19 @@ export function splitLinks(text: string): string[] {
 }
 
 /** The track's audio, which the server fetches from SoundCloud. */
-export function streamUrl(apiBase: string, trackUrl: string): string {
-	return `${apiBase}/api/stream?${new URLSearchParams({ url: trackUrl })}`;
+export function streamUrl(trackUrl: string): string {
+	return `${API_BASE}/api/stream?${new URLSearchParams({ url: trackUrl })}`;
 }
 
 /** Load a cover through the API's artwork proxy, see [searchThumbnailUrl]. */
-export function artworkProxyUrl(apiBase: string, artworkUrl: string): string {
-	return `${apiBase}/api/artwork?${new URLSearchParams({ url: artworkUrl })}`;
+export function artworkProxyUrl(artworkUrl: string): string {
+	return `${API_BASE}/api/artwork?${new URLSearchParams({ url: artworkUrl })}`;
 }
 
 /**
  * Load the 100px cover through the API's artwork proxy, so a search never
  * makes the browser contact SoundCloud. Results carry 500px artwork URLs.
  */
-export function searchThumbnailUrl(
-	apiBase: string,
-	artworkUrl: string,
-): string {
-	return artworkProxyUrl(apiBase, artworkUrl.replace('-t500x500.', '-large.'));
+export function searchThumbnailUrl(artworkUrl: string): string {
+	return artworkProxyUrl(artworkUrl.replace('-t500x500.', '-large.'));
 }

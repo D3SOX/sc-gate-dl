@@ -19,42 +19,7 @@
 }
 
 .gate-attention-message button {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-sm);
-	min-height: 44px;
 	margin-top: var(--space-sm);
-	padding: var(--space-sm) var(--space-md);
-	font-weight: 500;
-	color: var(--on-accent);
-	background: var(--accent);
-	border: 0;
-	border-radius: 999px;
-	cursor: pointer;
-	transition:
-		background-color var(--transition-fast),
-		scale var(--transition-fast);
-}
-
-.gate-attention-message button > .lucide {
-	flex: none;
-	width: 1.125em;
-	height: 1.125em;
-}
-
-.gate-attention-message button:hover {
-	background: var(--accent-hover);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-	.gate-attention-message button:active {
-		scale: 0.97;
-	}
-}
-
-.gate-attention-message button:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 3px;
 }
 
 /* Rises in, then rings a few times so it is not missed. */

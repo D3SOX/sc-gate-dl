@@ -1,12 +1,12 @@
 /* Layout: the record object on the left, liner notes on the right. */
 .app {
 	--page-gutter: clamp(1.25rem, 4vw, 3.5rem);
+	--page-width: 78rem;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	grid-template-rows: 1fr;
 	column-gap: clamp(2rem, 4vw, 4rem);
-	width: 100%;
-	max-width: 78rem;
+	max-width: var(--page-width);
 	min-height: 100svh;
 	margin-inline: auto;
 	padding-inline: var(--page-gutter);
@@ -77,35 +77,22 @@
 
 /* Server tools, opened from the masthead */
 .menu {
-	position: fixed;
+	position-anchor: --server-menu;
 	inset: auto;
-	top: var(--space-2xl);
-	right: var(--space-md);
+	top: anchor(bottom);
+	right: anchor(right);
+	position-try-fallbacks: flip-block;
 	width: min(20rem, calc(100vw - 2 * var(--space-md)));
+	margin-top: var(--space-xs);
 	padding: var(--space-xs);
-	margin: 0;
-	color: var(--type);
-	background: var(--surface-raised);
-	border: 1px solid var(--rule);
 	/* Concentric with the menu items inside the padding */
 	border-radius: calc(var(--radius) + var(--space-xs));
-	box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
 }
 
-@supports (anchor-name: --a) {
-	.menu {
-		position-anchor: --server-menu;
-		top: anchor(bottom);
-		right: anchor(right);
-		margin-top: var(--space-xs);
-		position-try-fallbacks: flip-block;
-	}
-
-	.feed-position-menu {
-		position-anchor: --feed-position;
-		right: auto;
-		left: anchor(left);
-	}
+.feed-position-menu {
+	position-anchor: --feed-position;
+	right: auto;
+	left: anchor(left);
 }
 
 .menu-item {
@@ -116,20 +103,13 @@
 	width: 100%;
 	min-height: 44px;
 	padding: var(--space-sm) var(--space-md);
-	font: inherit;
 	font-weight: 500;
-	color: inherit;
 	text-align: left;
 	background: none;
 	border: 0;
 	border-radius: var(--radius);
 	cursor: pointer;
 	transition: background-color var(--transition-fast);
-}
-
-.menu-item:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
 }
 
 .menu-item:hover:not(:disabled),
@@ -207,7 +187,6 @@
 	flex-wrap: wrap;
 	gap: var(--space-sm) var(--space-lg);
 	font-size: 0.9375rem;
-	list-style: none;
 }
 
 .tracklist-item {
@@ -335,7 +314,9 @@
 	margin-top: var(--space-sm);
 }
 
-.step-block > :is(.btn-primary, .btn-secondary) {
+.step-block > :is(.btn-primary, .btn-secondary, .btn-text),
+.search-results > .btn-secondary,
+.playlist-batch > .btn-primary {
 	align-self: flex-start;
 }
 
@@ -359,8 +340,15 @@
 	padding: 0;
 }
 
-.field input:is([type="url"], [type="text"], [type="email"], [type="search"]),
-.field select {
+.field
+	input:is(
+		[type="url"],
+		[type="text"],
+		[type="email"],
+		[type="search"],
+		[type="password"]
+	),
+.field :is(select, textarea) {
 	width: 100%;
 	height: var(--control-height);
 	padding: 0 var(--space-md);
@@ -378,19 +366,14 @@
 }
 
 .field input:hover:not(:disabled, [readonly]),
-.field select:hover:not(:disabled) {
+.field :is(select, textarea):hover:not(:disabled) {
 	border-color: var(--type-soft);
 }
 
 .field input:focus-visible,
-.field select:focus-visible {
+.field :is(select, textarea):focus-visible {
 	border-color: var(--focus);
 	outline-offset: 2px;
-}
-
-.field input:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
 }
 
 .field-hint {
@@ -398,7 +381,6 @@
 	color: var(--type-soft);
 }
 
-/* An input with its button on the same line */
 /* Button below the input, so the input keeps its width when the label changes. */
 .input-row {
 	display: flex;
@@ -417,6 +399,7 @@
 .choice {
 	position: relative;
 	display: inline-flex;
+	cursor: pointer;
 }
 
 .choice input {
@@ -424,9 +407,7 @@
 	inset: 0;
 	width: 100%;
 	height: 100%;
-	margin: 0;
 	opacity: 0;
-	cursor: pointer;
 }
 
 .choice span {
@@ -472,10 +453,8 @@
 	outline-offset: 3px;
 }
 
-.choice input:disabled,
 .choice input:disabled + span {
 	opacity: 0.6;
-	cursor: not-allowed;
 }
 
 .choice:hover input:not(:disabled) + span {
@@ -534,11 +513,6 @@
 	padding: var(--space-xs) 0 var(--space-lg);
 }
 
-.modes {
-	display: flex;
-	flex-direction: column;
-}
-
 .mode,
 .checkbox-row {
 	display: flex;
@@ -558,7 +532,6 @@
 	appearance: none;
 	background: var(--surface) center / 0 no-repeat;
 	border: 1.5px solid var(--rule);
-	cursor: pointer;
 	transition:
 		background-color var(--transition-fast),
 		border-color var(--transition-fast);
@@ -593,12 +566,6 @@
 .mode:hover input:not(:disabled),
 :is(.checkbox-row, .search-result-check):hover input:not(:disabled) {
 	border-color: var(--type);
-}
-
-.mode input:disabled,
-:is(.checkbox-row, .search-result-check) input:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
 }
 
 .mode-hint,
@@ -648,14 +615,9 @@
 	border-color: var(--rule);
 }
 
-.btn-secondary:hover:not(:disabled) {
+/* A label styled as a button holds its input. */
+.btn-secondary:hover:not(:disabled, :has(:disabled)) {
 	border-color: var(--type);
-}
-
-.btn-primary:disabled,
-.btn-secondary:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
 }
 
 a[aria-disabled="true"] {
@@ -689,18 +651,12 @@ a[aria-disabled="true"] {
 	text-decoration-thickness: 2px;
 }
 
-.btn-text:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
-}
-
 .btn-icon {
 	display: inline-grid;
 	flex: none;
 	place-items: center;
 	width: 44px;
 	height: 44px;
-	padding: 0;
 	color: var(--type);
 	background: none;
 	border: 1.5px solid transparent;
@@ -714,11 +670,6 @@ a[aria-disabled="true"] {
 
 .btn-icon:hover:not(:disabled) {
 	border-color: var(--rule);
-}
-
-.btn-icon:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
 }
 
 /* Icons in labelled buttons follow the label's size. */
@@ -800,7 +751,6 @@ a[aria-disabled="true"] {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-sm);
-	list-style: none;
 }
 
 .gate-log-item {
@@ -832,12 +782,16 @@ a[aria-disabled="true"] {
 	color: var(--accent);
 }
 
-/* Ways forward when no gate was found or the gate failed */
-.recovery {
-	list-style: none;
+/* Lists with a line above every row and one at the top */
+.picklist,
+.search-result-list,
+.recovery,
+.account-list,
+.history-list {
 	border-top: 1px solid var(--hairline);
 }
 
+/* Ways forward when no gate was found or the gate failed */
 .recovery-option {
 	display: flex;
 	flex-wrap: wrap;
@@ -872,7 +826,7 @@ a[aria-disabled="true"] {
 	gap: var(--space-sm);
 }
 
-.recovery-form .options {
+:is(.queue, .feed, .recovery-form) > .options {
 	border-bottom: 0;
 }
 
@@ -880,8 +834,6 @@ a[aria-disabled="true"] {
 .picklist {
 	max-height: 20rem;
 	overflow-y: auto;
-	list-style: none;
-	border-top: 1px solid var(--hairline);
 	counter-reset: pick;
 }
 
@@ -917,22 +869,10 @@ a[aria-disabled="true"] {
 	background: var(--surface);
 }
 
-.picklist-option:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
-}
-
 .picklist-title {
 	flex: 1;
 	font-weight: 500;
 	overflow-wrap: anywhere;
-}
-
-.picklist-score {
-	flex: none;
-	font-size: 0.9375rem;
-	color: var(--type-soft);
-	font-variant-numeric: tabular-nums;
 }
 
 /* Search results, listed like the Bandcamp picker */
@@ -956,11 +896,6 @@ a[aria-disabled="true"] {
 
 .step-heading.search-results-heading {
 	font-size: 1.125rem;
-}
-
-.search-result-list {
-	list-style: none;
-	border-top: 1px solid var(--hairline);
 }
 
 .search-result-list li {
@@ -992,11 +927,6 @@ a[aria-disabled="true"] {
 
 .search-result:focus-visible {
 	outline-offset: -2px;
-}
-
-.search-result:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
 }
 
 .search-result-artwork {
@@ -1054,7 +984,7 @@ span.search-result-artwork > .lucide {
 	width: 2.25rem;
 	height: 2.25rem;
 	margin: auto;
-	background: rgb(10 10 15 / 70%);
+	background: rgb(from var(--bg) r g b / 70%);
 	border-radius: 50%;
 	transition:
 		color var(--transition-fast),
@@ -1089,11 +1019,11 @@ span.search-result-artwork > .lucide {
 
 /* The track in the player stands out in a long list, also while paused. */
 .search-result-list li:has(> .track-play.is-current) {
-	background: rgb(255 107 53 / 10%);
+	background: rgb(from var(--accent) r g b / 10%);
 }
 
 .search-result-list li:hover:has(> .track-play.is-current) {
-	background: rgb(255 107 53 / 16%);
+	background: rgb(from var(--accent) r g b / 16%);
 }
 
 /* Placeholder rows while the first results load */
@@ -1119,10 +1049,6 @@ span.search-result-artwork > .lucide {
 	transition: opacity var(--transition-normal);
 }
 
-.step-block > .search-again {
-	align-self: flex-start;
-}
-
 .search-result-info {
 	display: flex;
 	flex: 1;
@@ -1130,15 +1056,31 @@ span.search-result-artwork > .lucide {
 	min-width: 0;
 }
 
-.search-result-title {
+/* Two lines at most */
+.search-result-title,
+.queue-status,
+.feed-position .menu-hint,
+.record-label-title,
+.record-label-artist {
 	display: -webkit-box;
 	overflow: hidden;
-	font-weight: 500;
-	line-height: 1.3;
 	overflow-wrap: anywhere;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
-	line-clamp: 2;
+}
+
+.search-result-title {
+	font-weight: 500;
+	line-height: 1.3;
+}
+
+.search-result-title a {
+	color: inherit;
+	text-decoration: none;
+}
+
+.search-result-title a:hover {
+	text-decoration: underline;
 }
 
 .search-result-artist {
@@ -1199,7 +1141,6 @@ span.search-result-artwork > .lucide {
 
 	.search-result .search-result-title {
 		-webkit-line-clamp: 3;
-		line-clamp: 3;
 	}
 
 	.search-result-meta {
@@ -1222,10 +1163,6 @@ span.search-result-artwork > .lucide {
 		width: 2rem;
 		height: 2rem;
 	}
-}
-
-.search-results > .btn-secondary {
-	align-self: flex-start;
 }
 
 /* A playlist's tracks carry a checkbox next to the button that opens them. */
@@ -1253,10 +1190,6 @@ span.search-result-artwork > .lucide {
 	border-radius: var(--radius-lg);
 }
 
-.playlist-batch > .btn-primary {
-	align-self: flex-start;
-}
-
 /* Lines up with the checkboxes below it. */
 .select-all {
 	display: flex;
@@ -1266,24 +1199,16 @@ span.search-result-artwork > .lucide {
 	cursor: pointer;
 }
 
-.playlist-batch-error {
-	color: var(--error);
-}
-
-/* The server's other downloads */
-.queue {
+/* The server's other downloads, and the feed of the user's own account */
+.queue,
+.feed {
 	margin-top: var(--space-xl);
-}
-
-.queue > .options {
-	border-bottom: 0;
 }
 
 .queue-list {
 	max-height: 28rem;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	list-style: none;
 	/* Fades out while there is more below; does nothing when all rows fit. */
 	animation: queue-more linear;
 	animation-timeline: scroll(self);
@@ -1311,28 +1236,13 @@ span.search-result-artwork > .lucide {
 	border-top: 1px solid var(--hairline);
 }
 
-.queue-item .search-result-title a {
-	color: inherit;
-	text-decoration: none;
-}
-
-.queue-item .search-result-title a:hover {
-	text-decoration: underline;
-}
-
 .queue-item:is(.is-waiting, .is-done) .search-result-artwork {
 	opacity: 0.6;
 }
 
 .queue-status {
-	display: -webkit-box;
-	overflow: hidden;
 	font-size: 0.875rem;
 	color: var(--type-soft);
-	overflow-wrap: anywhere;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
 	font-variant-numeric: tabular-nums;
 }
 
@@ -1370,15 +1280,6 @@ span.search-result-artwork > .lucide {
 	margin-left: auto;
 }
 
-/* The feed of the user's own account */
-.feed {
-	margin-top: var(--space-xl);
-}
-
-.feed > .options {
-	border-bottom: 0;
-}
-
 /* One line between the queue and the feed is enough. */
 .queue + .feed {
 	margin-top: 0;
@@ -1398,7 +1299,7 @@ span.search-result-artwork > .lucide {
 	justify-content: space-between;
 	gap: var(--space-md);
 	margin-bottom: calc(-1 * var(--space-md));
-	background: rgb(10 10 15 / 60%);
+	background: rgb(from var(--bg) r g b / 60%);
 	backdrop-filter: blur(16px);
 	border-bottom: 1px solid var(--hairline);
 }
@@ -1433,15 +1334,6 @@ span.search-result-artwork > .lucide {
 .feed-position > .menu-item {
 	flex: 1;
 	min-width: 0;
-}
-
-.feed-position .menu-hint {
-	display: -webkit-box;
-	overflow: hidden;
-	overflow-wrap: anywhere;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
 }
 
 .feed-position-find {
@@ -1516,7 +1408,8 @@ span.search-result-artwork > .lucide {
 	object-fit: cover;
 }
 
-.artwork-actions {
+.artwork-actions,
+.track-cleanup {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
@@ -1527,26 +1420,12 @@ span.search-result-artwork > .lucide {
 	position: relative;
 }
 
-.artwork-upload input {
-	position: absolute;
-	width: 1px;
-	height: 1px;
-	overflow: hidden;
-	clip-path: inset(50%);
-}
-
 .artwork-upload:has(input:focus-visible) {
 	outline: 2px solid var(--focus);
 	outline-offset: 3px;
 }
 
-.artwork-upload:hover:not(:has(input:disabled)) {
-	border-color: var(--type);
-}
-
 .existing-cover-button {
-	display: inline-flex;
-	align-items: center;
 	gap: var(--space-sm);
 }
 
@@ -1586,16 +1465,9 @@ span.search-result-artwork > .lucide {
 	position: absolute;
 	top: 50%;
 	right: 2px;
-	display: grid;
-	place-items: center;
-	width: 44px;
-	height: 44px;
-	padding: 0;
 	color: var(--type-soft);
-	background: none;
 	border: 0;
 	border-radius: var(--radius);
-	cursor: pointer;
 	transform: translateY(-50%);
 }
 
@@ -1605,11 +1477,6 @@ span.search-result-artwork > .lucide {
 
 .btn-reset-field:focus-visible {
 	outline-offset: -4px;
-}
-
-.btn-reset-field:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
 }
 
 .field-existing {
@@ -1651,8 +1518,7 @@ span.search-result-artwork > .lucide {
 	font-weight: 500;
 }
 
-/* The save buttons stay in reach while the tags scroll. */
-/* A rounded bar that floats above the fields while they scroll under it. */
+/* Floats above the tags while they scroll, so saving stays in reach. */
 .form-actions {
 	position: sticky;
 	bottom: calc(var(--player-height) + var(--space-md));
@@ -1697,13 +1563,6 @@ span.search-result-artwork > .lucide {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--space-sm) var(--space-md);
-}
-
-.track-cleanup {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: var(--space-xs);
 }
 
 /* Credits */
@@ -1895,6 +1754,8 @@ span.search-result-artwork > .lucide {
 		.options::details-content {
 			block-size: 0;
 			overflow: clip;
+			/* Leaves room for the focus rings. */
+			overflow-clip-margin: 6px;
 			transition:
 				block-size var(--transition-normal),
 				content-visibility var(--transition-normal) allow-discrete;

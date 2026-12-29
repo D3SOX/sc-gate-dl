@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { QueueItem } from '../../../src/types';
 import { API_BASE, errorMessage, readAnswer } from './apiBase';
@@ -26,10 +26,10 @@ export function useDownloadQueue(enabled: boolean, ownJobId: string | null) {
 		if (!enabled) return;
 		let timer: number | undefined;
 		let latest = 0;
+		let busy = false;
 		const poll = async () => {
 			const request = ++latest;
 			window.clearTimeout(timer);
-			let busy = false;
 			try {
 				const { jobs } = await readAnswer<{ jobs: QueueItem[] }>(
 					await fetch(`${API_BASE}/api/jobs`),
@@ -58,7 +58,7 @@ export function useDownloadQueue(enabled: boolean, ownJobId: string | null) {
 		};
 	}, [enabled]);
 
-	const refresh = useCallback(() => pollRef.current(), []);
+	const refresh = () => pollRef.current();
 
 	const run = async (action: () => Promise<void>): Promise<boolean> => {
 		try {

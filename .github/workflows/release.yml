@@ -47,6 +47,8 @@ jobs:
       - name: Look for a version without a release
         id: version
         run: |
+          # Without it, a failed lookup below makes a released version look new.
+          set -o pipefail
           version=$(jq -r .version package.json)
           released=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*/v||' | sort -V)
           ref=$GITHUB_SHA build=true new=false
@@ -54,17 +56,23 @@ jobs:
             : # Only checks that the image builds.
           elif [ "$GITHUB_EVENT_NAME" != schedule ] && ! grep -qxF "$version" <<< "$released"; then
             new=true
-          elif [ "$GITHUB_EVENT_NAME" = push ] || [ -z "$released" ]; then
-            build=false # Nothing new to release, or nothing to rebuild yet.
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            build=false # Nothing new to release.
           else
             version=$(tail -n 1 <<< "$released")
             ref=v$version
           fi
           printf '%s\n' "version=$version" "ref=$ref" "build=$build" "new=$new" | tee -a "$GITHUB_OUTPUT"
 
-  image:
+  check:
     needs: version
-    if: needs.version.outputs.build == 'true'
+    if: needs.version.outputs.new == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  # Rebuilds and pull requests skip the check, which needs the status functions.
+  image:
+    needs: [version, check]
+    if: ${{ !cancelled() && !failure() && needs.version.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -122,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.version.outputs.version }}
         run: |
-          previous=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          previous=$(git describe --tags --abbrev=0 --match 'v*')
           # Lists the commits of one type, without the ones users don't notice.
           section() {
             local lines
@@ -131,15 +139,11 @@ jobs:
               | sed -nE -e "s/^$2\(([^)]+)\)!?: (.*)/- **\1:** \2/p;t" -e "s/^$2!?: (.*)/- \1/p" || true)
             if [ -n "$lines" ]; then printf '## %s\n\n%s\n\n' "$1" "$lines"; fi
           }
-          if [ -n "$previous" ]; then
-            {
-              section 'New' feat
-              section 'Fixed' fix
-              echo "**All changes:** https://github.com/$GITHUB_REPOSITORY/compare/$previous...$TAG"
-            } > notes.md
-          else
-            echo 'The first release. From now on, the Web UI tells you when a new version is out.' > notes.md
-          fi
+          {
+            section 'New' feat
+            section 'Fixed' fix
+            echo "**All changes:** https://github.com/$GITHUB_REPOSITORY/compare/$previous...$TAG"
+          } > notes.md
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
 
   site:

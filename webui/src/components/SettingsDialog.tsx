@@ -1,12 +1,16 @@
 import { LogIn, LogOut, Save } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type { SettingField, SettingValue } from '../../../src/types';
+import type {
+	LoginProvider,
+	Logins,
+	SettingField,
+	SettingValue,
+} from '../../../src/types';
+import { API_BASE, errorMessage, readAnswer } from './apiBase';
 import {
 	draftFromValues,
 	LOGIN_NAMES,
-	type LoginProvider,
-	type Logins,
 	loginView,
 	type SettingDraft,
 	settingChanges,
@@ -42,7 +46,6 @@ const PROVIDERS: { id: LoginProvider; hint: string }[] = [
 
 type SettingsDialogProps = {
 	open: boolean;
-	apiBase: string;
 	onClose: () => void;
 	/** Starts a sign-in on the server; the dialog closes for the browser view. */
 	onSignIn: (provider: LoginProvider) => void;
@@ -52,14 +55,8 @@ type SettingsDialogProps = {
 	signingIn: LoginProvider | null;
 };
 
-async function readError(response: Response, fallback: string) {
-	const data = (await response.json().catch(() => ({}))) as { error?: string };
-	return data.error || fallback;
-}
-
 export function SettingsDialog({
 	open,
-	apiBase,
 	onClose,
 	onSignIn,
 	onSignedOut,
@@ -76,13 +73,13 @@ export function SettingsDialog({
 	const latestLoginCheck = useRef(0);
 	const loadLogins = useCallback(async () => {
 		const check = ++latestLoginCheck.current;
-		const response = await fetch(`${apiBase}/api/logins`).catch(() => null);
+		const response = await fetch(`${API_BASE}/api/logins`).catch(() => null);
 		const data = response?.ok
 			? ((await response.json().catch(() => null)) as Logins | null)
 			: null;
 		// An older check may still show an account that signed out since.
 		if (data && check === latestLoginCheck.current) setLogins(data);
-	}, [apiBase]);
+	}, []);
 
 	useEffect(() => {
 		if (!open) return;
@@ -93,26 +90,19 @@ export function SettingsDialog({
 		setFields(null);
 		void (async () => {
 			try {
-				const response = await fetch(`${apiBase}/api/settings`);
-				if (!response.ok) {
-					throw new Error(
-						await readError(response, 'The server could not load them.'),
-					);
-				}
-				const data = (await response.json()) as {
+				const data = await readAnswer<{
 					fields: SettingField[];
 					values: SettingValue[];
-				};
+				}>(
+					await fetch(`${API_BASE}/api/settings`),
+					'The server could not load them.',
+				);
 				if (cancelled) return;
 				setFields(data.fields);
 				setValues(data.values);
 				setDraft(draftFromValues(data.values));
 			} catch (error) {
-				if (!cancelled) {
-					setLoadError(
-						error instanceof Error ? error.message : 'Check the server.',
-					);
-				}
+				if (!cancelled) setLoadError(errorMessage(error));
 			}
 		})();
 		// The SoundCloud check asks SoundCloud, so it comes in on its own.
@@ -121,17 +111,17 @@ export function SettingsDialog({
 			cancelled = true;
 			latestLoginCheck.current++;
 		};
-	}, [open, apiBase, loadLogins]);
+	}, [open, loadLogins]);
 
 	const signOut = async (provider: LoginProvider) => {
 		setSigningOut(true);
 		try {
-			const response = await fetch(`${apiBase}/api/logins/${provider}`, {
-				method: 'DELETE',
-			});
-			if (!response.ok) {
-				throw new Error(await readError(response, 'Check the server log.'));
-			}
+			await readAnswer(
+				await fetch(`${API_BASE}/api/logins/${provider}`, {
+					method: 'DELETE',
+				}),
+				'Check the server log.',
+			);
 			setLogins(
 				(current) =>
 					current && { ...current, feed: 'missing', feedAccount: null },
@@ -141,7 +131,7 @@ export function SettingsDialog({
 			toast.success(`Signed out of ${LOGIN_NAMES[provider]}`);
 		} catch (error) {
 			toast.error(`Could not sign out of ${LOGIN_NAMES[provider]}`, {
-				description: error instanceof Error ? error.message : undefined,
+				description: errorMessage(error),
 			});
 		} finally {
 			setSigningOut(false);
@@ -156,17 +146,14 @@ export function SettingsDialog({
 		if (!changed) return;
 		setSaving(true);
 		try {
-			const response = await fetch(`${apiBase}/api/settings`, {
-				method: 'PUT',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(changes),
-			});
-			if (!response.ok) {
-				throw new Error(
-					await readError(response, 'The server could not save them.'),
-				);
-			}
-			const data = (await response.json()) as { values: SettingValue[] };
+			const data = await readAnswer<{ values: SettingValue[] }>(
+				await fetch(`${API_BASE}/api/settings`, {
+					method: 'PUT',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(changes),
+				}),
+				'The server could not save them.',
+			);
 			setValues(data.values);
 			setDraft(draftFromValues(data.values));
 			toast.success('Settings saved', {
@@ -174,7 +161,7 @@ export function SettingsDialog({
 			});
 		} catch (error) {
 			toast.error('Settings not saved', {
-				description: error instanceof Error ? error.message : undefined,
+				description: errorMessage(error),
 			});
 		} finally {
 			setSaving(false);
@@ -270,11 +257,11 @@ export function SettingsDialog({
 			</section>
 
 			{loadError ? (
-				<p className="tool-status" role="alert">
+				<p className="step-text" role="alert">
 					Could not load the settings: {loadError}
 				</p>
 			) : !fields ? (
-				<p className="tool-status">Loading…</p>
+				<p className="step-text">Loading…</p>
 			) : (
 				<form id="settings-form" className="tool-groups" onSubmit={save}>
 					{GROUPS.map((group) => {

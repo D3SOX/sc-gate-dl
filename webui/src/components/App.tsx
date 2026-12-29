@@ -1,22 +1,18 @@
-import { BrushCleaning, LogIn } from 'lucide-react';
+import { BrushCleaning, RotateCcw, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import type {
 	BrowserMode,
+	LoginProvider,
 	Metadata,
 	QueueItem,
 	SearchResult,
 } from '../../../src/types';
 import './App.css';
-import { API_BASE } from './apiBase';
 import { CompleteStep } from './CompleteStep';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DownloadQueue } from './DownloadQueue';
-import {
-	readRequestedOutputFormat,
-	shouldAutoStartDeepLink,
-	shouldUseEmbeddedLayout,
-} from './deepLink';
+import { shouldUseEmbeddedLayout } from './deepLink';
 import { FeedSection } from './FeedSection';
 import { FindStep } from './FindStep';
 import { GateAttentionMessage } from './GateAttentionMessage';
@@ -24,14 +20,13 @@ import { HistoryDialog } from './HistoryDialog';
 import { PHASES, phaseIndexFor, recordOutFor } from './jobState';
 import { Masthead } from './Masthead';
 import { Player } from './Player';
-import { Banner, KeepHeight } from './parts';
+import { Banner, KeepHeight, Meter } from './parts';
 import { RecordSleeve } from './RecordSleeve';
 import { RecoveryStep } from './RecoveryStep';
 import { RemoteBrowserPanel } from './RemoteBrowserPanel';
 import { SearchPlaceholder, SearchResults } from './SearchResults';
 import { SettingsDialog } from './SettingsDialog';
 import { useServerOptions } from './serverOptions';
-import type { LoginProvider } from './serverTools';
 import { TagsStep } from './TagsStep';
 import {
 	artworkProxyUrl,
@@ -54,17 +49,13 @@ import { useTrackSearch } from './useTrackSearch';
 export default function App() {
 	const serverVersion = useServerNotices();
 	const options = useServerOptions();
-	const { browserMode, browserViewUrl, signInWarning } = options;
+	const { browserMode, browserViewUrl } = options;
 	const [browserViewOpen, setBrowserViewOpen] = useState(false);
 	const [embedded] = useState(() =>
 		shouldUseEmbeddedLayout(window.location.search),
 	);
 	const account = useSoundcloudAccount(browserViewUrl, setBrowserViewOpen);
-	const download = useDownloadJob({
-		options,
-		setBrowserViewOpen,
-		showCleanupSoundcloudToast: account.showCleanupSoundcloudToast,
-	});
+	const download = useDownloadJob({ options, setBrowserViewOpen });
 	const { step, job, metadata, isLoading, hasFailed, isHandlingGate } =
 		download;
 	const {
@@ -86,7 +77,6 @@ export default function App() {
 	const [soundcloudUrl, setSoundcloudUrl] = useState('');
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [historyOpen, setHistoryOpen] = useState(false);
-	const initializeLoginsDialogRef = useRef<HTMLDialogElement>(null);
 	const cleanupSoundcloudDialogRef = useRef<HTMLDialogElement>(null);
 	const soundcloudInputRef = useRef<HTMLInputElement>(null);
 	const autoStartedFromQueryRef = useRef(false);
@@ -102,16 +92,12 @@ export default function App() {
 	};
 
 	/** Looks a link up and downloads it, or lists its tracks. True once a download started. */
-	const openLink = async (
-		url: string,
-		format?: Parameters<typeof download.createJob>[1],
-	) => {
-		const { started, playlistUrl } = await download.createJob(url, format);
+	const openLink = async (url: string) => {
+		const { started, playlistUrl } = await download.createJob(url);
 		if (playlistUrl) await showPlaylist(playlistUrl, url);
 		return started;
 	};
 
-	// Fetch a SoundCloud URL, or search for anything else
 	const handleSoundcloudSubmit = (e: FormEvent) => {
 		e.preventDefault();
 		const value = soundcloudUrl.trim();
@@ -150,38 +136,13 @@ export default function App() {
 	openLinkRef.current = openLink;
 	// Userscript / deep-link: ?url=&outputFormat= pre-fills and starts a job
 	useEffect(() => {
+		if (!options.browserModeHydrated || autoStartedFromQueryRef.current) return;
 		const params = new URLSearchParams(window.location.search);
-		let queryUrl = params.get('url') || params.get('soundcloudUrl');
-		if (
-			!shouldAutoStartDeepLink(
-				options.browserModeHydrated,
-				autoStartedFromQueryRef.current,
-				queryUrl,
-			)
-		) {
-			return;
-		}
+		const queryUrl = params.get('url') || params.get('soundcloudUrl');
+		if (!queryUrl) return;
 		autoStartedFromQueryRef.current = true;
-
-		// New SC listen layout may pass /n/artist/track — normalize to /artist/track
-		try {
-			const parsed = new URL(queryUrl);
-			const parts = parsed.pathname.split('/').filter(Boolean);
-			if (parts[0] === 'n' && parts.length >= 3) {
-				parsed.pathname = `/${parts[1]}/${parts[2]}`;
-				parsed.search = '';
-				parsed.hash = '';
-				queryUrl = parsed.toString();
-			}
-		} catch {
-			// keep queryUrl as-is
-		}
-
-		// Format is already hydrated from the query/localStorage before this runs.
-		const format =
-			readRequestedOutputFormat(window.location.search) ?? undefined;
 		setSoundcloudUrl(queryUrl);
-		void openLinkRef.current(queryUrl, format);
+		void openLinkRef.current(queryUrl);
 	}, [options.browserModeHydrated]);
 
 	// Back to the search, keeping the embedded panel open
@@ -218,8 +179,14 @@ export default function App() {
 	/** A download is under way or waits for the user, so nothing else can start. */
 	const jobIsActive = isLoading || (step !== 'url' && step !== 'complete');
 	const showRecovery =
-		(step === 'gate' && !isHandlingGate && !download.isLoadingDetails) ||
+		(step === 'gate' && !isHandlingGate && !download.details) ||
 		((step === 'download' || step === 'metadata') && hasFailed);
+	const isProcessing =
+		download.details === 'loading' ||
+		(step === 'metadata' && job.progress?.stage === 'processing_audio');
+	const processingMessage = download.details
+		? 'Reading the file'
+		: job.progress?.message;
 	const canWatchBrowser =
 		download.isWorking &&
 		Boolean(browserViewUrl) &&
@@ -233,9 +200,11 @@ export default function App() {
 		? job.track.user.fullName || job.track.user.username
 		: '';
 	const trackArtworkUrl = job.track
-		? (job.track.artworkUrl || job.track.user.avatarUrl).replace(
-				'large',
-				't500x500',
+		? artworkProxyUrl(
+				(job.track.artworkUrl || job.track.user.avatarUrl).replace(
+					'large',
+					't500x500',
+				),
 			)
 		: null;
 	const isEditingTags = step === 'metadata' || step === 'complete';
@@ -250,7 +219,6 @@ export default function App() {
 	const headerArtistFor = (tags: Metadata) => tags.artist || trackArtist;
 	const headerTitle = headerTitleFor(metadata);
 	const headerArtist = headerArtistFor(metadata);
-	// While a cleanup can be undone, its longer tags hold their lines.
 	const tagsBeforeCleanup = download.tagCleanup?.before;
 	const queueList = (
 		<DownloadQueue
@@ -267,23 +235,6 @@ export default function App() {
 		>
 			<Toaster richColors closeButton theme="dark" />
 			<ConfirmDialog
-				ref={initializeLoginsDialogRef}
-				title="Initialize logins?"
-				confirmLabel={
-					<>
-						<LogIn />
-						Initialize
-					</>
-				}
-				onConfirm={() => void account.initializeLogins()}
-			>
-				<p>
-					Opens a browser on the server to sign in to SoundCloud and Spotify.
-					Use the remote browser button to watch it or solve a captcha.
-				</p>
-				{signInWarning && <p>{signInWarning}</p>}
-			</ConfirmDialog>
-			<ConfirmDialog
 				ref={cleanupSoundcloudDialogRef}
 				title="Clean up your SoundCloud account?"
 				confirmLabel={
@@ -298,7 +249,6 @@ export default function App() {
 			</ConfirmDialog>
 			<SettingsDialog
 				open={settingsOpen}
-				apiBase={API_BASE}
 				onClose={() => setSettingsOpen(false)}
 				onSignIn={(provider) => {
 					setSettingsOpen(false);
@@ -314,7 +264,6 @@ export default function App() {
 			/>
 			<HistoryDialog
 				open={historyOpen}
-				apiBase={API_BASE}
 				onClose={() => setHistoryOpen(false)}
 				onDownloadAgain={
 					jobIsActive
@@ -344,7 +293,7 @@ export default function App() {
 					}
 					artworkUrl={
 						played?.artworkUrl
-							? artworkProxyUrl(API_BASE, played.artworkUrl)
+							? artworkProxyUrl(played.artworkUrl)
 							: showTrack
 								? (download.customArtworkUrl ?? trackArtworkUrl)
 								: null
@@ -362,9 +311,6 @@ export default function App() {
 					<Masthead
 						onHistory={() => setHistoryOpen(true)}
 						onSettings={() => setSettingsOpen(true)}
-						onInitializeLogins={() =>
-							initializeLoginsDialogRef.current?.showModal()
-						}
 						onCleanup={() => cleanupSoundcloudDialogRef.current?.showModal()}
 					/>
 				)}
@@ -398,7 +344,7 @@ export default function App() {
 							aria-current={index === phaseIndex ? 'step' : undefined}
 						>
 							<span className="tracklist-number">{index + 1}</span>
-							<span className="tracklist-label">{label}</span>
+							{label}
 						</li>
 					))}
 				</ol>
@@ -491,35 +437,52 @@ export default function App() {
 							}}
 						/>
 					)}
-					{(isHandlingGate || step === 'download') && !hasFailed && (
-						<UnlockStep
-							download={download}
-							onWatchBrowser={canWatchBrowser ? showBrowser : null}
-						/>
+					{(isHandlingGate || step === 'download') &&
+						!hasFailed &&
+						!download.details && (
+							<UnlockStep
+								download={download}
+								onWatchBrowser={canWatchBrowser ? showBrowser : null}
+							/>
+						)}
+					{isProcessing && (
+						<div className="step-block">
+							<h2 className="step-heading" aria-live="polite">
+								{processingMessage}
+							</h2>
+							<Meter label="Processing audio" text={processingMessage} />
+						</div>
 					)}
-					{/* Save: audio processing */}
-					{step === 'metadata' &&
-						!hasFailed &&
-						job.progress?.stage === 'processing_audio' && (
-							<div className="step-block">
-								<h2 className="step-heading" aria-live="polite">
-									{job.progress.message}
-								</h2>
-								<div
-									className="meter"
-									role="progressbar"
-									aria-label="Processing audio"
-									aria-valuetext={job.progress.message}
-								>
-									<div className="meter-fill is-indeterminate" />
-								</div>
+					{download.details === 'failed' && (
+						<div className="step-block">
+							<div>
+								<h2 className="step-heading">The download is ready</h2>
+								<p className="step-text">Its details did not load.</p>
 							</div>
-						)}
+							<div className="actions">
+								<button
+									type="button"
+									className="btn-primary"
+									onClick={() => void download.loadDetails(job.jobId as string)}
+								>
+									<RotateCcw />
+									Load them again
+								</button>
+								<button
+									type="button"
+									className="btn-secondary"
+									onClick={() => void download.cancelDownload()}
+								>
+									<X />
+									Cancel download
+								</button>
+							</div>
+						</div>
+					)}
 					{step === 'metadata' &&
 						!hasFailed &&
-						job.progress?.stage !== 'processing_audio' && (
-							<TagsStep download={download} />
-						)}
+						!isProcessing &&
+						!download.details && <TagsStep download={download} />}
 					{step === 'complete' && (
 						<CompleteStep
 							download={download}

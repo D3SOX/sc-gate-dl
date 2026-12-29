@@ -11,13 +11,19 @@ import { type FormEvent, useRef } from 'react';
 import { previewProcessedFilename } from '../../../src/outputFormat';
 import {
 	cleanEditedMetadata,
-	metadataEquals,
 	metadataNeedsCleanup,
 } from '../../../src/tagCleanup';
 import type { Metadata } from '../../../src/types';
 import { API_BASE } from './apiBase';
 import { FilenamePreview, KeepHeight } from './parts';
 import type { DownloadJob } from './useDownloadJob';
+
+const TAG_FIELDS = [
+	{ key: 'title', label: 'Title', placeholder: 'Track title' },
+	{ key: 'artist', label: 'Artist', placeholder: 'Artist name' },
+	{ key: 'album', label: 'Album', placeholder: 'Album name' },
+	{ key: 'genre', label: 'Genre', placeholder: 'Genre' },
+] as const;
 
 /** Save: check the tags, the cover and the file name. */
 export function TagsStep({ download }: { download: DownloadJob }) {
@@ -39,8 +45,8 @@ export function TagsStep({ download }: { download: DownloadJob }) {
 	const artworkInputRef = useRef<HTMLInputElement>(null);
 	const defaultMetadataValues: Metadata = job.defaultMetadata ?? {};
 	const canCleanupMetadata = metadataNeedsCleanup(metadata);
-	const canUndoCleanup =
-		tagCleanup !== null && metadataEquals(metadata, tagCleanup.after);
+	// Every edit makes a new object, so this only holds until the first one.
+	const canUndoCleanup = metadata === tagCleanup?.after;
 	// While a cleanup can be undone, its longer tags hold their lines.
 	const tagsBeforeCleanup = tagCleanup?.before;
 	const filenamePreviewFor = (tags: Metadata) =>
@@ -54,22 +60,10 @@ export function TagsStep({ download }: { download: DownloadJob }) {
 				})
 			: '';
 	const outputFilenamePreview = filenamePreviewFor(metadata);
-	const existingTagRows = (
-		[
-			{ key: 'title', label: 'Title' },
-			{ key: 'artist', label: 'Artist' },
-			{ key: 'album', label: 'Album' },
-			{ key: 'genre', label: 'Genre' },
-		] as const
-	)
-		.map(({ key, label }) => ({
-			key,
-			label,
-			existingValue: job.existingMetadata?.[key]?.trim() || '',
-		}))
-		.filter(({ existingValue }) => existingValue);
+	const existingTag = (key: keyof Metadata) =>
+		job.existingMetadata?.[key]?.trim() ?? '';
 	const hasExistingMetadata =
-		existingTagRows.length > 0 || job.hasExistingArtwork;
+		job.hasExistingArtwork || TAG_FIELDS.some(({ key }) => existingTag(key));
 	const handleMetadataSubmit = (event: FormEvent) => {
 		event.preventDefault();
 		void processMetadata();
@@ -91,13 +85,11 @@ export function TagsStep({ download }: { download: DownloadJob }) {
 							src={customArtworkUrl}
 							alt="Custom artwork"
 						/>
-					) : job.jobId ? (
+					) : (
 						<img
 							src={`${API_BASE}/api/job/${job.jobId}/artwork`}
 							alt="Track artwork"
 						/>
-					) : (
-						<span>No artwork</span>
 					)}
 				</div>
 				<div className="artwork-actions">
@@ -105,6 +97,7 @@ export function TagsStep({ download }: { download: DownloadJob }) {
 						<input
 							ref={artworkInputRef}
 							type="file"
+							className="visually-hidden"
 							accept="image/*"
 							disabled={isLoading}
 							onChange={(e) => setCustomArtwork(e.target.files?.[0] || null)}
@@ -127,7 +120,7 @@ export function TagsStep({ download }: { download: DownloadJob }) {
 							<RotateCcw />
 							Reset artwork
 						</button>
-					) : job.hasExistingArtwork && job.jobId ? (
+					) : job.hasExistingArtwork ? (
 						<button
 							type="button"
 							className="btn-text existing-cover-button"
@@ -146,31 +139,11 @@ export function TagsStep({ download }: { download: DownloadJob }) {
 			</div>
 
 			<div className="tag-fields">
-				{(
-					[
-						{
-							key: 'title',
-							label: 'Title',
-							placeholder: 'Track title',
-						},
-						{
-							key: 'artist',
-							label: 'Artist',
-							placeholder: 'Artist name',
-						},
-						{
-							key: 'album',
-							label: 'Album',
-							placeholder: 'Album name',
-						},
-						{ key: 'genre', label: 'Genre', placeholder: 'Genre' },
-					] as const
-				).map(({ key, label, placeholder }) => {
+				{TAG_FIELDS.map(({ key, label, placeholder }) => {
 					const currentValue = metadata[key] || '';
 					const defaultValue = defaultMetadataValues[key] || '';
 					const isDirty = currentValue !== defaultValue;
-					const existingValue =
-						existingTagRows.find((row) => row.key === key)?.existingValue ?? '';
+					const existingValue = existingTag(key);
 					return (
 						<div className={`field field-${key}`} key={key}>
 							<label htmlFor={`meta-${key}`}>{label}</label>
@@ -191,7 +164,7 @@ export function TagsStep({ download }: { download: DownloadJob }) {
 								{isDirty ? (
 									<button
 										type="button"
-										className="btn-reset-field"
+										className="btn-icon btn-reset-field"
 										disabled={isLoading}
 										title={`Reset ${label.toLowerCase()} to SoundCloud's`}
 										aria-label={`Reset ${label.toLowerCase()} to SoundCloud's`}

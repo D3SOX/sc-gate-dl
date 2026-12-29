@@ -4,7 +4,7 @@ description: "HTTP and SSE endpoints for download jobs, tag review, SoundCloud s
 order: 6
 ---
 
-The API runs on port `3000` (started by `bun webui` or `bun run serve`) and supports external clients like [Nevumi](https://github.com/D3SOX/Nevumi). Cross-origin browser `POST` requests and requests to an unknown hostname are blocked by default (see [Network access](/docs/server/#network-access)), and pages on `soundcloud.com` cannot access settings or login endpoints.
+The API runs on port `3000` (started by `bun webui` or `bun run serve`) and supports external clients like [Nevumi](https://github.com/D3SOX/Nevumi). Cross-origin browser `POST` requests and requests to an unknown hostname are blocked by default (see [Network access](/docs/server/#network-access)), and pages on `soundcloud.com` can only use `GET /api/capabilities` and `POST /api/job/:id/cancel`, which are for the userscript.
 
 ## Jobs
 
@@ -87,6 +87,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 }
 ```
 
+- An empty tag removes it from the file. Leave a tag out to keep the file's own.
 - Set `preserveMetadata: true` to keep existing MP3 tags (`nameAsArtistTitle` defaults to `true`).
 - To replace the cover art, send the same fields as `multipart/form-data` with an `artwork` file.
 - Responds `{ "success": true }` immediately and continues through `processing_audio` to `ready` or `error`. Call `POST /api/job/:id/cancel` to abort.
@@ -107,7 +108,7 @@ Submit tags with `POST /api/job/:id/metadata`:
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/capabilities` | Available browser modes, `BROWSER_VIEW_URL`, library/tag-review flags, and Firefox status |
-| `GET /api/version` | Running `version`, `latestVersion` released on GitHub, its `releaseUrl`, and `outdated` flag (`commit` and `latestCommit` repeat the versions for older clients) |
+| `GET /api/version` | Running `version`, `latestVersion` released on GitHub, its `releaseUrl`, and `outdated` flag (`commit` and `latestCommit` repeat the versions for clients such as Nevumi) |
 | `GET /api/search`, `GET /api/playlist`, `GET /api/artwork` | [Search, playlists, and artwork](#search-and-artwork) |
 | `GET /api/feed`, `GET /api/stream` | [Feed and streaming](#feed-and-streaming) |
 | `POST /api/job` | Create a job |
@@ -132,5 +133,4 @@ Submit tags with `POST /api/job/:id/metadata`:
 | `GET /api/logins` | Login status of `soundcloud`, `spotify`, and `feed` (your own account, named in `feedAccount`), and active `signingIn` state |
 | `POST /api/logins/:provider` | Start server-side login for `soundcloud`, `feed`, or `spotify` (`202`; poll `GET /api/logins`) |
 | `DELETE /api/logins/feed` | Sign out of your own account |
-| `POST /api/logins/initialize` | Refresh the gate browser's SoundCloud session (and load `spotify-cookies.json`) |
-| `GET /api/last-crash` | Returns the last server crash once, then `{ "crash": null }` |
+| `GET /api/last-crash`, `DELETE /api/last-crash` | The last server crash, or `{ "crash": null }`; `DELETE` returns it and removes it |
