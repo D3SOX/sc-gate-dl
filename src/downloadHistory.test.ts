@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DownloadHistory, historyEnabledFromEnv } from './downloadHistory';
+import { DownloadHistory } from './downloadHistory';
 import type { HistoryEntry, SearchResult } from './types';
 
 let dir: string;
@@ -76,33 +76,14 @@ describe('DownloadHistory', () => {
 		expect(JSON.parse(await readFile(file, 'utf8'))).toEqual([]);
 	});
 
-	test('never replaces a file it could not read', async () => {
-		// Root reads any file, and Windows has no Unix permission bits.
-		if (process.getuid?.() === 0 || process.platform === 'win32') return;
+	test('replaces a file it could not read only when everything is cleared', async () => {
 		await new DownloadHistory(file).add(entry('a'));
-		await chmod(file, 0o000);
-		try {
-			await expect(new DownloadHistory(file).add(entry('b'))).rejects.toThrow();
-		} finally {
-			await chmod(file, 0o600);
-		}
-		expect((await new DownloadHistory(file).list()).map((e) => e.id)).toEqual([
-			'a',
-		]);
+		await writeFile(file, '{broken');
+		const history = new DownloadHistory(file);
+		await expect(history.add(entry('b'))).rejects.toThrow();
+		await expect(history.remove('a')).rejects.toThrow();
+		expect(await readFile(file, 'utf8')).toBe('{broken');
+		await history.remove();
+		expect(await history.list()).toEqual([]);
 	});
-
-	test('skips entries it cannot read', async () => {
-		await writeFile(
-			join(dir, 'h.json'),
-			JSON.stringify([{ id: 1 }, entry('a')]),
-		);
-		const history = new DownloadHistory(join(dir, 'h.json'));
-		expect((await history.list()).map((e) => e.id)).toEqual(['a']);
-	});
-});
-
-test('history is on unless turned off', () => {
-	expect(historyEnabledFromEnv('')).toBe(true);
-	expect(historyEnabledFromEnv('false')).toBe(false);
-	expect(historyEnabledFromEnv('0')).toBe(false);
 });

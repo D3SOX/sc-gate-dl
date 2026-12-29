@@ -3,9 +3,7 @@
 !package.json
 !bun.lock
 !tsconfig.json
-!config.example.json
 !.env.example
-!patches
 !src
 !site/package.json
 !webui

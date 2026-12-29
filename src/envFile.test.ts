@@ -9,12 +9,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-	formatEnvValue,
-	migrateEnvKeys,
-	resolveGateIdentityEnv,
-	setEnvValues,
-} from './envFile';
+import { formatEnvValue, setEnvValues } from './envFile';
 
 let dir: string;
 let file: string;
@@ -88,23 +83,6 @@ describe('setEnvValues', () => {
 		expect(await readdir(dir)).toEqual(['.env']);
 	});
 
-	test('keeps the original untouched when the write fails', async () => {
-		await writeFile(file, 'A=1\n');
-		await expect(
-			setEnvValues(
-				file,
-				{ A: 'x' },
-				{
-					rename: async () => {
-						throw new Error('disk full');
-					},
-				},
-			),
-		).rejects.toThrow('disk full');
-		expect(await readFile(file, 'utf8')).toBe('A=1\n');
-		expect(await readdir(dir)).toEqual(['.env']);
-	});
-
 	test('rejects a key or value that would break the file format', async () => {
 		await writeFile(file, 'A=1\n');
 		await expect(setEnvValues(file, { 'A B': '1' })).rejects.toThrow('key');
@@ -159,126 +137,5 @@ describe('setEnvValues', () => {
 			(e: Error) => e,
 		);
 		expect(String((error as Error).message)).not.toContain('secret');
-	});
-});
-
-describe('migrateEnvKeys', () => {
-	test('renames legacy keys in place while preserving comments, values and export prefix', async () => {
-		await writeFile(
-			file,
-			'# gate identity\nHYPEDDIT_NAME=DJ Test\nexport HYPEDDIT_EMAIL=test@example.com\nSC_COMMENT=Fire track!\n',
-		);
-
-		const migrated = await migrateEnvKeys(file, {
-			HYPEDDIT_NAME: 'GATE_NAME',
-			HYPEDDIT_EMAIL: 'GATE_EMAIL',
-		});
-
-		expect(migrated).toEqual(['HYPEDDIT_NAME', 'HYPEDDIT_EMAIL']);
-		expect(await readFile(file, 'utf8')).toBe(
-			'# gate identity\nGATE_NAME=DJ Test\nexport GATE_EMAIL=test@example.com\nSC_COMMENT=Fire track!\n',
-		);
-		// Windows has no Unix permission bits.
-		if (process.platform !== 'win32')
-			expect(((await stat(file)).mode & 0o777).toString(8)).toBe('600');
-	});
-
-	test('skips an old key when the new key is already present', async () => {
-		await writeFile(
-			file,
-			'GATE_NAME=New Name\nHYPEDDIT_NAME=Old Name\nHYPEDDIT_EMAIL=old@example.com\n',
-		);
-
-		const migrated = await migrateEnvKeys(file, {
-			HYPEDDIT_NAME: 'GATE_NAME',
-			HYPEDDIT_EMAIL: 'GATE_EMAIL',
-		});
-
-		expect(migrated).toEqual(['HYPEDDIT_EMAIL']);
-		expect(await readFile(file, 'utf8')).toBe(
-			'GATE_NAME=New Name\nHYPEDDIT_NAME=Old Name\nGATE_EMAIL=old@example.com\n',
-		);
-	});
-
-	test('returns an empty list and does not create the file when missing', async () => {
-		const migrated = await migrateEnvKeys(file, {
-			HYPEDDIT_NAME: 'GATE_NAME',
-		});
-		expect(migrated).toEqual([]);
-		expect(await readdir(dir)).toEqual([]);
-	});
-
-	test('handles CRLF line endings cleanly', async () => {
-		await writeFile(file, 'HYPEDDIT_NAME=Alice\r\nHYPEDDIT_EMAIL=a@b.com\r\n');
-		const migrated = await migrateEnvKeys(file, {
-			HYPEDDIT_NAME: 'GATE_NAME',
-			HYPEDDIT_EMAIL: 'GATE_EMAIL',
-		});
-		expect(migrated).toEqual(['HYPEDDIT_NAME', 'HYPEDDIT_EMAIL']);
-		expect(await readFile(file, 'utf8')).toBe(
-			'GATE_NAME=Alice\r\nGATE_EMAIL=a@b.com\r\n',
-		);
-	});
-});
-
-describe('resolveGateIdentityEnv', () => {
-	test('auto-migrates .env and prefers GATE_* over legacy HYPEDDIT_* values', async () => {
-		await writeFile(
-			file,
-			'HYPEDDIT_NAME=Old\nHYPEDDIT_EMAIL=old@example.com\n',
-		);
-		const logs: string[] = [];
-
-		const fromLegacy = await resolveGateIdentityEnv({
-			env: { HYPEDDIT_NAME: 'Old', HYPEDDIT_EMAIL: 'old@example.com' },
-			envPath: file,
-			log: (line) => logs.push(line),
-		});
-		expect(fromLegacy).toEqual({ name: 'Old', email: 'old@example.com' });
-		expect(logs).toEqual([
-			`Migrated ${file}: HYPEDDIT_NAME -> GATE_NAME, HYPEDDIT_EMAIL -> GATE_EMAIL`,
-		]);
-		expect(await readFile(file, 'utf8')).toBe(
-			'GATE_NAME=Old\nGATE_EMAIL=old@example.com\n',
-		);
-
-		const prefersNew = await resolveGateIdentityEnv({
-			env: {
-				GATE_NAME: 'New',
-				HYPEDDIT_NAME: 'Old',
-				GATE_EMAIL: 'new@example.com',
-				HYPEDDIT_EMAIL: 'old@example.com',
-			},
-			envPath: file,
-			log: (line) => logs.push(line),
-		});
-		expect(prefersNew).toEqual({ name: 'New', email: 'new@example.com' });
-		expect(logs).toHaveLength(1);
-	});
-
-	test('defers migrating a key whose legacy value is overridden in the environment', async () => {
-		await writeFile(
-			file,
-			'HYPEDDIT_NAME="File Name" # DJ name\nHYPEDDIT_EMAIL=file@example.com\n',
-		);
-		const logs: string[] = [];
-
-		const resolved = await resolveGateIdentityEnv({
-			env: {
-				HYPEDDIT_NAME: 'File Name',
-				HYPEDDIT_EMAIL: 'shell@example.com',
-			},
-			envPath: file,
-			log: (line) => logs.push(line),
-		});
-
-		expect(resolved).toEqual({
-			name: 'File Name',
-			email: 'shell@example.com',
-		});
-		expect(logs).toEqual([`Migrated ${file}: HYPEDDIT_NAME -> GATE_NAME`]);
-		expect(await readFile(file, 'utf8')).toBe(
-			'GATE_NAME="File Name" # DJ name\nHYPEDDIT_EMAIL=file@example.com\n',
-		);
 	});
 });

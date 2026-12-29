@@ -16,7 +16,7 @@ if [ ! -e .env ]; then
 	(
 		umask 077
 		cp /app/.env.example .env
-		printf '%s\n' SC_GATE_DL_DISABLE_GPU=true SC_GATE_DL_DISABLE_DEV_SHM=true >>.env
+		echo SC_GATE_DL_DISABLE_GPU=true >>.env
 	)
 fi
 
@@ -33,7 +33,11 @@ keep_running() {
 }
 
 keep_running dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile &
-Xvfb :99 -noreset -screen 0 1920x1080x24 -nolisten tcp &
+# Xvfb 26.1 confines the pointer to 1280x1024 without -crtcs, which older
+# versions do not know.
+crtcs=()
+if [[ $(Xvfb -help 2>&1) == *-crtcs* ]]; then crtcs=(-crtcs 1); fi
+Xvfb :99 -noreset -screen 0 1920x1080x24 "${crtcs[@]}" -nolisten tcp &
 for _ in {1..100}; do
 	[ -S /tmp/.X11-unix/X99 ] && break
 	sleep 0.1

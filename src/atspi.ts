@@ -1,6 +1,6 @@
 import { CString, dlopen, FFIType, type Pointer, read } from 'bun:ffi';
 import { readFileSync } from 'node:fs';
-import { exportToNativeEnv } from './x11Input';
+import { exportToNativeEnv, lazyNative } from './nativeLibrary';
 
 /**
  * Reads what a running app shows through the Linux accessibility bus
@@ -70,18 +70,7 @@ function loadAtspi() {
 	return symbols;
 }
 
-let atspi: Atspi | null | undefined;
-
-function atspiLibrary(): Atspi | null {
-	if (atspi === undefined) {
-		try {
-			atspi = process.platform === 'linux' ? loadAtspi() : null;
-		} catch {
-			atspi = null;
-		}
-	}
-	return atspi;
-}
+const atspiLibrary = lazyNative('AT-SPI', 'linux', loadAtspi);
 
 export function atspiAvailable(): boolean {
 	return atspiLibrary() !== null;

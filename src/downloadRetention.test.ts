@@ -1,16 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-	deleteAfterDownloadEnabled,
-	streamWithSuccessfulDownloadCleanup,
-} from './downloadRetention';
-
-describe('delete-after-download setting', () => {
-	test('only enables explicit true', () => {
-		expect(deleteAfterDownloadEnabled(' true ')).toBeTrue();
-		expect(deleteAfterDownloadEnabled('false')).toBeFalse();
-		expect(deleteAfterDownloadEnabled(undefined)).toBeFalse();
-	});
-});
+import { streamWithSuccessfulDownloadCleanup } from './downloadRetention';
 
 describe('successful download cleanup stream', () => {
 	test('cleans up after the complete body is consumed', async () => {

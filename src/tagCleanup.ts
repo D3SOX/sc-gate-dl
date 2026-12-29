@@ -1,38 +1,35 @@
 import type { Metadata } from './types';
 
 /** Promo fluff often glued onto SoundCloud / gate titles. */
-const PROMO_TAG = String.raw`free\s*d(?:own)?l(?:oad)?s?|free[\s._-]*dl|freedl|out\s*now|premiere|exclusive`;
+const PROMO = String.raw`free\s*d(?:own)?l(?:oad)?s?|free[\s._-]*dl`;
+/** Also common words, so they only count in brackets or next to a separator. */
+const PROMO_OR_WORD = String.raw`${PROMO}|out\s*now|premiere|exclusive`;
 
-export function cleanPromoTags(value: string): string {
-	if (!value) return value;
-
-	let result = value;
-	result = result.replace(
-		new RegExp(
-			String.raw`\s*[\[\(\{]\s*(?:${PROMO_TAG})\s*[\]\)\}]\s*(?:[-–—|/:·•]+\s*)?`,
-			'gi',
-		),
-		' ',
-	);
-	result = result.replace(
-		new RegExp(
-			String.raw`(?:\s*[-–—|/·•*]+\s*|\s+)(?:${PROMO_TAG})(?:\s*\*+)?\s*$`,
-			'gi',
-		),
-		'',
-	);
-	result = result.replace(
+const PROMO_PATTERNS = (
+	[
+		[
+			String.raw`\s*[\[\(\{]\s*(?:${PROMO_OR_WORD})\s*[\]\)\}]\s*(?:[-–—|/:·•]+\s*)?`,
+			' ',
+		],
+		[String.raw`\s*[-–—|/·•*]+\s*(?:${PROMO_OR_WORD})(?:\s*\*+)?\s*$`, ''],
 		// The tag must start a word, or `About Now` would lose `out Now`.
-		new RegExp(String.raw`\b(?:${PROMO_TAG})\s*$`, 'gi'),
-		'',
-	);
-	result = result.replace(
-		new RegExp(String.raw`^\s*(?:${PROMO_TAG})(?:\s*[-–—|/·•]+\s*|\s+)`, 'gi'),
-		'',
-	);
-	result = result.replace(/\s{2,}/g, ' ');
-	result = result.replace(/^[\s\-–—|/·•]+|[\s\-–—|/·•]+$/g, '');
-	return result.trim();
+		[String.raw`\b(?:${PROMO}|out\s*now)(?:\s*\*+)?\s*$`, ''],
+		[String.raw`^\s*(?:${PROMO_OR_WORD})\s*[-–—|/:·•]+\s*`, ''],
+		[String.raw`^\s*(?:${PROMO})\s+`, ''],
+		[String.raw`\s{2,}`, ' '],
+		[String.raw`^[\s\-–—|/·•]+|[\s\-–—|/·•]+$`, ''],
+	] as const
+).map(
+	([pattern, replacement]) => [new RegExp(pattern, 'gi'), replacement] as const,
+);
+
+/** The value without promo texts, or unchanged when it is nothing else. */
+export function cleanPromoTags(value: string): string {
+	let result = value;
+	for (const [pattern, replacement] of PROMO_PATTERNS) {
+		result = result.replace(pattern, replacement);
+	}
+	return result || value;
 }
 
 function normalizedArtistCredits(value: string): string[] {
@@ -77,6 +74,7 @@ export function stripDuplicateArtistFromTitle(
 	return trimmedTitle;
 }
 
+/** Fields with nothing left are missing, so the file keeps its own tag. */
 export function cleanMetadataFields(meta: Metadata): Metadata {
 	const artist = cleanPromoTags(meta.artist || '');
 	const title = stripDuplicateArtistFromTitle(
@@ -84,10 +82,10 @@ export function cleanMetadataFields(meta: Metadata): Metadata {
 		artist,
 	);
 	return {
-		title,
-		artist,
-		album: cleanPromoTags(meta.album || ''),
-		genre: cleanPromoTags(meta.genre || ''),
+		title: title || undefined,
+		artist: artist || undefined,
+		album: cleanPromoTags(meta.album || '') || undefined,
+		genre: cleanPromoTags(meta.genre || '') || undefined,
 	};
 }
 

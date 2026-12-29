@@ -1,43 +1,41 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { cp, mkdir, rm, stat } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { SoundcloudTrack } from 'soundcloud.ts';
 import { apiPortFromEnv } from './apiPort';
-import { hasZipSignature, resolveDownloadedAudio } from './archiveAudio';
+import { resolveDownloadedAudio } from './archiveAudio';
 import { AudioProcessor, outputBitrateFromEnv } from './audioProcessor';
 import { isListedInQueue, parseBatchRequest, toQueueItem } from './batch';
 import { hasDisplay, isXvfbSupported } from './browserLaunch';
 import { attachmentContentDisposition } from './contentDisposition';
-import { takeCrashReport, writeCrashReport } from './crashReport';
-import { cleanupCancelledDownloadArtifacts } from './downloadCleanup';
 import {
-	DownloadHistory,
-	type HistoryEntry,
-	historyEnabledFromEnv,
-} from './downloadHistory';
-import { renameDownloadFileExclusive } from './downloadRename';
+	clearCrashReport,
+	readCrashReport,
+	writeCrashReport,
+} from './crashReport';
 import {
-	deleteAfterDownloadEnabled,
-	streamWithSuccessfulDownloadCleanup,
-} from './downloadRetention';
-import { resolveGateIdentityEnv, setEnvValues } from './envFile';
+	cleanupCancelledDownloadArtifacts,
+	removeStaleTemporaryFiles,
+} from './downloadCleanup';
+import { DownloadHistory } from './downloadHistory';
+import { renameToFreeDownloadName } from './downloadRename';
+import { streamWithSuccessfulDownloadCleanup } from './downloadRetention';
+import { setEnvValues } from './envFile';
 import { FeedSignInError, parseFeedQuery, readFeed } from './feed';
 import { findFirefox, firefoxDisabled } from './firefoxLogin';
 import { addGateFollows } from './gateFollows';
-import { isUnlockGate } from './gateProviders';
+import { GATE_NAMES, isUnlockGate } from './gateProviders';
 import {
 	checkSoundcloudLogin,
 	checkSpotifyCookies,
 	runGuidedLogin,
 } from './guidedLogin';
-import { HypedditDownloader } from './hypeddit';
 import {
 	parseBrowserMode,
-	parseUnattendedJobOptions,
+	parseJobOptions,
 	reviewTagsFromEnv,
 } from './jobOptions';
 import { JobQueue } from './jobQueue';
-import { isIdleJob, jobStore } from './jobStore';
+import { isFinishedStage, isIdleJob, jobStore } from './jobStore';
 import { libraryDirFromEnv, moveIntoLibrary } from './libraryDestination';
 import {
 	checkManagedLogin,
@@ -45,6 +43,7 @@ import {
 	MANAGED_NOT_SIGNED_IN,
 	managedLogin,
 } from './managedAccount';
+import { artistTitleFilename, isMp3Format } from './outputFormat';
 import { QueueFile } from './queueFile';
 import {
 	isSoundcloudPlaylistUrl,
@@ -58,7 +57,7 @@ import {
 	isAllowedCorsOrigin,
 	isAllowedHost,
 	isForbiddenCrossOriginRequest,
-	isSoundcloudPageRequest,
+	isForbiddenSoundcloudPageRequest,
 	SAFE_METHODS,
 } from './serverCors';
 import {
@@ -72,10 +71,7 @@ import {
 	SoundcloudClient,
 } from './soundcloud';
 import { checkCreatorDownload } from './soundcloudDownload';
-import {
-	FIREFOX_MISSING_WARNING,
-	soundcloudSessionFromFirefox,
-} from './soundcloudLogin';
+import { FIREFOX_MISSING_WARNING } from './soundcloudLogin';
 import { downloadSource } from './sourceDownload';
 import { cleanMetadataFields } from './tagCleanup';
 import {
@@ -84,82 +80,66 @@ import {
 	TrackStreams,
 } from './trackStream';
 import {
+	type Artwork,
 	type BrowserMode,
-	type GateFollows,
+	type Capabilities,
+	type HistoryEntry,
 	isBrowserMode,
-	isJobDestination,
-	isOutputFormat,
 	type Job,
+	type JobProgress,
 	type LoginProvider,
+	type Logins,
 	type Metadata,
-	OUTPUT_FORMATS,
-	type OutputFormat,
 } from './types';
 import { createVersionChecker } from './updateCheck';
 import {
-	artistTitleFilename,
+	envFlag,
+	errorMessage,
 	extractAndResolveGateUrl,
 	getDefaultMetadata,
-	getFfmpegBin,
-	getFfprobeBin,
-	isMp3Format,
+	requireBin,
 	resolveGateUrlOrFollow,
 	resolveSoundcloudUrl,
-	validateGateUrl,
 	validateSoundcloudUrl,
 } from './utils';
 import type { BandcampAlbumMatchError } from './ytdlp';
 
-const ffmpegBin = await getFfmpegBin();
-const ffprobeBin = await getFfprobeBin();
+const ffmpegBin = requireBin('ffmpeg');
+const ffprobeBin = requireBin('ffprobe');
 
 const SHARED_BROWSER_DATA = './browser-data';
 // Job profiles are copies of the logged-in session; drop any a crash left behind.
 await rm(join(SHARED_BROWSER_DATA, 'jobs'), { recursive: true, force: true });
 
-function getRequiredEnv(name: string): string {
-	const value = process.env[name];
-	if (!value) {
-		throw new Error(`${name} is required. Please set it in your .env file.`);
-	}
-	return value;
-}
-
-function getOptionalEnv(name: string): string | undefined {
-	return process.env[name] || undefined;
-}
-
-if (getRequiredEnv('SC_COMMENT').trim().length < 2) {
+if ((process.env.SC_COMMENT ?? '').trim().length < 2) {
 	throw new Error(
-		'SC_COMMENT must be at least 2 characters (Droploud disables Connect otherwise).',
+		'Set SC_COMMENT in .env to at least 2 characters (Droploud disables Connect otherwise).',
 	);
 }
-// Renames legacy keys in .env once. The gates read the values when they run,
-// so changes saved in the Web UI's Settings apply to the next download.
-await resolveGateIdentityEnv();
 
-/** Name, email and comment for the gates, as they are set right now. */
+/**
+ * Name, email and comment for the gates. Read when a gate runs, so changes
+ * saved in the Web UI's Settings apply to the next download.
+ */
 function gateDetails(): { name?: string; email?: string; comment: string } {
 	const env = process.env;
 	return {
-		name: env.GATE_NAME || env.HYPEDDIT_NAME || undefined,
-		email: env.GATE_EMAIL || env.HYPEDDIT_EMAIL || undefined,
+		name: env.GATE_NAME || undefined,
+		email: env.GATE_EMAIL || undefined,
 		comment: env.SC_COMMENT ?? '',
 	};
 }
-const BROWSER_VIEW_URL = getOptionalEnv('BROWSER_VIEW_URL');
-const DELETE_AFTER_DOWNLOAD = deleteAfterDownloadEnabled(
+const BROWSER_VIEW_URL = process.env.BROWSER_VIEW_URL || null;
+const DELETE_AFTER_DOWNLOAD = envFlag(
 	process.env.SC_GATE_DL_DELETE_AFTER_DOWNLOAD,
 );
 const LIBRARY_DIR = libraryDirFromEnv();
-const API_PORT = apiPortFromEnv();
+const API_PORT = apiPortFromEnv(process.env.SC_GATE_DL_PORT);
 const serverVersion = createVersionChecker();
 // Start the first check now, so the Web UI's first request rarely waits for it.
 void serverVersion();
 /** Web UI jobs stop for tags unless `SC_GATE_DL_REVIEW_TAGS=false`. */
-const REVIEW_TAGS = reviewTagsFromEnv();
-/** Initialize logins runs one at a time; see its route. */
-let loginsInitializing = false;
+const REVIEW_TAGS = reviewTagsFromEnv(process.env.SC_GATE_DL_REVIEW_TAGS);
 /** The account sign-in that is open, and how the last one ended. */
 let signingIn: LoginProvider | null = null;
 let lastSignIn: {
@@ -201,7 +181,7 @@ async function streamCredentials(): Promise<StreamCredentials> {
 		try {
 			return { clientId: login.clientId, token: await login.accessToken() };
 		} catch (error) {
-			console.warn('Streaming without your account:', errorText(error));
+			console.warn('Streaming without your account:', errorMessage(error));
 		}
 	}
 	const clientId = login?.clientId ?? process.env.SC_CLIENT_ID;
@@ -214,51 +194,13 @@ const downloadHistory = new DownloadHistory();
 const audioProcessor = new AudioProcessor(
 	ffmpegBin,
 	ffprobeBin,
-	outputBitrateFromEnv(),
+	outputBitrateFromEnv(process.env.SC_GATE_DL_BITRATE),
 );
 const availableBrowserModes: BrowserMode[] = [
 	'headless',
 	...(isXvfbSupported() ? (['xvfb'] as const) : []),
 	...(hasDisplay() ? (['headed'] as const) : []),
 ];
-
-async function renameDownloadFile(
-	jobId: string,
-	currentFilename: string,
-	desiredFilename: string,
-): Promise<string> {
-	return renameDownloadFileExclusive({
-		downloadsDir: './downloads',
-		jobId,
-		currentFilename,
-		desiredFilename,
-		isOwnedByOtherJob: (filename, excludeJobId) =>
-			jobStore.isFilenameOwnedByOtherJob(filename, excludeJobId),
-		claimFilenames: (id, filename) => {
-			jobStore.update(id, {
-				outputFilename: filename,
-				downloadFilename: filename,
-			});
-		},
-	});
-}
-
-type Artwork = { buffer: ArrayBuffer; fileName: string };
-
-function jobArtwork(job: Job): Artwork | null {
-	return job.artworkBuffer && job.artworkFileName
-		? { buffer: job.artworkBuffer, fileName: job.artworkFileName }
-		: null;
-}
-
-function existingJobArtwork(job: Job): Artwork | null {
-	return job.existingArtworkBuffer && job.existingArtworkFileName
-		? {
-				buffer: job.existingArtworkBuffer,
-				fileName: job.existingArtworkFileName,
-			}
-		: null;
-}
 
 /**
  * Tag and convert a job's downloaded file, or only rename it for original
@@ -279,19 +221,7 @@ async function finalizeJobFile(
 	}
 
 	let outputFilename = sourceFilename;
-	if (job.outputFormat === 'original' || options.preserveMetadata) {
-		if (options.nameAsArtistTitle) {
-			outputFilename = await renameDownloadFile(
-				job.id,
-				sourceFilename,
-				artistTitleFilename(
-					metadata.artist,
-					metadata.title,
-					extname(sourceFilename) || '.mp3',
-				),
-			);
-		}
-	} else {
+	if (job.outputFormat !== 'original' && !options.preserveMetadata) {
 		jobStore.updateProgress(
 			job.id,
 			'processing_audio',
@@ -315,17 +245,18 @@ async function finalizeJobFile(
 			outputFilename,
 			downloadFilename: outputFilename,
 		});
-		if (options.nameAsArtistTitle) {
-			outputFilename = await renameDownloadFile(
-				job.id,
-				outputFilename,
-				artistTitleFilename(
-					metadata.artist,
-					metadata.title,
-					extname(outputFilename),
-				),
-			);
-		}
+	}
+	if (options.nameAsArtistTitle) {
+		outputFilename = await renameToFreeDownloadName(
+			'./downloads',
+			outputFilename,
+			artistTitleFilename(
+				metadata.artist,
+				metadata.title,
+				extname(outputFilename) || '.mp3',
+			),
+			{ id: job.id },
+		);
 	}
 
 	jobStore.update(job.id, {
@@ -333,6 +264,10 @@ async function finalizeJobFile(
 		downloadFilename: outputFilename,
 	});
 	return outputFilename;
+}
+
+function throwIfCancelled(jobId: string): void {
+	if (jobStore.isCancelled(jobId)) throw new Error('Download cancelled');
 }
 
 /**
@@ -345,14 +280,12 @@ async function finishUnattendedJob(
 	options: Parameters<typeof finalizeJobFile>[2] = {
 		preserveMetadata: false,
 		nameAsArtistTitle: true,
-		artwork: jobArtwork(job) ?? existingJobArtwork(job),
+		artwork: job.artwork ?? job.existingArtwork,
 	},
 ): Promise<void> {
 	try {
 		const filename = await finalizeJobFile(job, metadata, options);
-		if (jobStore.isCancelled(job.id)) {
-			throw new Error('Download cancelled');
-		}
+		throwIfCancelled(job.id);
 
 		if (job.destination !== 'library') {
 			jobStore.updateProgress(job.id, 'ready', 'File ready', 100);
@@ -401,18 +334,10 @@ async function finishOrReviewUnattendedJob(job: Job): Promise<void> {
 	await finishUnattendedJob(job);
 }
 
-type AnyDownloader = {
-	close(): Promise<void>;
-};
-
 /** Per-job browser handles so concurrent jobs cannot close each other. */
-const activeDownloaders = new Map<string, AnyDownloader>();
-/** Job-scoped Chromium profiles under ./browser-data/jobs/<jobId>. */
-const jobProfileDirs = new Map<string, string>();
+const activeDownloaders = new Map<string, { close(): Promise<void> }>();
 /** In-flight close+profile cleanup so SIGINT cannot delete a profile mid-close. */
 const closingJobs = new Map<string, Promise<void>>();
-/** Share cleanup between a timed-out endpoint and eventual task completion. */
-const cancelledDownloadCleanups = new Map<string, Promise<void>>();
 
 /** Size in bytes of a file in `./downloads`, or null when it is gone. */
 async function downloadedFileSize(
@@ -429,6 +354,11 @@ async function downloadedFileSize(
 /** Set once the server is told to stop. */
 let shuttingDown = false;
 
+function failJob(jobId: string, error: unknown): void {
+	console.error(`Download ${jobId} failed:`, error);
+	jobStore.setError(jobId, errorMessage(error));
+}
+
 const jobQueue = new JobQueue({
 	onQueued: (jobId, position) => {
 		if (jobStore.isCancelled(jobId)) return;
@@ -444,24 +374,25 @@ const jobQueue = new JobQueue({
 	},
 	onTaskError: (jobId, error) => {
 		if (jobStore.isCancelled(jobId)) return;
-		jobStore.setError(
-			jobId,
-			error instanceof Error ? error.message : 'Download queue task failed',
-		);
+		failJob(jobId, error);
 	},
 });
 
+const jobProfileDir = (jobId: string) =>
+	join(SHARED_BROWSER_DATA, 'jobs', jobId);
+
 /**
- * Job profiles start empty, which drops the SoundCloud session from Initialize
- * Logins (stored in ./browser-data). Seed each job dir from that shared profile
- * so OAuth still sees a logged-in session while jobs stay isolated.
+ * Seeds the job's own profile from the shared one that sign-ins use, so OAuth
+ * sees a logged-in session while jobs stay isolated.
  */
 async function prepareJobUserDataDir(jobId: string): Promise<string> {
-	const userDataDir = join(SHARED_BROWSER_DATA, 'jobs', jobId);
+	const userDataDir = jobProfileDir(jobId);
 	await rm(userDataDir, { recursive: true, force: true }).catch(() => {});
 	await mkdir(userDataDir, { recursive: true });
 
 	const sharedDefault = join(SHARED_BROWSER_DATA, 'Default');
+	// Without a shared profile, soundcloud-cookies.json still signs the job in.
+	if (!(await stat(sharedDefault).catch(() => null))) return userDataDir;
 	const skipDirNames = new Set([
 		'Cache',
 		'Code Cache',
@@ -485,8 +416,11 @@ async function prepareJobUserDataDir(jobId: string): Promise<string> {
 				return true;
 			},
 		});
-	} catch {
-		// No shared profile yet — soundcloud-cookies.json injection still applies.
+	} catch (error) {
+		console.warn(
+			'Could not copy the browser profile, so gates may ask to sign in:',
+			error,
+		);
 	}
 
 	return userDataDir;
@@ -497,26 +431,20 @@ async function closeJobDownloader(jobId: string): Promise<void> {
 	if (existing) return existing;
 
 	const downloader = activeDownloaders.get(jobId);
-	const profileDir = jobProfileDirs.get(jobId);
 	activeDownloaders.delete(jobId);
-	jobProfileDirs.delete(jobId);
 
 	const closing = (async () => {
 		await downloader?.close().catch(() => {});
-		if (profileDir) {
-			await rm(profileDir, { recursive: true, force: true }).catch(() => {});
-		}
+		await rm(jobProfileDir(jobId), { recursive: true, force: true }).catch(
+			() => {},
+		);
 	})();
 	closingJobs.set(jobId, closing);
 	await closing.finally(() => closingJobs.delete(jobId));
 }
 
 async function closeAllDownloaders(): Promise<void> {
-	const ids = new Set([
-		...activeDownloaders.keys(),
-		...jobProfileDirs.keys(),
-		...closingJobs.keys(),
-	]);
+	const ids = new Set([...activeDownloaders.keys(), ...closingJobs.keys()]);
 	await Promise.all([...ids].map((id) => closeJobDownloader(id)));
 }
 
@@ -524,58 +452,30 @@ async function cleanupCancelledJobDownloads(
 	jobId: string,
 	sweepIncomplete = true,
 ): Promise<void> {
-	const existing = cancelledDownloadCleanups.get(jobId);
-	if (existing) return existing;
-	const cleanup = (async () => {
-		const job = jobStore.get(jobId);
-		const removed = await cleanupCancelledDownloadArtifacts({
-			filenames: [job?.downloadFilename, job?.outputFilename],
-			sweepIncomplete,
-		});
-		if (removed.length > 0) {
-			console.log(
-				`Removed cancelled download artifacts: ${removed.join(', ')}`,
-			);
-		}
-		if (job?.downloadFilename || job?.outputFilename) {
-			jobStore.update(jobId, {
-				downloadFilename: null,
-				outputFilename: null,
-			});
-		}
-	})();
-	cancelledDownloadCleanups.set(jobId, cleanup);
-	return cleanup;
+	const job = jobStore.get(jobId);
+	const removed = await cleanupCancelledDownloadArtifacts({
+		filenames: [job?.downloadFilename, job?.outputFilename],
+		sweepIncomplete,
+	});
+	if (removed.length > 0) {
+		console.log(`Removed cancelled download artifacts: ${removed.join(', ')}`);
+	}
+	if (job?.downloadFilename || job?.outputFilename) {
+		jobStore.update(jobId, { downloadFilename: null, outputFilename: null });
+	}
 }
 
 function serializeTrack(track: SoundcloudTrack): Job['track'] {
 	return {
 		title: track.title,
 		artworkUrl: track.artwork_url || null,
-		purchaseUrl: track.purchase_url ?? undefined,
-		description: track.description ?? undefined,
 		user: {
 			username: track.user.username,
 			fullName: track.user.full_name ?? undefined,
 			avatarUrl: track.user.avatar_url,
 		},
-		publisherMetadata: track.publisher_metadata
-			? {
-					artist: track.publisher_metadata.artist ?? undefined,
-					albumTitle: track.publisher_metadata.album_title ?? undefined,
-				}
-			: undefined,
-		genre: track.genre ?? undefined,
 	};
 }
-
-/**
- * The account each job's gates ran on and the users they made it follow,
- * across every attempt. `followed` is null when an attempt could not tell.
- * Undoing one track uses it, so it never unfollows what the user or another
- * gate followed.
- */
-const gateFollowsOfJob = new Map<string, GateFollows>();
 
 /** The account's followings, or null when SoundCloud does not answer within 15 s. */
 async function readFollowings(): Promise<AccountFollowings | null> {
@@ -585,7 +485,7 @@ async function readFollowings(): Promise<AccountFollowings | null> {
 		soundcloudClient.followings().catch((error) => {
 			console.warn(
 				'Could not read the SoundCloud followings:',
-				errorText(error),
+				errorMessage(error),
 			);
 			return null;
 		}),
@@ -607,11 +507,11 @@ async function recordGateFollows(
 	before: AccountFollowings | null,
 ): Promise<void> {
 	const after = before ? await readFollowings() : null;
-	gateFollowsOfJob.set(
-		jobId,
-		addGateFollows(gateFollowsOfJob.get(jobId) ?? null, before, after),
-	);
-	jobStore.update(jobId, { openGate: null });
+	const previous = jobStore.get(jobId)?.gateFollows ?? null;
+	jobStore.update(jobId, {
+		gateFollows: addGateFollows(previous, before, after),
+		openGate: null,
+	});
 }
 
 /** Finds a batch job's gate. False when it has none or was cancelled meanwhile. */
@@ -626,8 +526,12 @@ async function findBatchJobGate(job: Job): Promise<boolean> {
 	const creatorDownload = await checkCreatorDownload(track, job.soundcloudUrl);
 	const gateUrl = creatorDownload.available
 		? job.soundcloudUrl
-		: ((await extractAndResolveGateUrl(track))?.url ??
-			(job.streamFallback ? job.soundcloudUrl : null));
+		: ((
+				await extractAndResolveGateUrl(track).catch((error) => {
+					if (job.streamFallback) return null;
+					throw error;
+				})
+			)?.url ?? (job.streamFallback ? job.soundcloudUrl : null));
 	if (jobStore.isCancelled(job.id)) return false;
 	if (!gateUrl) {
 		jobStore.updateProgress(job.id, 'waiting_gate', 'No gate link found', 10);
@@ -651,11 +555,7 @@ async function pickBandcampTrack(
 	error: BandcampAlbumMatchError,
 	browserless: boolean,
 ): Promise<string> {
-	const throwIfCancelled = () => {
-		if (jobStore.isCancelled(jobId)) throw new Error('Download cancelled');
-	};
-	throwIfCancelled();
-	jobStore.update(jobId, { bandcampAlbumTracks: error.tracks, error: null });
+	throwIfCancelled(jobId);
 	jobStore.updateProgress(
 		jobId,
 		'waiting_bandcamp_track',
@@ -666,9 +566,8 @@ async function pickBandcampTrack(
 		{ browserless, bandcampAlbumTracks: error.tracks },
 	);
 	const selectedUrl = await jobStore.waitForBandcampTrackSelection(jobId);
-	throwIfCancelled();
+	throwIfCancelled(jobId);
 	if (!selectedUrl) throw new Error('Download cancelled');
-	jobStore.update(jobId, { bandcampAlbumTracks: null });
 	jobStore.updateProgress(
 		jobId,
 		'handling_gates',
@@ -687,11 +586,6 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		jobStore.update(jobId, { browserMode: 'headless' });
 	}
 
-	const throwIfCancelled = () => {
-		if (jobStore.isCancelled(jobId)) {
-			throw new Error('Download cancelled');
-		}
-	};
 	/** Set once a browser gate is about to run, until its follows are recorded. */
 	let gateBaseline: AccountFollowings | null | undefined;
 	const finishGateAttempt = async () => {
@@ -702,7 +596,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 	};
 
 	try {
-		throwIfCancelled();
+		throwIfCancelled(jobId);
 		jobStore.updateProgress(
 			jobId,
 			'handling_gates',
@@ -713,18 +607,15 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		// attempt and its retry are never taken for the gate's.
 		const baseline = readFollowings();
 		const resolved = await resolveGateUrlOrFollow(job.gateUrl);
-		throwIfCancelled();
-		if (!resolved) {
-			jobStore.setError(jobId, 'Unsupported gate URL');
-			return;
-		}
+		throwIfCancelled(jobId);
+		if (!resolved) throw new Error('Unsupported gate URL');
 		if (resolved.url !== job.gateUrl) {
 			jobStore.update(jobId, { gateUrl: resolved.url });
 		}
 		// Read before a gate follows anyone; it ran while the link resolved.
 		if (isUnlockGate(resolved.provider)) {
 			gateBaseline = await baseline;
-			throwIfCancelled();
+			throwIfCancelled(jobId);
 			jobStore.update(jobId, {
 				openGate: { accountId: gateBaseline?.accountId ?? null },
 			});
@@ -738,19 +629,12 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			extra?: Partial<Job['progress']>,
 		) => {
 			if (jobStore.isCancelled(jobId)) return;
-			let stagePercent = percent;
-			if (stage === 'downloading') {
-				if (
-					extra?.downloadBytes !== undefined &&
-					extra.totalBytes !== undefined &&
-					extra.totalBytes > 0
-				) {
-					stagePercent = Math.min(
-						100,
-						Math.max(0, (extra.downloadBytes / extra.totalBytes) * 100),
-					);
-				}
-			}
+			const stagePercent =
+				stage === 'downloading' &&
+				extra?.downloadBytes !== undefined &&
+				extra.totalBytes
+					? Math.min(100, (extra.downloadBytes / extra.totalBytes) * 100)
+					: percent;
 			jobStore.updateProgress(jobId, stage, message, stagePercent, extra);
 		};
 
@@ -758,14 +642,9 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		let downloadFilename = await downloadSource(resolved, {
 			details,
 			browserConfig: async () => {
-				throwIfCancelled();
+				throwIfCancelled(jobId);
 				const userDataDir = await prepareJobUserDataDir(jobId);
-				jobProfileDirs.set(jobId, userDataDir);
-				if (jobStore.isCancelled(jobId)) {
-					jobProfileDirs.delete(jobId);
-					await rm(userDataDir, { recursive: true, force: true });
-					throw new Error('Download cancelled');
-				}
+				throwIfCancelled(jobId);
 				return { ...details, browserMode: job.browserMode, userDataDir };
 			},
 			matchTitle: job.track?.title,
@@ -774,7 +653,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 				: (error, browserless) => pickBandcampTrack(jobId, error, browserless),
 			onProgress: emitProgress,
 			onDownloader: (downloader) => activeDownloaders.set(jobId, downloader),
-			throwIfCancelled,
+			throwIfCancelled: () => throwIfCancelled(jobId),
 		});
 
 		// Before the job reports how the gate ended: once it does, the user may
@@ -786,8 +665,7 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		}
 
 		if (!downloadFilename) {
-			jobStore.setError(jobId, 'Download failed - no file received');
-			return;
+			throw new Error('Download failed - no file received');
 		}
 
 		// A new attempt must not use the output of an earlier one.
@@ -797,29 +675,18 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			libraryFilename: null,
 			tagsSubmitted: false,
 		});
-		const downloadedPath = join('./downloads', downloadFilename);
-		const signature = new Uint8Array(
-			await Bun.file(downloadedPath).slice(0, 4).arrayBuffer(),
+		jobStore.updateProgress(
+			jobId,
+			'processing_audio',
+			'Preparing the audio file...',
+			85,
 		);
-		if (hasZipSignature(signature)) {
-			jobStore.updateProgress(
-				jobId,
-				'processing_audio',
-				'Extracting audio from ZIP...',
-				85,
-			);
-		}
-		downloadFilename = await resolveDownloadedAudio(downloadFilename);
+		downloadFilename = await resolveDownloadedAudio(
+			downloadFilename,
+			job.track?.title,
+		);
 		jobStore.update(jobId, { downloadFilename });
-		throwIfCancelled();
-		// The Web UI needs it to preview the output name and warn about FLAC.
-		if (job.outputFormat !== 'original') {
-			const sourceIsLossless = await audioProcessor.isLosslessAudio(
-				join('./downloads', downloadFilename),
-			);
-			jobStore.update(jobId, { sourceIsLossless });
-		}
-
+		throwIfCancelled(jobId);
 		if (job.outputFormat === 'original') {
 			jobStore.update(jobId, { outputFilename: downloadFilename });
 			if (job.destination) {
@@ -830,26 +697,20 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 			return;
 		}
 
-		if (isMp3Format(downloadFilename)) {
-			const downloadedPath = join('./downloads', downloadFilename);
-			const existingMetadata =
-				await audioProcessor.readMp3Metadata(downloadedPath);
-			const existingArtwork =
-				await audioProcessor.extractCoverArt(downloadedPath);
-			jobStore.update(jobId, {
-				existingMetadata: existingMetadata ?? {},
-				existingArtworkBuffer: existingArtwork?.buffer ?? null,
-				existingArtworkFileName: existingArtwork?.fileName ?? null,
-			});
-		} else {
-			jobStore.update(jobId, {
-				existingMetadata: null,
-				existingArtworkBuffer: null,
-				existingArtworkFileName: null,
-			});
-		}
+		const downloadedPath = join('./downloads', downloadFilename);
+		const isMp3 = isMp3Format(downloadFilename);
+		jobStore.update(jobId, {
+			// The Web UI needs it to preview the output name and warn about FLAC.
+			sourceIsLossless: await audioProcessor.isLosslessAudio(downloadedPath),
+			existingMetadata: isMp3
+				? ((await audioProcessor.readMp3Metadata(downloadedPath)) ?? {})
+				: null,
+			existingArtwork: isMp3
+				? await audioProcessor.extractCoverArt(downloadedPath)
+				: null,
+		});
 
-		throwIfCancelled();
+		throwIfCancelled(jobId);
 
 		jobStore.updateProgress(
 			jobId,
@@ -861,16 +722,11 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		const artworkFetchUrl = job.track?.artworkUrl || job.track?.user.avatarUrl;
 		if (artworkFetchUrl) {
 			try {
-				const artwork =
-					await getSoundcloudClient().fetchArtwork(artworkFetchUrl);
 				jobStore.update(jobId, {
-					artworkBuffer: artwork.buffer,
-					artworkFileName: artwork.fileName,
+					artwork: await getSoundcloudClient().fetchArtwork(artworkFetchUrl),
 				});
 			} catch (error) {
-				console.warn(
-					`Failed to fetch artwork: ${error instanceof Error ? error.message : String(error)}`,
-				);
+				console.warn(`Failed to fetch artwork: ${errorMessage(error)}`);
 			}
 		}
 
@@ -899,11 +755,8 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 		}
 		// The next start runs it again.
 		if (kept && shuttingDown) return;
-		const message =
-			error instanceof Error ? error.message : 'Unknown error occurred';
-		jobStore.setError(jobId, message);
+		failJob(jobId, error);
 	} finally {
-		await finishGateAttempt();
 		await closeJobDownloader(jobId);
 		if (jobStore.isCancelled(jobId)) {
 			await cleanupCancelledJobDownloads(jobId);
@@ -913,25 +766,12 @@ async function runDownloadProcess(jobId: string): Promise<void> {
 
 // Finished jobs hold artwork buffers; free them after a day of inactivity.
 const JOB_RETENTION_MS = 24 * 60 * 60 * 1000;
-setInterval(
-	() => {
-		jobStore.cleanup(JOB_RETENTION_MS);
-		for (const jobId of gateFollowsOfJob.keys()) {
-			if (!jobStore.get(jobId)) gateFollowsOfJob.delete(jobId);
-		}
-	},
-	60 * 60 * 1000,
-).unref();
+setInterval(() => jobStore.cleanup(JOB_RETENTION_MS), 60 * 60 * 1000).unref();
 
 /** A finished job as History lists it; lookups that never found a track are left out. */
 function historyEntry(job: Job): HistoryEntry | null {
 	const stage = job.progress.stage;
-	if (
-		!job.track ||
-		(stage !== 'ready' && stage !== 'error' && stage !== 'cancelled')
-	) {
-		return null;
-	}
+	if (!job.track || !isFinishedStage(stage)) return null;
 	return {
 		id: job.id,
 		soundcloudUrl: job.soundcloudUrl,
@@ -945,7 +785,7 @@ function historyEntry(job: Job): HistoryEntry | null {
 }
 
 jobStore.onFinish((job) => {
-	if (!historyEnabledFromEnv()) return;
+	if (!envFlag(process.env.SC_GATE_DL_KEEP_HISTORY, true)) return;
 	const entry = historyEntry(job);
 	if (!entry) return;
 	downloadHistory.add(entry).catch((error) => {
@@ -953,64 +793,27 @@ jobStore.onFinish((job) => {
 	});
 });
 
-/** Settings and sign-ins answer the Web UI and scripts, not SoundCloud's pages. */
-function webUiOnly<R extends Request>(
-	handler: (req: R) => Response | Promise<Response>,
-): (req: R) => Response | Promise<Response> {
-	return (req) =>
-		isSoundcloudPageRequest(req)
-			? jsonResponse({ error: 'Origin not allowed' }, { status: 403 })
-			: handler(req);
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
-const requestAls = new AsyncLocalStorage<Request>();
-
-function corsHeaders(): Record<string, string> {
-	const req = requestAls.getStore();
-	const origin = req?.headers.get('Origin');
-	const headers: Record<string, string> = {
+function corsHeaders(req: Request): Record<string, string> {
+	const origin = req.headers.get('Origin');
+	return {
 		'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-		'Access-Control-Allow-Headers':
-			'Content-Type, Authorization, Access-Control-Request-Private-Network',
-		// Chrome Private Network Access: allow soundcloud.com → localhost:3000 (userscript)
-		'Access-Control-Allow-Private-Network': 'true',
+		'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 		Vary: 'Origin',
+		...(origin &&
+			isAllowedCorsOrigin(req.url, origin) && {
+				'Access-Control-Allow-Origin': origin,
+			}),
 	};
-	if (origin && req && isAllowedCorsOrigin(req.url, origin)) {
-		headers['Access-Control-Allow-Origin'] = origin;
-	}
-	return headers;
 }
 
-function jsonResponse(data: unknown, options?: { status?: number }): Response {
-	return Response.json(data, {
-		status: options?.status || 200,
-		headers: corsHeaders(),
-	});
+function jsonResponse(data: unknown, options?: { status: number }): Response {
+	return Response.json(data, options);
 }
 
-function fileResponse(
-	body: BodyInit | null,
-	headers: Record<string, string>,
-): Response {
-	return new Response(body, {
-		headers: { ...corsHeaders(), ...headers },
-	});
-}
-
-function sseResponse(stream: ReadableStream): Response {
-	return new Response(stream, {
-		headers: {
-			...corsHeaders(),
-			'Content-Type': 'text/event-stream',
-			'Cache-Control': 'no-cache',
-			Connection: 'keep-alive',
-		},
-	});
+/** Logs why [what] failed and tells the client. */
+function errorResponse(what: string, error: unknown, status = 502): Response {
+	console.error(`${what}:`, error);
+	return jsonResponse({ error: `${what}: ${errorMessage(error)}` }, { status });
 }
 
 /** Parse a JSON object body, or return a 400 response. */
@@ -1033,58 +836,73 @@ async function readJsonObject(
 
 type RouteHandler = (req: Request) => Response | Promise<Response>;
 
-function wrapRouteHandler(handler: RouteHandler): RouteHandler {
+async function answer(req: Request, handler: RouteHandler): Promise<Response> {
 	const stopping = () =>
 		jsonResponse(
 			{ error: 'The server is stopping. Try again in a moment.' },
 			{ status: 503 },
 		);
-	return (req) =>
-		requestAls.run(req, async () => {
-			if (shuttingDown) return stopping();
-			if (!isAllowedHost(req.url)) {
-				const { protocol, hostname } = new URL(req.url);
-				return jsonResponse(
-					{
-						error: `The server does not answer to ${hostname}. If this is your own name for it, add ${protocol}//${hostname} to SC_GATE_DL_ALLOWED_ORIGINS on the server and restart it.`,
-					},
-					{ status: 403 },
-				);
-			}
-			if (isForbiddenCrossOriginRequest(req)) {
-				return jsonResponse({ error: 'Origin not allowed' }, { status: 403 });
-			}
-			const response = await handler(req);
-			if (SAFE_METHODS.has(req.method)) return response;
-			// The last save may have been before what this request changed.
-			if (shuttingDown) return stopping();
-			// Whoever hears that it worked can rely on it, even after a crash.
-			queueFile.saveNow();
-			return response;
-		});
+	if (shuttingDown) return stopping();
+	if (!isAllowedHost(req.url)) {
+		const { protocol, hostname } = new URL(req.url);
+		return jsonResponse(
+			{
+				error: `The server does not answer to ${hostname}. If this is your own name for it, add ${protocol}//${hostname} to SC_GATE_DL_ALLOWED_ORIGINS on the server and restart it.`,
+			},
+			{ status: 403 },
+		);
+	}
+	if (
+		isForbiddenCrossOriginRequest(req) ||
+		isForbiddenSoundcloudPageRequest(req)
+	) {
+		return jsonResponse({ error: 'Origin not allowed' }, { status: 403 });
+	}
+	let response: Response;
+	try {
+		response = await handler(req);
+	} catch (error) {
+		console.error(`${req.method} ${new URL(req.url).pathname} failed:`, error);
+		response = jsonResponse({ error: errorMessage(error) }, { status: 500 });
+	}
+	if (SAFE_METHODS.has(req.method)) return response;
+	// The last save may have been before what this request changed.
+	if (shuttingDown) return stopping();
+	// Whoever hears that it worked can rely on it, even after a crash.
+	queueFile.saveNow();
+	return response;
+}
+
+function wrapRouteHandler(handler: RouteHandler): RouteHandler {
+	return async (req) => {
+		const response = await answer(req, handler);
+		for (const [name, value] of Object.entries(corsHeaders(req))) {
+			response.headers.set(name, value);
+		}
+		return response;
+	};
 }
 
 function wrapRoutes<Path extends string>(
 	routes: Bun.Serve.Routes<undefined, Path>,
 ): Bun.Serve.Routes<undefined, Path> {
-	const wrapped: Record<string, unknown> = {};
-	for (const [path, handler] of Object.entries(routes)) {
-		if (typeof handler === 'function') {
-			wrapped[path] = wrapRouteHandler(handler as RouteHandler);
-		} else if (handler && typeof handler === 'object') {
-			const methodHandlers: Record<string, unknown> = {};
-			for (const [method, fn] of Object.entries(
-				handler as Record<string, unknown>,
-			)) {
-				methodHandlers[method] =
-					typeof fn === 'function' ? wrapRouteHandler(fn as RouteHandler) : fn;
-			}
-			wrapped[path] = methodHandlers;
-		} else {
-			wrapped[path] = handler;
-		}
-	}
-	return wrapped as Bun.Serve.Routes<undefined, Path>;
+	const wrapped = Object.entries(
+		routes as unknown as Record<
+			string,
+			RouteHandler | Record<string, RouteHandler>
+		>,
+	).map(([path, route]) => [
+		path,
+		typeof route === 'function'
+			? wrapRouteHandler(route)
+			: Object.fromEntries(
+					Object.entries(route).map(([method, handler]) => [
+						method,
+						wrapRouteHandler(handler),
+					]),
+				),
+	]);
+	return Object.fromEntries(wrapped);
 }
 
 async function streamTrack(req: Request): Promise<Response> {
@@ -1098,16 +916,12 @@ async function streamTrack(req: Request): Promise<Response> {
 	// A paused player reads nothing for longer than idleTimeout allows.
 	server.timeout(req, 0);
 	try {
-		const response = await trackStreams.respond(requested, req);
-		for (const [name, value] of Object.entries(corsHeaders())) {
-			response.headers.set(name, value);
-		}
-		return response;
+		return await trackStreams.respond(requested, req);
 	} catch (error) {
-		return jsonResponse(
-			{ error: errorText(error) },
-			{ status: error instanceof TrackStreamError ? error.status : 502 },
-		);
+		if (error instanceof TrackStreamError) {
+			return jsonResponse({ error: error.message }, { status: error.status });
+		}
+		return errorResponse('Could not play the track', error);
 	}
 }
 
@@ -1127,8 +941,8 @@ async function cancelJob(job: Job): Promise<boolean> {
 	) {
 		jobStore.cancel(job.id);
 		await closeJobDownloader(job.id);
+		await jobQueue.waitForCompletion(job.id);
 		await cleanupCancelledJobDownloads(job.id, false);
-		jobQueue.releaseActive(job.id);
 		return true;
 	}
 
@@ -1138,7 +952,7 @@ async function cancelJob(job: Job): Promise<boolean> {
 		// completes. JobQueue advances automatically when this resolves.
 		await closeJobDownloader(job.id);
 		await jobQueue.waitForCompletion(job.id);
-		jobStore.cancel(job.id, 'Download cancelled');
+		jobStore.cancel(job.id);
 	})();
 	const teardownCompleted = await Promise.race([
 		teardown.then(() => true),
@@ -1152,71 +966,40 @@ async function cancelJob(job: Job): Promise<boolean> {
 	return teardownCompleted;
 }
 
-async function setJobGateUrl(
-	req: Request & { params: { id: string } },
-): Promise<Response> {
-	try {
-		const jobId = req.params.id;
-		const job = jobStore.get(jobId);
+type JobRequest = Request & { params: { id: string } };
 
-		if (!job) {
-			return jsonResponse({ error: 'Job not found' }, { status: 404 });
-		}
+/** Answers 404 when there is no job with the route's id. */
+function withJob(
+	handler: (job: Job, req: JobRequest) => Response | Promise<Response>,
+): (req: JobRequest) => Response | Promise<Response> {
+	return (req) => {
+		const job = jobStore.get(req.params.id);
+		return job
+			? handler(job, req)
+			: jsonResponse({ error: 'Job not found' }, { status: 404 });
+	};
+}
 
-		const body = await readJsonObject(req);
-		if (body instanceof Response) return body;
-		const requestedGateUrl = body.gateUrl ?? body.hypedditUrl;
-
-		if (!requestedGateUrl || typeof requestedGateUrl !== 'string') {
-			return jsonResponse(
-				{ error: 'Gate URL (gateUrl) is required' },
-				{ status: 400 },
-			);
-		}
-
-		const validation = validateGateUrl(requestedGateUrl);
-		if (validation !== true) {
-			return jsonResponse({ error: validation }, { status: 400 });
-		}
-
-		const resolved = await resolveGateUrlOrFollow(requestedGateUrl);
-		if (!resolved) {
-			return jsonResponse(
-				{ error: 'Could not extract a supported URL' },
-				{ status: 400 },
-			);
-		}
-
-		jobStore.update(jobId, { gateUrl: resolved.url });
-
-		return jsonResponse({
-			success: true,
-			gateUrl: resolved.url,
-			hypedditUrl: resolved.url,
-		});
-	} catch (error) {
-		return jsonResponse(
-			{
-				error: error instanceof Error ? error.message : 'Unknown error',
-			},
-			{ status: 500 },
-		);
-	}
+function artworkResponse(artwork: Artwork | null, missing: string): Response {
+	if (!artwork) return jsonResponse({ error: missing }, { status: 404 });
+	const { buffer, fileName } = artwork;
+	return new Response(buffer, {
+		headers: {
+			'Content-Type': fileName.endsWith('.png') ? 'image/png' : 'image/jpeg',
+			'Content-Disposition': `inline; filename="${fileName}"`,
+		},
+	});
 }
 
 /** Puts the jobs of the last run back and starts the unfinished ones again. */
 async function restoreQueue(): Promise<void> {
-	const { jobs, unfinished, interrupted, leftovers, follows } =
-		queueFile.load();
+	const { jobs, unfinished, interrupted, leftovers } = queueFile.load();
 	for (const saved of jobs) {
 		const job = jobStore.restore(saved);
 		for (const field of ['downloadFilename', 'outputFilename'] as const) {
 			// Someone may have tidied up the folder.
 			if ((await downloadedFileSize(job[field])) === null) job[field] = null;
 		}
-	}
-	for (const [jobId, gateFollows] of follows) {
-		gateFollowsOfJob.set(jobId, gateFollows);
 	}
 	await cleanupCancelledDownloadArtifacts({
 		filenames: leftovers,
@@ -1239,13 +1022,15 @@ async function restoreQueue(): Promise<void> {
 	}
 }
 
-const queueFile = new QueueFile(
-	() => jobStore.list(),
-	(jobId) => gateFollowsOfJob.get(jobId),
-);
+const queueFile = new QueueFile(() => jobStore.list());
 jobStore.onChange = () => queueFile.saveSoon();
 // A crash must not repeat a download that is already in the library.
 jobStore.onFinish(() => queueFile.saveNow());
+await removeStaleTemporaryFiles('./downloads');
+if (LIBRARY_DIR) await removeStaleTemporaryFiles(LIBRARY_DIR);
+const signInWarning = () =>
+	firefoxDisabled() || findFirefox() ? null : FIREFOX_MISSING_WARNING;
+
 // Before the first request, so clients find their jobs again.
 await restoreQueue();
 
@@ -1254,30 +1039,21 @@ const server = Bun.serve({
 	// Increase idle timeout for long-running operations (browser automation, downloads)
 	idleTimeout: 255, // ~4 minutes (max allowed)
 	routes: wrapRoutes({
-		// CORS preflight handler for all routes
 		'/*': {
-			OPTIONS: () =>
-				new Response(null, {
-					status: 204,
-					headers: corsHeaders(),
-				}),
+			OPTIONS: () => new Response(null, { status: 204 }),
 		},
-		'/': () =>
-			new Response('sc-gate-dl API is running!', {
-				headers: corsHeaders(),
-			}),
+		'/': () => new Response('sc-gate-dl API is running!'),
 		'/api/capabilities': () =>
 			jsonResponse({
 				browserModes: availableBrowserModes,
-				browserViewUrl: BROWSER_VIEW_URL ?? null,
+				browserViewUrl: BROWSER_VIEW_URL,
 				search: true,
 				libraryDestination: LIBRARY_DIR !== null,
 				reviewTags: REVIEW_TAGS,
 				stream: true,
 				feed: managedLogin() !== null,
-				signInWarning:
-					firefoxDisabled() || findFirefox() ? null : FIREFOX_MISSING_WARNING,
-			}),
+				signInWarning: signInWarning(),
+			} satisfies Capabilities),
 		'/api/version': async () => {
 			const version = await serverVersion();
 			return jsonResponse({
@@ -1290,13 +1066,12 @@ const server = Bun.serve({
 
 		/** The .env settings the Web UI edits. Proxy values are never sent. */
 		'/api/settings': {
-			GET: webUiOnly(() =>
+			GET: () =>
 				jsonResponse({
 					fields: SETTING_FIELDS,
 					values: settingsView(process.env),
 				}),
-			),
-			PUT: webUiOnly(async (req) => {
+			PUT: async (req) => {
 				const body = await readJsonObject(req);
 				if (body instanceof Response) return body;
 				const parsed = parseSettingsUpdate(body);
@@ -1306,24 +1081,20 @@ const server = Bun.serve({
 				try {
 					await setEnvValues('.env', parsed.values);
 				} catch (error) {
-					return jsonResponse(
-						{ error: `Could not save .env: ${errorText(error)}` },
-						{ status: 500 },
-					);
+					return errorResponse('Could not save .env', error, 500);
 				}
 				// Gates, proxies and the browser read these when they next run.
 				for (const [key, value] of Object.entries(parsed.values)) {
 					if (value) process.env[key] = value;
 					else delete process.env[key];
 				}
-				// A legacy key must not come back once its new key was cleared.
-				if ('GATE_NAME' in parsed.values) delete process.env.HYPEDDIT_NAME;
-				if ('GATE_EMAIL' in parsed.values) delete process.env.HYPEDDIT_EMAIL;
 				if ('SC_GATE_DL_BITRATE' in parsed.values) {
-					audioProcessor.setBitrate(outputBitrateFromEnv());
+					audioProcessor.setBitrate(
+						outputBitrateFromEnv(process.env.SC_GATE_DL_BITRATE),
+					);
 				}
 				return jsonResponse({ values: settingsView(process.env) });
-			}),
+			},
 		},
 
 		'/api/history': {
@@ -1350,28 +1121,29 @@ const server = Bun.serve({
 						return jsonResponse({ error: NOT_A_PLAYLIST }, { status: 400 });
 					}
 					const playlist = toPlaylistResponse(
-						await getSoundcloudClient().getPlaylist(url),
+						await getSoundcloudClient().getPlaylist(url, { failFast: true }),
 					);
 					return jsonResponse({
 						...playlist,
 						results: await downloadHistory.markDownloaded(playlist.results),
 					});
 				} catch (error) {
-					return jsonResponse(
-						{ error: `Could not load the playlist: ${errorText(error)}` },
-						{ status: 502 },
-					);
+					return errorResponse('Could not load the playlist', error);
 				}
 			},
 		},
 
-		/** Why the server last crashed, once; the Web UI shows it after a restart. */
+		/** Why the server last crashed. The Web UI deletes it once it told the user. */
 		'/api/last-crash': {
-			GET: () => jsonResponse({ crash: takeCrashReport() }),
+			GET: () => jsonResponse({ crash: readCrashReport() }),
+			DELETE: () => {
+				clearCrashReport();
+				return jsonResponse({ success: true });
+			},
 		},
 
 		'/api/logins': {
-			GET: webUiOnly(async () => {
+			GET: async () => {
 				// While a sign-in is open the Web UI polls; keep SoundCloud out of it.
 				if (!signingIn || !loginStates) {
 					const [soundcloud, spotify, feed] = await Promise.all([
@@ -1390,16 +1162,15 @@ const server = Bun.serve({
 					...loginStates,
 					signingIn,
 					last: lastSignIn,
-					warning:
-						firefoxDisabled() || findFirefox() ? null : FIREFOX_MISSING_WARNING,
-				});
-			}),
+					warning: signInWarning(),
+				} satisfies Logins);
+			},
 		},
 
 		'/api/logins/:provider': {
 			// Opens the sign-in in a visible browser and answers at once: it can
 			// outlast a request, so the Web UI polls GET /api/logins.
-			POST: webUiOnly(async (req) => {
+			POST: async (req) => {
 				const provider = req.params.provider;
 				if (
 					provider !== 'soundcloud' &&
@@ -1408,7 +1179,7 @@ const server = Bun.serve({
 				) {
 					return jsonResponse({ error: 'Unknown account' }, { status: 404 });
 				}
-				if (signingIn || loginsInitializing) {
+				if (signingIn) {
 					return jsonResponse(
 						{
 							error:
@@ -1421,10 +1192,8 @@ const server = Bun.serve({
 				lastSignIn = null;
 				let failure: string | null = null;
 				void runGuidedLogin([provider], {
-					log: (line) => {
-						console.log(line);
-						const failed = /^\w+ login failed: (.*)$/.exec(line);
-						if (failed) failure = failed[1] ?? null;
+					onFailure: (message) => {
+						failure = message;
 					},
 				})
 					.then((done) => {
@@ -1442,16 +1211,16 @@ const server = Bun.serve({
 						};
 					})
 					.catch((error) => {
-						lastSignIn = { provider, ok: false, message: errorText(error) };
+						lastSignIn = { provider, ok: false, message: errorMessage(error) };
 					})
 					.finally(() => {
 						signingIn = null;
 						loginStates = null;
 					});
 				return jsonResponse({ started: true }, { status: 202 });
-			}),
+			},
 			// Only the user's own account; gates cannot run without the others.
-			DELETE: webUiOnly(async (req) => {
+			DELETE: async (req) => {
 				if (req.params.provider !== 'feed') {
 					return jsonResponse({ error: 'Unknown account' }, { status: 404 });
 				}
@@ -1465,12 +1234,12 @@ const server = Bun.serve({
 				trackStreams.forget();
 				loginStates = null;
 				return jsonResponse({ success: true });
-			}),
+			},
 		},
 
 		/** The feed of the user's own account. */
 		'/api/feed': {
-			GET: webUiOnly(async (req) => {
+			GET: async (req) => {
 				const query = parseFeedQuery(new URL(req.url).searchParams);
 				if (typeof query === 'string') {
 					return jsonResponse({ error: query }, { status: 400 });
@@ -1489,12 +1258,13 @@ const server = Bun.serve({
 						results: await downloadHistory.markDownloaded(feed.results),
 					});
 				} catch (error) {
-					return jsonResponse(
-						{ error: `Could not load the feed: ${errorText(error)}` },
-						{ status: error instanceof FeedSignInError ? 401 : 502 },
+					return errorResponse(
+						'Could not load the feed',
+						error,
+						error instanceof FeedSignInError ? 401 : 502,
 					);
 				}
-			}),
+			},
 		},
 
 		/** A track's audio as one MP4 file that players can seek in. */
@@ -1516,12 +1286,7 @@ const server = Bun.serve({
 						results: await downloadHistory.markDownloaded(search.results),
 					});
 				} catch (error) {
-					return jsonResponse(
-						{
-							error: `SoundCloud search failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
-						},
-						{ status: 502 },
-					);
+					return errorResponse('SoundCloud search failed', error);
 				}
 			},
 		},
@@ -1548,17 +1313,14 @@ const server = Bun.serve({
 							{ status: 502 },
 						);
 					}
-					return fileResponse(response.body, {
-						'Content-Type': contentType,
-						'Cache-Control': 'public, max-age=86400',
+					return new Response(response.body, {
+						headers: {
+							'Content-Type': contentType,
+							'Cache-Control': 'public, max-age=86400',
+						},
 					});
 				} catch (error) {
-					return jsonResponse(
-						{
-							error: `Artwork request failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
-						},
-						{ status: 502 },
-					);
+					return errorResponse('Artwork request failed', error);
 				}
 			},
 		},
@@ -1567,87 +1329,22 @@ const server = Bun.serve({
 			POST: async (req) => {
 				// A big account takes longer than idleTimeout to clean up.
 				server.timeout(req, 0);
-				try {
-					const result = await getSoundcloudClient().cleanup();
-					if (!result) {
-						return jsonResponse({
-							success: false,
-							message: 'Cleanup cancelled',
-						});
-					}
-					return jsonResponse({ success: true, ...result });
-				} catch (error) {
-					return jsonResponse(
-						{
-							error: error instanceof Error ? error.message : 'Unknown error',
-						},
-						{ status: 500 },
-					);
-				}
+				const result = await getSoundcloudClient().cleanup();
+				return jsonResponse({ success: true, ...result });
 			},
-		},
-
-		'/api/logins/initialize': {
-			POST: webUiOnly(async () => {
-				// A second browser on the same profile cannot start while the
-				// first sign-in still runs.
-				if (loginsInitializing || signingIn) {
-					return jsonResponse(
-						{
-							error:
-								'Finish the sign-in that is already open in the remote browser view.',
-						},
-						{ status: 409 },
-					);
-				}
-				loginsInitializing = true;
-				let loginDownloader: HypedditDownloader | null = null;
-				try {
-					// Firefox first, so its window is the only one waiting for the user.
-					const signInCookies = (await soundcloudSessionFromFirefox()) ?? [];
-					loginDownloader = new HypedditDownloader({
-						...gateDetails(),
-						browserMode: 'headed',
-					});
-
-					await loginDownloader.initialize();
-					await loginDownloader.prepareLogins(signInCookies);
-					await loginDownloader.close();
-					loginDownloader = null;
-
-					return jsonResponse({ success: true });
-				} catch (error) {
-					if (loginDownloader) {
-						await loginDownloader.close();
-						loginDownloader = null;
-					}
-					return jsonResponse(
-						{
-							error: error instanceof Error ? error.message : 'Unknown error',
-						},
-						{ status: 500 },
-					);
-				} finally {
-					loginsInitializing = false;
-				}
-			}),
 		},
 
 		/** What the server downloads now and next, and what became of its batches. */
 		'/api/jobs': {
-			GET: webUiOnly(() =>
+			GET: () =>
 				jsonResponse({
-					jobs: jobStore
-						.list()
-						.filter(isListedInQueue)
-						.map((job) => toQueueItem(job, gateFollowsOfJob.has(job.id))),
+					jobs: jobStore.list().filter(isListedInQueue).map(toQueueItem),
 				}),
-			),
 		},
 
 		/** Queues tracks of a playlist that download without the Web UI open. */
 		'/api/batch': {
-			POST: webUiOnly(async (req) => {
+			POST: async (req) => {
 				const body = await readJsonObject(req);
 				if (body instanceof Response) return body;
 				const batch = parseBatchRequest(
@@ -1673,7 +1370,7 @@ const server = Bun.serve({
 						return jsonResponse({ error: NOT_A_PLAYLIST }, { status: 400 });
 					}
 					const playlist = playlistTracks(
-						await getSoundcloudClient().getPlaylist(url),
+						await getSoundcloudClient().getPlaylist(url, { failFast: true }),
 					);
 					const tracks = playlist.tracks.filter(
 						(track) => batch.trackIds?.has(track.id) ?? true,
@@ -1703,14 +1400,11 @@ const server = Bun.serve({
 					});
 					return jsonResponse({ success: true, jobIds });
 				} catch (error) {
-					return jsonResponse(
-						{ error: `Could not load the playlist: ${errorText(error)}` },
-						{ status: 502 },
-					);
+					return errorResponse('Could not load the playlist', error);
 				}
-			}),
+			},
 			/** Takes finished batch jobs off the list, or only `id`. Files stay. */
-			DELETE: webUiOnly((req) => {
+			DELETE: (req) => {
 				const id = new URL(req.url).searchParams.get('id');
 				const jobs = jobStore
 					.list()
@@ -1718,12 +1412,12 @@ const server = Bun.serve({
 					.filter((job) => !id || job.id === id);
 				for (const job of jobs) jobStore.delete(job.id);
 				return jsonResponse({ success: true, removed: jobs.length });
-			}),
+			},
 		},
 
 		/** Stops every batch job that waits or runs. */
 		'/api/batch/cancel': {
-			POST: webUiOnly(async () => {
+			POST: async () => {
 				const jobs = jobStore
 					.list()
 					.filter((job) => job.batch && !isIdleJob(job))
@@ -1735,533 +1429,354 @@ const server = Bun.serve({
 					);
 				for (const job of jobs) await cancelJob(job);
 				return jsonResponse({ success: true });
-			}),
+			},
 		},
 
 		'/api/job': {
 			POST: async (req) => {
-				try {
-					const body = await readJsonObject(req);
-					if (body instanceof Response) return body;
-					const {
-						soundcloudUrl: requestedSoundcloudUrl,
-						skipAutomaticGateFetch: requestedSkipAutomaticGateFetch,
-						skipAutomaticHypedditFetch,
-						outputFormat,
-						destination,
-						browserMode,
-						reviewTags,
-					} = body as {
-						soundcloudUrl?: string;
-						skipAutomaticGateFetch?: boolean;
-						skipAutomaticHypedditFetch?: boolean;
-						outputFormat?: OutputFormat;
-						destination?: unknown;
-						browserMode?: unknown;
-						reviewTags?: unknown;
-					};
-					const skipAutomaticGateFetch =
-						requestedSkipAutomaticGateFetch ?? skipAutomaticHypedditFetch;
+				const body = await readJsonObject(req);
+				if (body instanceof Response) return body;
+				const {
+					soundcloudUrl: requestedSoundcloudUrl,
+					skipAutomaticGateFetch,
+				} = body;
 
-					if (
-						!requestedSoundcloudUrl ||
-						typeof requestedSoundcloudUrl !== 'string'
-					) {
-						return jsonResponse(
-							{ error: 'soundcloudUrl is required' },
-							{ status: 400 },
-						);
-					}
-
-					const validation = validateSoundcloudUrl(requestedSoundcloudUrl);
-					if (validation !== true) {
-						return jsonResponse({ error: validation }, { status: 400 });
-					}
-
-					if (outputFormat !== undefined && !isOutputFormat(outputFormat)) {
-						return jsonResponse(
-							{
-								error: `outputFormat must be one of ${OUTPUT_FORMATS.map((format) => `"${format}"`).join(', ')}`,
-							},
-							{ status: 400 },
-						);
-					}
-
-					if (destination !== undefined && !isJobDestination(destination)) {
-						return jsonResponse(
-							{ error: 'destination must be "library" or "client"' },
-							{ status: 400 },
-						);
-					}
-					if (destination === 'library' && !LIBRARY_DIR) {
-						return jsonResponse(
-							{
-								error:
-									'Set SC_GATE_DL_LIBRARY_DIR on the server to save downloads into its music folder',
-							},
-							{ status: 400 },
-						);
-					}
-					const options = parseUnattendedJobOptions(
-						{ browserMode, reviewTags },
-						destination ?? null,
-						availableBrowserModes,
-					);
-					if (typeof options === 'string') {
-						return jsonResponse({ error: options }, { status: 400 });
-					}
-
-					// Before creating a job, which could otherwise be started or cleaned
-					// up later with an account it never used.
-					if (!soundcloudClient) {
-						return jsonResponse({ error: NOT_SIGNED_IN }, { status: 400 });
-					}
-
-					let soundcloudUrl: string;
-					try {
-						soundcloudUrl = await resolveSoundcloudUrl(requestedSoundcloudUrl);
-					} catch (error) {
-						return jsonResponse(
-							{
-								error:
-									error instanceof Error
-										? error.message
-										: 'Could not resolve the SoundCloud link',
-							},
-							{ status: 400 },
-						);
-					}
-					// The Web UI lists the tracks of a playlist for the user to pick.
-					if (isSoundcloudPlaylistUrl(soundcloudUrl)) {
-						return jsonResponse(
-							{
-								error:
-									'This is a playlist. Pick a track from it, or send a track link.',
-								playlistUrl: soundcloudUrl,
-							},
-							{ status: 400 },
-						);
-					}
-
-					const job = jobStore.create(
-						soundcloudUrl,
-						outputFormat ?? 'mp3-320',
-						destination ?? null,
-					);
-					jobStore.update(job.id, {
-						reviewTags: options.reviewTags,
-						...(options.browserMode && { browserMode: options.browserMode }),
-					});
-					jobStore.updateProgress(
-						job.id,
-						'fetching_track',
-						'Fetching SoundCloud track...',
-						5,
-					);
-
-					let track: SoundcloudTrack;
-					try {
-						track = await getSoundcloudClient().getTrack(soundcloudUrl);
-					} catch (error) {
-						jobStore.setError(
-							job.id,
-							`Failed to fetch track: ${error instanceof Error ? error.message : 'Unknown error'}`,
-						);
-						return jsonResponse(
-							{
-								jobId: job.id,
-								error: job.error,
-							},
-							{ status: 400 },
-						);
-					}
-
-					const {
-						available: soundcloudDownloadEnabled,
-						warning: soundcloudDownloadWarning,
-					} = await checkCreatorDownload(track, soundcloudUrl);
-					const gateUrl = soundcloudDownloadEnabled
-						? { url: soundcloudUrl, provider: 'soundcloud' as const }
-						: skipAutomaticGateFetch
-							? null
-							: await extractAndResolveGateUrl(track);
-					const defaultMetadata = getDefaultMetadata(track);
-
-					const updatedJob = jobStore.update(job.id, {
-						track: serializeTrack(track),
-						gateUrl: gateUrl?.url ?? null,
-						defaultMetadata,
-						progress: {
-							stage: gateUrl ? 'pending' : 'waiting_gate',
-							message: gateUrl
-								? soundcloudDownloadEnabled
-									? 'Creator-enabled SoundCloud download ready'
-									: 'Ready to start download'
-								: skipAutomaticGateFetch
-									? 'Automatic gate lookup skipped - manual input required'
-									: 'Gate URL not found - manual input required',
-							percent: 10,
-						},
-					});
-
-					if (!updatedJob) {
-						return jsonResponse(
-							{ error: 'Job not found after update' },
-							{ status: 500 },
-						);
-					}
-
-					// Unattended jobs start as soon as their source is known.
-					const started = Boolean(updatedJob.destination && gateUrl);
-					if (started) {
-						jobQueue.enqueue(job.id, () => runJob(job.id));
-					}
-
-					return jsonResponse({
-						jobId: job.id,
-						track: updatedJob.track,
-						gateUrl: updatedJob.gateUrl,
-						hypedditUrl: updatedJob.gateUrl,
-						defaultMetadata: updatedJob.defaultMetadata,
-						outputFormat: updatedJob.outputFormat,
-						destination: updatedJob.destination,
-						soundcloudDownloadWarning,
-						needsGateUrl: !gateUrl,
-						needsHypedditUrl: !gateUrl,
-						started,
-					});
-				} catch (error) {
+				if (
+					!requestedSoundcloudUrl ||
+					typeof requestedSoundcloudUrl !== 'string'
+				) {
 					return jsonResponse(
-						{
-							error: error instanceof Error ? error.message : 'Unknown error',
-						},
-						{ status: 500 },
+						{ error: 'soundcloudUrl is required' },
+						{ status: 400 },
 					);
 				}
+
+				const validation = validateSoundcloudUrl(requestedSoundcloudUrl);
+				if (validation !== true) {
+					return jsonResponse({ error: validation }, { status: 400 });
+				}
+
+				const options = parseJobOptions(
+					body,
+					availableBrowserModes,
+					LIBRARY_DIR !== null,
+				);
+				if (typeof options === 'string') {
+					return jsonResponse({ error: options }, { status: 400 });
+				}
+
+				// Before creating a job, which could otherwise be started or cleaned
+				// up later with an account it never used.
+				if (!soundcloudClient) {
+					return jsonResponse({ error: NOT_SIGNED_IN }, { status: 400 });
+				}
+
+				let soundcloudUrl: string;
+				try {
+					soundcloudUrl = await resolveSoundcloudUrl(requestedSoundcloudUrl);
+				} catch (error) {
+					return jsonResponse({ error: errorMessage(error) }, { status: 400 });
+				}
+				// The Web UI lists the tracks of a playlist for the user to pick.
+				if (isSoundcloudPlaylistUrl(soundcloudUrl)) {
+					return jsonResponse(
+						{
+							error:
+								'This is a playlist. Pick a track from it, or send a track link.',
+							playlistUrl: soundcloudUrl,
+						},
+						{ status: 400 },
+					);
+				}
+
+				const job = jobStore.create(
+					soundcloudUrl,
+					options.outputFormat ?? 'mp3-320',
+					options.destination ?? null,
+				);
+				jobStore.update(job.id, {
+					reviewTags: options.reviewTags,
+					...(options.browserMode && { browserMode: options.browserMode }),
+				});
+				jobStore.updateProgress(
+					job.id,
+					'fetching_track',
+					'Fetching SoundCloud track...',
+					5,
+				);
+
+				let track: SoundcloudTrack;
+				try {
+					track = await getSoundcloudClient().getTrack(soundcloudUrl, {
+						failFast: true,
+					});
+				} catch (error) {
+					failJob(
+						job.id,
+						new Error(`Failed to fetch track: ${errorMessage(error)}`, {
+							cause: error,
+						}),
+					);
+					return jsonResponse(
+						{ jobId: job.id, error: job.error },
+						{ status: 400 },
+					);
+				}
+
+				const {
+					available: soundcloudDownloadEnabled,
+					warning: soundcloudDownloadWarning,
+				} = await checkCreatorDownload(track, soundcloudUrl);
+				let gateMissing = 'Gate URL not found';
+				const gateUrl = soundcloudDownloadEnabled
+					? { url: soundcloudUrl, provider: 'soundcloud' as const }
+					: skipAutomaticGateFetch
+						? null
+						: await extractAndResolveGateUrl(track).catch((error) => {
+								gateMissing = errorMessage(error);
+								return null;
+							});
+				jobStore.update(job.id, {
+					track: serializeTrack(track),
+					gateUrl: gateUrl?.url ?? null,
+					defaultMetadata: getDefaultMetadata(track),
+					progress: {
+						stage: gateUrl ? 'pending' : 'waiting_gate',
+						message: gateUrl
+							? soundcloudDownloadEnabled
+								? 'Creator-enabled SoundCloud download ready'
+								: 'Ready to start download'
+							: skipAutomaticGateFetch
+								? 'Automatic gate lookup skipped - manual input required'
+								: `${gateMissing} - manual input required`,
+						percent: 10,
+					},
+				});
+
+				// Unattended jobs start as soon as their source is known.
+				const started = Boolean(job.destination && gateUrl);
+				if (started) {
+					jobQueue.enqueue(job.id, () => runJob(job.id));
+				}
+
+				return jsonResponse({
+					jobId: job.id,
+					soundcloudUrl: job.soundcloudUrl,
+					track: job.track,
+					gateUrl: job.gateUrl,
+					defaultMetadata: job.defaultMetadata,
+					outputFormat: job.outputFormat,
+					destination: job.destination,
+					soundcloudDownloadWarning,
+					needsGateUrl: !gateUrl,
+					started,
+				});
 			},
 		},
 
 		'/api/job/:id/gate': {
-			POST: setJobGateUrl,
-		},
+			POST: withJob(async (job, req) => {
+				const body = await readJsonObject(req);
+				if (body instanceof Response) return body;
+				const { gateUrl } = body;
 
-		// Legacy alias kept for existing API clients.
-		'/api/job/:id/hypeddit': {
-			POST: setJobGateUrl,
+				if (!gateUrl || typeof gateUrl !== 'string') {
+					return jsonResponse(
+						{ error: 'Gate URL (gateUrl) is required' },
+						{ status: 400 },
+					);
+				}
+
+				const resolved = await resolveGateUrlOrFollow(gateUrl);
+				if (!resolved) {
+					return jsonResponse(
+						{
+							error: `No download found behind this link. Use a ${GATE_NAMES}, Bandcamp, direct download or SoundCloud URL, or a page that links to one.`,
+						},
+						{ status: 400 },
+					);
+				}
+
+				jobStore.update(job.id, { gateUrl: resolved.url });
+				return jsonResponse({ success: true, gateUrl: resolved.url });
+			}),
 		},
 
 		'/api/job/:id/bandcamp-track': {
-			POST: async (req) => {
-				try {
-					const jobId = req.params.id;
-					const job = jobStore.get(jobId);
-
-					if (!job) {
-						return jsonResponse({ error: 'Job not found' }, { status: 404 });
-					}
-
-					if (job.progress.stage !== 'waiting_bandcamp_track') {
-						return jsonResponse(
-							{ error: 'Job is not waiting for a Bandcamp track selection' },
-							{ status: 400 },
-						);
-					}
-
-					const body = await readJsonObject(req);
-					if (body instanceof Response) return body;
-					const { trackUrl } = body;
-
-					if (!trackUrl || typeof trackUrl !== 'string') {
-						return jsonResponse(
-							{ error: 'trackUrl is required' },
-							{ status: 400 },
-						);
-					}
-
-					const allowed = job.bandcampAlbumTracks ?? [];
-					const match = allowed.find((t) => t.url === trackUrl);
-					if (!match) {
-						return jsonResponse(
-							{ error: 'trackUrl is not one of the listed album tracks' },
-							{ status: 400 },
-						);
-					}
-
-					const resolved = jobStore.resolveBandcampTrackSelection(
-						jobId,
-						match.url,
-					);
-					if (!resolved) {
-						return jsonResponse(
-							{ error: 'No pending Bandcamp track selection' },
-							{ status: 409 },
-						);
-					}
-
-					return jsonResponse({
-						success: true,
-						trackUrl: match.url,
-						title: match.title,
-					});
-				} catch (error) {
+			POST: withJob(async (job, req) => {
+				if (job.progress.stage !== 'waiting_bandcamp_track') {
 					return jsonResponse(
-						{
-							error: error instanceof Error ? error.message : 'Unknown error',
-						},
-						{ status: 500 },
+						{ error: 'Job is not waiting for a Bandcamp track selection' },
+						{ status: 400 },
 					);
 				}
-			},
+
+				const body = await readJsonObject(req);
+				if (body instanceof Response) return body;
+				const { trackUrl } = body;
+
+				if (!trackUrl || typeof trackUrl !== 'string') {
+					return jsonResponse(
+						{ error: 'trackUrl is required' },
+						{ status: 400 },
+					);
+				}
+
+				const match = job.progress.bandcampAlbumTracks?.find(
+					(track) => track.url === trackUrl,
+				);
+				if (!match) {
+					return jsonResponse(
+						{ error: 'trackUrl is not one of the listed album tracks' },
+						{ status: 400 },
+					);
+				}
+
+				const resolved = jobStore.resolveBandcampTrackSelection(
+					job.id,
+					match.url,
+				);
+				if (!resolved) {
+					return jsonResponse(
+						{ error: 'No pending Bandcamp track selection' },
+						{ status: 409 },
+					);
+				}
+
+				return jsonResponse({
+					success: true,
+					trackUrl: match.url,
+					title: match.title,
+				});
+			}),
 		},
 
 		'/api/job/:id/start': {
-			POST: async (req) => {
-				try {
-					const jobId = req.params.id;
-					const job = jobStore.get(jobId);
+			POST: withJob(async (job, req) => {
+				// A batch job looks for its gate itself.
+				if (!job.gateUrl && !job.batch) {
+					return jsonResponse({ error: 'Gate URL not set' }, { status: 400 });
+				}
 
-					if (!job) {
-						return jsonResponse({ error: 'Job not found' }, { status: 404 });
-					}
-
-					// A batch job looks for its gate itself.
-					if (!job.gateUrl && !job.batch) {
-						return jsonResponse({ error: 'Gate URL not set' }, { status: 400 });
-					}
-
-					if (
-						job.progress.stage !== 'pending' &&
-						job.progress.stage !== 'waiting_gate' &&
-						job.progress.stage !== 'error' &&
-						job.progress.stage !== 'cancelled'
-					) {
-						return jsonResponse(
-							{ error: 'Job is already in progress or completed' },
-							{ status: 400 },
-						);
-					}
-
-					jobStore.clearCancelled(jobId);
-					cancelledDownloadCleanups.delete(jobId);
-
-					try {
-						const body = (await req.json()) as Record<string, unknown>;
-						let browserMode: Job['browserMode'] | undefined;
-						if (body.browserMode !== undefined) {
-							const parsed = parseBrowserMode(
-								body.browserMode,
-								availableBrowserModes,
-							);
-							if (!isBrowserMode(parsed)) {
-								return jsonResponse({ error: parsed }, { status: 400 });
-							}
-							browserMode = parsed;
-						} else if (
-							typeof body.headless === 'boolean' &&
-							body.xvfb === undefined
-						) {
-							// Backward compatibility for clients predating the mode selector.
-							browserMode = body.headless ? 'headless' : 'headed';
-						} else if (body.headless !== undefined || body.xvfb !== undefined) {
-							return jsonResponse(
-								{
-									error:
-										'Use browserMode instead of headless/xvfb combinations',
-								},
-								{ status: 400 },
-							);
-						}
-						if (browserMode) jobStore.update(jobId, { browserMode });
-					} catch {
-						// No/empty JSON body — keep job default / BROWSER_HEADLESS
-					}
-
-					jobStore.update(jobId, { startedByHand: true, crashes: 0 });
-					const queueResult = jobQueue.enqueue(jobId, () => runJob(jobId));
-
-					return jsonResponse({
-						success: true,
-						queued: queueResult.queued,
-						queuePosition: queueResult.position || undefined,
-						message: queueResult.queued
-							? `Download queued at position ${queueResult.position}`
-							: 'Download started',
-					});
-				} catch (error) {
+				if (
+					job.progress.stage !== 'pending' &&
+					job.progress.stage !== 'waiting_gate' &&
+					job.progress.stage !== 'error' &&
+					job.progress.stage !== 'cancelled'
+				) {
 					return jsonResponse(
-						{
-							error: error instanceof Error ? error.message : 'Unknown error',
-						},
-						{ status: 500 },
+						{ error: 'Job is already in progress or completed' },
+						{ status: 400 },
 					);
 				}
-			},
+
+				const body = req.body ? await readJsonObject(req) : {};
+				if (body instanceof Response) return body;
+				let { browserMode } = job;
+				if (body.browserMode !== undefined) {
+					const parsed = parseBrowserMode(
+						body.browserMode,
+						availableBrowserModes,
+					);
+					if (!isBrowserMode(parsed)) {
+						return jsonResponse({ error: parsed }, { status: 400 });
+					}
+					browserMode = parsed;
+				}
+
+				// A run that just failed still holds the queue slot while it cleans up.
+				await jobQueue.waitForCompletion(job.id);
+				jobStore.update(job.id, {
+					browserMode,
+					cancelled: false,
+					error: null,
+					startedByHand: true,
+					crashes: 0,
+				});
+				const queueResult = jobQueue.enqueue(job.id, () => runJob(job.id));
+
+				return jsonResponse({
+					success: true,
+					queued: queueResult.queued,
+					queuePosition: queueResult.position || undefined,
+					message: queueResult.queued
+						? `Download queued at position ${queueResult.position}`
+						: 'Download started',
+				});
+			}),
 		},
 
 		/** Undoes what this job's gate did on SoundCloud, for its track only. */
 		'/api/job/:id/soundcloud-cleanup': {
-			POST: async (req) => {
-				const job = jobStore.get(req.params.id);
-				if (!job) {
-					return jsonResponse({ error: 'Job not found' }, { status: 404 });
-				}
+			POST: withJob(async (job, req) => {
 				server.timeout(req, 0);
-				try {
-					const gate = gateFollowsOfJob.get(job.id);
-					const result = await getSoundcloudClient().cleanupTrack(
-						job.soundcloudUrl,
-						{
-							accountId: gate?.accountId ?? null,
-							followed: gate?.followed ?? null,
-						},
-					);
-					return jsonResponse({ success: true, ...result });
-				} catch (error) {
-					return jsonResponse({ error: errorText(error) }, { status: 500 });
-				}
-			},
+				const result = await getSoundcloudClient().cleanupTrack(
+					job.soundcloudUrl,
+					job.gateFollows ?? { accountId: null, followed: null },
+				);
+				return jsonResponse({ success: true, ...result });
+			}),
 		},
 
 		'/api/job/:id/cancel': {
-			POST: async (req) => {
-				try {
-					const jobId = req.params.id;
-					const job = jobStore.get(jobId);
-
-					if (!job) {
-						return jsonResponse({ error: 'Job not found' }, { status: 404 });
-					}
-
-					if (!(await cancelJob(job))) {
-						return jsonResponse(
-							{ success: true, message: 'Cancellation is still in progress' },
-							{ status: 202 },
-						);
-					}
-					return jsonResponse({ success: true, message: 'Download cancelled' });
-				} catch (error) {
+			POST: withJob(async (job) => {
+				if (!(await cancelJob(job))) {
 					return jsonResponse(
-						{
-							error: error instanceof Error ? error.message : 'Unknown error',
-						},
-						{ status: 500 },
+						{ success: true, message: 'Cancellation is still in progress' },
+						{ status: 202 },
 					);
 				}
-			},
+				return jsonResponse({ success: true, message: 'Download cancelled' });
+			}),
 		},
 
 		'/api/job/:id/events': {
-			GET: (req) => {
-				try {
-					const jobId = req.params.id;
-					const job = jobStore.get(jobId);
-
-					if (!job) {
-						return jsonResponse({ error: 'Job not found' }, { status: 404 });
-					}
-
-					const stream = new ReadableStream({
-						start(controller) {
-							const encoder = new TextEncoder();
-							let cleanedUp = false;
-							let unsubscribe: (() => void) | null = null;
-							let heartbeat: ReturnType<typeof setInterval> | null = null;
-
-							const cleanup = () => {
-								if (cleanedUp) return;
-								cleanedUp = true;
-								if (heartbeat !== null) {
-									clearInterval(heartbeat);
-									heartbeat = null;
-								}
-								unsubscribe?.();
-								unsubscribe = null;
-							};
-
-							const closeStream = () => {
-								cleanup();
-								try {
-									controller.close();
-								} catch {
-									// Already closed
-								}
-							};
-
-							const safeEnqueue = (chunk: string): boolean => {
-								if (cleanedUp) return false;
-								try {
-									controller.enqueue(encoder.encode(chunk));
-									return true;
-								} catch {
-									cleanup();
-									return false;
-								}
-							};
-
-							if (!safeEnqueue(`data: ${JSON.stringify(job.progress)}\n\n`)) {
-								return;
-							}
-
-							// Keep the SSE connection alive during long silent stretches
-							// (e.g. yt-dlp downloads up to 10 minutes with no progress events).
-							// Bun closes idle connections after idleTimeout (~255s).
-							heartbeat = setInterval(() => {
-								safeEnqueue(': keepalive\n\n');
-							}, 30_000);
-
-							unsubscribe = jobStore.subscribe(jobId, (progress) => {
-								if (!safeEnqueue(`data: ${JSON.stringify(progress)}\n\n`)) {
-									return;
-								}
-
-								if (
-									progress.stage === 'ready' ||
-									progress.stage === 'error' ||
-									progress.stage === 'cancelled'
-								) {
-									setTimeout(closeStream, 100);
-								}
-							});
-
-							// subscribe() does not replay — close if the job is already done.
-							if (
-								job.progress.stage === 'ready' ||
-								job.progress.stage === 'error' ||
-								job.progress.stage === 'cancelled'
-							) {
-								setTimeout(closeStream, 100);
-							}
-
-							req.signal.addEventListener('abort', closeStream);
-						},
-					});
-
-					return sseResponse(stream);
-				} catch (error) {
-					console.error('SSE setup failed:', error);
-					return jsonResponse(
-						{ error: 'Failed to open event stream' },
-						{ status: 500 },
-					);
-				}
-			},
+			GET: withJob((job) => {
+				let stop = () => {};
+				const stream = new ReadableStream({
+					start(controller) {
+						const encoder = new TextEncoder();
+						const send = (text: string) =>
+							controller.enqueue(encoder.encode(text));
+						const report = (progress: JobProgress) => {
+							send(`data: ${JSON.stringify(progress)}\n\n`);
+							if (!isFinishedStage(progress.stage)) return;
+							stop();
+							controller.close();
+						};
+						report(job.progress);
+						if (isFinishedStage(job.progress.stage)) return;
+						const unsubscribe = jobStore.subscribe(job.id, report);
+						// Bun closes a connection that is silent for idleTimeout, and
+						// yt-dlp can download for 10 minutes without reporting progress.
+						const heartbeat = setInterval(
+							() => send(': keepalive\n\n'),
+							30_000,
+						);
+						stop = () => {
+							clearInterval(heartbeat);
+							unsubscribe();
+						};
+					},
+					cancel: () => stop(),
+				});
+				return new Response(stream, {
+					headers: {
+						'Content-Type': 'text/event-stream',
+						'Cache-Control': 'no-cache',
+						Connection: 'keep-alive',
+					},
+				});
+			}),
 		},
 
 		'/api/job/:id': {
-			GET: async (req) => {
-				const jobId = req.params.id;
-				const job = jobStore.get(jobId);
-
-				if (!job) {
-					return jsonResponse({ error: 'Job not found' }, { status: 404 });
-				}
-
-				return jsonResponse({
+			GET: withJob(async (job) =>
+				jsonResponse({
 					id: job.id,
 					soundcloudUrl: job.soundcloudUrl,
 					gateUrl: job.gateUrl,
-					hypedditUrl: job.gateUrl,
-					bandcampAlbumTracks: job.bandcampAlbumTracks,
+					bandcampAlbumTracks: job.progress.bandcampAlbumTracks ?? null,
 					track: job.track,
 					defaultMetadata: job.defaultMetadata,
 					existingMetadata: job.existingMetadata,
@@ -2276,248 +1791,181 @@ const server = Bun.serve({
 						job.outputFilename || job.downloadFilename,
 					),
 					sourceIsLossless: job.sourceIsLossless,
-					hasArtwork: !!job.artworkBuffer,
-					hasExistingArtwork: !!job.existingArtworkBuffer,
+					hasArtwork: job.artwork !== null,
+					hasExistingArtwork: job.existingArtwork !== null,
 					error: job.error,
-				});
-			},
+				}),
+			),
 		},
 
 		'/api/job/:id/artwork': {
-			GET: (req) => {
-				const jobId = req.params.id;
-				const job = jobStore.get(jobId);
-
-				if (!job) {
-					return jsonResponse({ error: 'Job not found' }, { status: 404 });
-				}
-
-				if (!job.artworkBuffer) {
-					return jsonResponse(
-						{ error: 'Artwork not available' },
-						{ status: 404 },
-					);
-				}
-
-				const extension = job.artworkFileName?.split('.').pop() || 'jpg';
-				const mimeType = extension === 'png' ? 'image/png' : 'image/jpeg';
-
-				return fileResponse(job.artworkBuffer, {
-					'Content-Type': mimeType,
-					'Content-Disposition': `inline; filename="${job.artworkFileName || 'artwork.jpg'}"`,
-				});
-			},
+			GET: withJob((job) =>
+				artworkResponse(job.artwork, 'Artwork not available'),
+			),
 		},
 
 		'/api/job/:id/existing-artwork': {
-			GET: (req) => {
-				const jobId = req.params.id;
-				const job = jobStore.get(jobId);
-
-				if (!job) {
-					return jsonResponse({ error: 'Job not found' }, { status: 404 });
-				}
-
-				if (!job.existingArtworkBuffer) {
-					return jsonResponse(
-						{ error: 'Existing artwork not available' },
-						{ status: 404 },
-					);
-				}
-
-				const extension =
-					job.existingArtworkFileName?.split('.').pop() || 'jpg';
-				const mimeType = extension === 'png' ? 'image/png' : 'image/jpeg';
-
-				return fileResponse(job.existingArtworkBuffer, {
-					'Content-Type': mimeType,
-					'Content-Disposition': `inline; filename="${job.existingArtworkFileName || 'existing-cover.jpg'}"`,
-				});
-			},
+			GET: withJob((job) =>
+				artworkResponse(job.existingArtwork, 'Existing artwork not available'),
+			),
 		},
 
 		'/api/job/:id/metadata': {
-			POST: async (req) => {
-				try {
-					const jobId = req.params.id;
-					const job = jobStore.get(jobId);
-
-					if (!job) {
-						return jsonResponse({ error: 'Job not found' }, { status: 404 });
-					}
-
-					// Jobs accept tags once: unattended jobs while they wait for them,
-					// Web UI jobs once their download is ready.
-					const notWaiting = () =>
-						job.tagsSubmitted ||
-						job.progress.stage !==
-							(job.destination ? 'waiting_metadata' : 'ready');
-					if (notWaiting()) {
-						return jsonResponse(
-							{ error: 'Job is not waiting for tags' },
-							{ status: 409 },
-						);
-					}
-
-					if (!job.downloadFilename && !job.outputFilename) {
-						return jsonResponse(
-							{ error: 'No downloaded file available' },
-							{ status: 400 },
-						);
-					}
-
-					const contentType = req.headers.get('content-type') || '';
-					let metadata: Metadata;
-					let preserveMetadata = false;
-					// Unattended jobs keep their `Artist - Title` name unless told otherwise.
-					let nameAsArtistTitle = job.destination !== null;
-					let customArtwork: { buffer: ArrayBuffer; fileName: string } | null =
-						null;
-
-					if (contentType.includes('multipart/form-data')) {
-						const formData = await req.formData();
-						metadata = {
-							title: formData.get('title')?.toString() || undefined,
-							artist: formData.get('artist')?.toString() || undefined,
-							album: formData.get('album')?.toString() || undefined,
-							genre: formData.get('genre')?.toString() || undefined,
-						};
-						preserveMetadata = formData.get('preserveMetadata') === 'true';
-						const nameField = formData.get('nameAsArtistTitle');
-						if (nameField !== null) nameAsArtistTitle = nameField === 'true';
-
-						const artworkFile = formData.get('artwork');
-						if (artworkFile instanceof File) {
-							customArtwork = {
-								buffer: await artworkFile.arrayBuffer(),
-								fileName: artworkFile.name,
-							};
-						}
-					} else {
-						const body = await readJsonObject(req);
-						if (body instanceof Response) return body;
-						const text = (value: unknown) =>
-							typeof value === 'string' ? value : undefined;
-						metadata = {
-							title: text(body.title),
-							artist: text(body.artist),
-							album: text(body.album),
-							genre: text(body.genre),
-						};
-						preserveMetadata = body.preserveMetadata === true;
-						if (typeof body.nameAsArtistTitle === 'boolean') {
-							nameAsArtistTitle = body.nameAsArtistTitle;
-						}
-					}
-
-					const sourceFilename =
-						job.outputFilename || job.downloadFilename || '';
-					if (!sourceFilename) {
-						return jsonResponse(
-							{ error: 'No downloaded file available' },
-							{ status: 400 },
-						);
-					}
-
-					if (preserveMetadata && !isMp3Format(sourceFilename)) {
-						return jsonResponse(
-							{
-								error: 'Existing metadata can only be preserved for MP3 files',
-							},
-							{ status: 400 },
-						);
-					}
-
-					const artwork =
-						customArtwork ||
-						jobArtwork(job) ||
-						(job.destination ? existingJobArtwork(job) : null);
-
-					// A concurrent submit or cancel may have won while the body was read.
-					if (notWaiting()) {
-						return jsonResponse(
-							{ error: 'Job is not waiting for tags' },
-							{ status: 409 },
-						);
-					}
-					jobStore.update(jobId, { tagsSubmitted: true });
-
-					if (job.destination) {
-						jobStore.updateProgress(
-							jobId,
-							'processing_audio',
-							'Writing tags...',
-							95,
-						);
-						void finishUnattendedJob(job, metadata, {
-							preserveMetadata,
-							nameAsArtistTitle,
-							artwork,
-						}).catch((error) => {
-							if (jobStore.isCancelled(jobId)) return;
-							jobStore.setError(
-								jobId,
-								error instanceof Error ? error.message : 'Unknown error',
-							);
-						});
-						return jsonResponse({ success: true });
-					}
-
-					let outputFilename: string;
-					try {
-						outputFilename = await finalizeJobFile(job, metadata, {
-							preserveMetadata,
-							nameAsArtistTitle,
-							artwork,
-						});
-					} catch (error) {
-						// Let the Web UI retry after a failed conversion.
-						if (!jobStore.isCancelled(jobId)) {
-							jobStore.update(jobId, { tagsSubmitted: false });
-							jobStore.updateProgress(
-								jobId,
-								'ready',
-								'Ready for metadata editing',
-								100,
-							);
-						}
-						throw error;
-					}
-
-					jobStore.updateProgress(
-						jobId,
-						'ready',
-						job.outputFormat === 'original'
-							? 'Original file ready'
-							: preserveMetadata
-								? 'Existing MP3 metadata preserved'
-								: 'Audio processing complete',
-						100,
-					);
-
-					return jsonResponse({
-						success: true,
-						outputFilename,
-						fileSize: await downloadedFileSize(outputFilename),
-					});
-				} catch (error) {
+			POST: withJob(async (job, req) => {
+				// Jobs accept tags once: unattended jobs while they wait for them,
+				// Web UI jobs once their download is ready.
+				const notWaiting = () =>
+					job.tagsSubmitted ||
+					job.progress.stage !==
+						(job.destination ? 'waiting_metadata' : 'ready');
+				if (notWaiting()) {
 					return jsonResponse(
-						{
-							error: error instanceof Error ? error.message : 'Unknown error',
-						},
-						{ status: 500 },
+						{ error: 'Job is not waiting for tags' },
+						{ status: 409 },
 					);
 				}
-			},
+
+				// A long conversion outlasts idleTimeout.
+				server.timeout(req, 0);
+				const contentType = req.headers.get('content-type') || '';
+				let metadata: Metadata;
+				let preserveMetadata = false;
+				// Unattended jobs keep their `Artist - Title` name unless told otherwise.
+				let nameAsArtistTitle = job.destination !== null;
+				let customArtwork: Artwork | null = null;
+
+				if (contentType.includes('multipart/form-data')) {
+					const formData = await req.formData();
+					metadata = {
+						title: formData.get('title')?.toString(),
+						artist: formData.get('artist')?.toString(),
+						album: formData.get('album')?.toString(),
+						genre: formData.get('genre')?.toString(),
+					};
+					preserveMetadata = formData.get('preserveMetadata') === 'true';
+					const nameField = formData.get('nameAsArtistTitle');
+					if (nameField !== null) nameAsArtistTitle = nameField === 'true';
+
+					const artworkFile = formData.get('artwork');
+					if (artworkFile instanceof File) {
+						customArtwork = {
+							buffer: await artworkFile.arrayBuffer(),
+							fileName: artworkFile.name,
+						};
+					}
+				} else {
+					const body = await readJsonObject(req);
+					if (body instanceof Response) return body;
+					const text = (value: unknown) =>
+						typeof value === 'string' ? value : undefined;
+					metadata = {
+						title: text(body.title),
+						artist: text(body.artist),
+						album: text(body.album),
+						genre: text(body.genre),
+					};
+					preserveMetadata = body.preserveMetadata === true;
+					if (typeof body.nameAsArtistTitle === 'boolean') {
+						nameAsArtistTitle = body.nameAsArtistTitle;
+					}
+				}
+
+				const sourceFilename = job.outputFilename || job.downloadFilename || '';
+				if (!sourceFilename) {
+					return jsonResponse(
+						{ error: 'No downloaded file available' },
+						{ status: 400 },
+					);
+				}
+
+				if (preserveMetadata && !isMp3Format(sourceFilename)) {
+					return jsonResponse(
+						{
+							error: 'Existing metadata can only be preserved for MP3 files',
+						},
+						{ status: 400 },
+					);
+				}
+
+				const artwork =
+					customArtwork ||
+					job.artwork ||
+					(job.destination ? job.existingArtwork : null);
+
+				// A concurrent submit or cancel may have won while the body was read.
+				if (notWaiting()) {
+					return jsonResponse(
+						{ error: 'Job is not waiting for tags' },
+						{ status: 409 },
+					);
+				}
+				jobStore.update(job.id, { tagsSubmitted: true });
+
+				if (job.destination) {
+					jobStore.updateProgress(
+						job.id,
+						'processing_audio',
+						'Writing tags...',
+						95,
+					);
+					void finishUnattendedJob(job, metadata, {
+						preserveMetadata,
+						nameAsArtistTitle,
+						artwork,
+					}).catch((error) => {
+						if (jobStore.isCancelled(job.id)) return;
+						failJob(job.id, error);
+					});
+					return jsonResponse({ success: true });
+				}
+
+				let outputFilename = '';
+				try {
+					outputFilename = await finalizeJobFile(job, metadata, {
+						preserveMetadata,
+						nameAsArtistTitle,
+						artwork,
+					});
+				} catch (error) {
+					// Let the Web UI retry after a failed conversion.
+					if (!jobStore.isCancelled(job.id)) {
+						jobStore.update(job.id, { tagsSubmitted: false });
+						jobStore.updateProgress(
+							job.id,
+							'ready',
+							'Ready for metadata editing',
+							100,
+						);
+						throw error;
+					}
+				}
+				if (jobStore.isCancelled(job.id)) {
+					await cleanupCancelledJobDownloads(job.id, false);
+					return jsonResponse({ error: 'Download cancelled' }, { status: 409 });
+				}
+
+				jobStore.updateProgress(
+					job.id,
+					'ready',
+					job.outputFormat === 'original'
+						? 'Original file ready'
+						: preserveMetadata
+							? 'Existing MP3 metadata preserved'
+							: 'Audio processing complete',
+					100,
+				);
+
+				return jsonResponse({
+					success: true,
+					outputFilename,
+					fileSize: await downloadedFileSize(outputFilename),
+				});
+			}),
 		},
 
 		/** Moves a finished Web UI download into the music library. */
 		'/api/job/:id/library': {
-			POST: async (req) => {
-				const job = jobStore.get(req.params.id);
-				if (!job) {
-					return jsonResponse({ error: 'Job not found' }, { status: 404 });
-				}
+			POST: withJob(async (job) => {
 				if (!LIBRARY_DIR) {
 					return jsonResponse(
 						{ error: 'SC_GATE_DL_LIBRARY_DIR is not set on the server' },
@@ -2563,25 +2011,17 @@ const server = Bun.serve({
 					} else {
 						jobStore.update(job.id, { outputFilename, downloadFilename });
 					}
-					return jsonResponse(
-						{
-							error: `Could not save to the server's music folder: ${errorText(error)}`,
-						},
-						{ status: 500 },
+					return errorResponse(
+						"Could not save to the server's music folder",
+						error,
+						500,
 					);
 				}
-			},
+			}),
 		},
 
 		'/api/job/:id/file': {
-			GET: (req) => {
-				const jobId = req.params.id;
-				const job = jobStore.get(jobId);
-
-				if (!job) {
-					return jsonResponse({ error: 'Job not found' }, { status: 404 });
-				}
-
+			GET: withJob((job, req) => {
 				const filename = job.outputFilename || job.downloadFilename;
 				if (!filename) {
 					return jsonResponse({ error: 'No file available' }, { status: 404 });
@@ -2594,12 +2034,12 @@ const server = Bun.serve({
 							file.stream(),
 							async () => {
 								await rm(filePath, { force: true });
-								const current = jobStore.get(jobId);
+								const current = jobStore.get(job.id);
 								if (
 									current?.outputFilename === filename ||
 									current?.downloadFilename === filename
 								) {
-									jobStore.update(jobId, {
+									jobStore.update(job.id, {
 										outputFilename: null,
 										downloadFilename: null,
 									});
@@ -2614,25 +2054,13 @@ const server = Bun.serve({
 
 				return new Response(body, {
 					headers: {
-						...corsHeaders(),
 						'Content-Type': file.type || 'application/octet-stream',
 						'Content-Disposition': attachmentContentDisposition(filename),
 					},
 				});
-			},
+			}),
 		},
 	}),
-	error: ((err: Error, request?: Request) => {
-		console.error('Server error:', err);
-		const respond = () =>
-			jsonResponse({ error: 'Internal Server Error' }, { status: 500 });
-		// Bun may pass Request as a second runtime arg (typed API is 1-arg).
-		// Restore ALS so CORS uses the request Origin instead of *.
-		if (request instanceof Request) {
-			return requestAls.run(request, respond);
-		}
-		return respond();
-	}) as (err: Error) => Response | Promise<Response>,
 });
 
 async function shutdown(signal: string): Promise<void> {
@@ -2640,7 +2068,8 @@ async function shutdown(signal: string): Promise<void> {
 	shuttingDown = true;
 	queueFile.close({ stopped: true });
 	console.log(`Received ${signal}, closing active browsers...`);
-	await closeAllDownloaders();
+	// A browser that is still starting or hangs must not keep the server up.
+	await Promise.race([closeAllDownloaders(), Bun.sleep(10_000)]);
 	process.exit(0);
 }
 

@@ -20,7 +20,6 @@ const WINDOWS_STATUS: Record<number, string> = {
 	3221225725: 'stack overflow',
 	3221226505: 'fail-fast / stack buffer overrun',
 	3221226356: 'heap corruption',
-	3221225786: 'closed with Ctrl+C',
 	3: 'aborted (a Bun panic ends this way)',
 };
 

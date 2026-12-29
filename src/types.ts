@@ -9,10 +9,11 @@ export interface LocalCookieData {
 	sameSite?: string;
 }
 
-export type BrowserMode = 'headless' | 'xvfb' | 'headed';
+export const BROWSER_MODES = ['headless', 'xvfb', 'headed'] as const;
+export type BrowserMode = (typeof BROWSER_MODES)[number];
 
 export function isBrowserMode(value: unknown): value is BrowserMode {
-	return value === 'headless' || value === 'xvfb' || value === 'headed';
+	return (BROWSER_MODES as readonly unknown[]).includes(value);
 }
 
 export interface GateConfig {
@@ -110,7 +111,6 @@ export interface PlaylistResponse {
 	results: SearchResult[];
 }
 
-// Job system types for Web UI
 export type JobStage =
 	| 'pending'
 	| 'queued'
@@ -118,7 +118,6 @@ export type JobStage =
 	| 'waiting_gate'
 	| 'waiting_bandcamp_track'
 	| 'initializing_browser'
-	| 'preparing_logins'
 	| 'handling_gates'
 	| 'downloading'
 	| 'processing_audio'
@@ -129,7 +128,7 @@ export type JobStage =
 	| 'cancelling'
 	| 'cancelled';
 
-/** Candidate track on a Bandcamp album when auto title-match fails. */
+/** A Bandcamp album track to pick when the title does not name exactly one. */
 export interface BandcampAlbumTrackChoice {
 	title: string;
 	url: string;
@@ -164,12 +163,22 @@ export type ProgressCallback = (
 	extra?: Partial<JobProgress>,
 ) => void;
 
+export interface Artwork {
+	buffer: ArrayBuffer;
+	fileName: string;
+}
+
+/** The account a job's gates ran on and the users they made it follow. */
+export interface GateFollows {
+	accountId: string | null;
+	/** Null when an attempt could not tell whom its gate followed. */
+	followed: Set<number> | null;
+}
+
 export interface Job {
 	id: string;
 	soundcloudUrl: string;
 	gateUrl: string | null;
-	/** Candidates when Bandcamp album auto-match fails (cleared after pick). */
-	bandcampAlbumTracks: BandcampAlbumTrackChoice[] | null;
 	browserMode: BrowserMode;
 	outputFormat: OutputFormat;
 	/** Set for unattended jobs; null for jobs driven by the Web UI. */
@@ -190,34 +199,27 @@ export interface Job {
 	startedByHand: boolean;
 	/** Set while a gate runs, with the SoundCloud account it acts on, if known. */
 	openGate: { accountId: string | null } | null;
+	/** What undoing this job's gates needs, across every attempt. */
+	gateFollows: GateFollows | null;
 	track: {
 		title: string;
 		artworkUrl: string | null;
-		purchaseUrl?: string;
-		description?: string;
 		user: {
 			username: string;
 			fullName?: string;
 			avatarUrl: string;
 		};
-		publisherMetadata?: {
-			artist?: string;
-			albumTitle?: string;
-		};
-		genre?: string;
 	} | null;
 	defaultMetadata: Metadata | null;
 	existingMetadata: Metadata | null;
 	progress: JobProgress;
 	downloadFilename: string | null;
 	outputFilename: string | null;
-	/** Whether the downloaded source codec is lossless, when probed for FLAC output. */
+	/** Whether the source codec is lossless; null for original output. */
 	sourceIsLossless: boolean | null;
-	artworkBuffer: ArrayBuffer | null;
-	artworkFileName: string | null;
+	artwork: Artwork | null;
 	/** Cover art embedded in the downloaded MP3, when present. */
-	existingArtworkBuffer: ArrayBuffer | null;
-	existingArtworkFileName: string | null;
+	existingArtwork: Artwork | null;
 	/** Set once `/api/job/:id/metadata` started finalizing the file. */
 	tagsSubmitted: boolean;
 	error: string | null;
@@ -264,6 +266,51 @@ export interface SettingValue {
 	set: boolean;
 }
 
+/** `feed` is the user's own SoundCloud account; see `managedAccount.ts`. */
+export type LoginProvider = 'soundcloud' | 'feed' | 'spotify';
+export type SoundcloudLoginState =
+	'valid' | 'missing' | 'invalid' | 'unverifiable';
+export type SpotifyLoginState = 'present' | 'missing' | 'invalid' | 'expired';
+
+/** `GET /api/logins` */
+export interface Logins {
+	soundcloud: SoundcloudLoginState;
+	spotify: SpotifyLoginState;
+	/** The user's own SoundCloud account and its name. */
+	feed: SoundcloudLoginState;
+	feedAccount: string | null;
+	signingIn: LoginProvider | null;
+	last: { provider: LoginProvider; ok: boolean; message: string } | null;
+	warning: string | null;
+}
+
+/** What an account cleanup did, and how many items SoundCloud refused. */
+export interface CleanupResult {
+	unfollowed: number;
+	unliked: number;
+	deletedComments: number;
+	deletedReposts: number;
+	failed: number;
+	/** Why the first refused item failed. */
+	firstError: string | null;
+	/** One track's cleanup could not tell whom its gate followed, so it unfollowed nobody. */
+	unfollowsSkipped?: boolean;
+}
+
+/** `GET /api/capabilities` */
+export interface Capabilities {
+	browserModes: BrowserMode[];
+	/** The remote browser's viewer; `{host}` stands for the Web UI's own host. */
+	browserViewUrl: string | null;
+	search: boolean;
+	libraryDestination: boolean;
+	reviewTags: boolean;
+	stream: boolean;
+	feed: boolean;
+	/** Why signing in to SoundCloud is limited here. Nevumi shows it. */
+	signInWarning: string | null;
+}
+
 export type HistoryStatus = 'ready' | 'error' | 'cancelled';
 
 /** A finished download in `GET /api/history`. */
@@ -278,30 +325,4 @@ export interface HistoryEntry {
 	error: string | null;
 	/** ISO time the job finished. */
 	finishedAt: string;
-}
-
-/** The account a job's gates ran on and the users they made it follow. */
-export interface GateFollows {
-	accountId: string | null;
-	/** Null when an attempt could not tell whom its gate followed. */
-	followed: Set<number> | null;
-}
-
-/** `feed` is the user's own SoundCloud account; see `managedAccount.ts`. */
-export type LoginProvider = 'soundcloud' | 'feed' | 'spotify';
-export type SoundcloudLoginState =
-	'valid' | 'missing' | 'invalid' | 'unverifiable';
-export type SpotifyLoginState = 'present' | 'missing' | 'invalid' | 'expired';
-
-/** What an account cleanup did, and how many items SoundCloud refused. */
-export interface CleanupResult {
-	unfollowed: number;
-	unliked: number;
-	deletedComments: number;
-	deletedReposts: number;
-	failed: number;
-	/** Why the first refused item failed. */
-	firstError: string | null;
-	/** One track's cleanup could not tell whom its gate followed, so it unfollowed nobody. */
-	unfollowsSkipped?: boolean;
 }

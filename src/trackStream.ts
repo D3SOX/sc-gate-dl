@@ -144,7 +144,7 @@ function withLength(init: Uint8Array, seconds: number): Uint8Array {
  * A segment index (`sidx`) for the segments that follow it. [starts] holds
  * the segments' start times and the end of the last one, in seconds.
  */
-export function segmentIndex(
+function segmentIndex(
 	timescale: number,
 	sizes: number[],
 	starts: number[],
@@ -315,7 +315,7 @@ export class TrackStreams {
 			if ([401, 403, 404, 410].includes(response.status)) {
 				// The addresses expire while a player stays paused.
 				await response.body?.cancel();
-				stream = await this.open(trackUrl, true);
+				stream = await this.open(trackUrl, stream);
 				// The head holds the size of every segment.
 				if (
 					stream.skip !== opened.skip ||
@@ -333,13 +333,18 @@ export class TrackStreams {
 	}
 
 	/** Opened streams are kept, since players ask for many ranges of one. */
-	private async open(trackUrl: string, fresh = false): Promise<OpenStream> {
+	private async open(
+		trackUrl: string,
+		expired?: OpenStream,
+	): Promise<OpenStream> {
 		const kept = this.streams.get(trackUrl);
-		if (kept && !fresh) {
-			const stream = await kept.catch(() => null);
-			if (stream && stream.expiresAt - EXPIRY_MARGIN_MS > this.now()) {
-				return stream;
-			}
+		const stream = await kept?.catch(() => null);
+		if (
+			stream &&
+			stream !== expired &&
+			stream.expiresAt - EXPIRY_MARGIN_MS > this.now()
+		) {
+			return stream;
 		}
 		// Another request may have replaced it meanwhile.
 		const current = this.streams.get(trackUrl);

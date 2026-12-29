@@ -176,14 +176,6 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			soundcloud: 'https://soundcloud.com/cheikh123/cheikh-north-1',
 		},
 		{
-			name: 'Spotify step',
-			url: 'https://gaterush.me/J2-xKQ',
-			provider: 'gaterush',
-			covers: 'email + name, SoundCloud, Instagram, Spotify',
-			soundcloud:
-				'https://soundcloud.com/the-radical-one/so-anxious-soulchata-edition',
-		},
-		{
 			name: 'link reward',
 			url: 'https://gaterush.me/V75KVk',
 			provider: 'gaterush',
@@ -397,7 +389,7 @@ export const LIVE_CASES: Record<string, LiveCase[]> = {
 			name: 'album with title match',
 			url: 'https://ukhunrecords.bandcamp.com/album/u-k-hun-digital-002-arfa-con-rw',
 			provider: 'bandcamp',
-			covers: 'yt-dlp album listing, titleMatchScore picks /track/on-you',
+			covers: 'yt-dlp album listing, title match picks /track/on-you',
 			matchTitle: 'Arfa - On You (Free Download on Bandcamp)',
 			soundcloud: 'https://soundcloud.com/ukhunlondon/on-u-mm-master',
 		},

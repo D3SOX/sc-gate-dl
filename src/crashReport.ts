@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+const CRASH_FILE = join('data', 'last-crash.json');
+
 /**
  * Why the server last crashed, kept in a file so the Web UI can say so once
  * the service has started it again. Written synchronously, because it runs
@@ -11,20 +13,17 @@ export interface CrashReport {
 	at: string;
 }
 
-export const CRASH_FILE = join('data', 'last-crash.json');
-
-export function writeCrashReport(
-	error: unknown,
-	file = CRASH_FILE,
-	now = new Date(),
-): void {
+export function writeCrashReport(error: unknown): void {
 	const message =
 		error instanceof Error ? error.message || error.name : String(error);
 	try {
-		mkdirSync(dirname(file), { recursive: true });
+		mkdirSync(dirname(CRASH_FILE), { recursive: true });
 		writeFileSync(
-			file,
-			JSON.stringify({ message: message.slice(0, 500), at: now.toISOString() }),
+			CRASH_FILE,
+			JSON.stringify({
+				message: message.slice(0, 500),
+				at: new Date().toISOString(),
+			}),
 			{ mode: 0o600 },
 		);
 	} catch {
@@ -32,17 +31,14 @@ export function writeCrashReport(
 	}
 }
 
-/** Reads the report and removes it, so it is shown once. */
-export function takeCrashReport(file = CRASH_FILE): CrashReport | null {
-	let report: CrashReport | null = null;
+export function readCrashReport(): CrashReport | null {
 	try {
-		const data = JSON.parse(readFileSync(file, 'utf8')) as Partial<CrashReport>;
-		if (typeof data.message === 'string' && typeof data.at === 'string') {
-			report = { message: data.message, at: data.at };
-		}
+		return JSON.parse(readFileSync(CRASH_FILE, 'utf8'));
 	} catch {
 		return null;
 	}
-	rmSync(file, { force: true });
-	return report;
+}
+
+export function clearCrashReport(): void {
+	rmSync(CRASH_FILE, { force: true });
 }

@@ -1,25 +1,13 @@
-import { parseBrowserMode } from './jobOptions';
+import { type JobOptions, parseJobOptions } from './jobOptions';
 import { isIdleJob } from './jobStore';
-import {
-	type BrowserMode,
-	isBrowserMode,
-	isJobDestination,
-	isOutputFormat,
-	type Job,
-	type JobDestination,
-	OUTPUT_FORMATS,
-	type OutputFormat,
-	type QueueItem,
-} from './types';
+import type { BrowserMode, Job, QueueItem } from './types';
 
-export interface BatchRequest {
+export interface BatchRequest
+	extends Required<Pick<JobOptions, 'outputFormat' | 'destination'>>,
+		Pick<JobOptions, 'browserMode'> {
 	playlistUrl: string;
 	/** The tracks to take, or null for all of them. */
 	trackIds: Set<number> | null;
-	outputFormat: OutputFormat;
-	/** Omitted keeps the server default from `BROWSER_HEADLESS`. */
-	browserMode?: BrowserMode;
-	destination: JobDestination;
 	/** Take the SoundCloud stream of tracks without a gate. */
 	streamFallback: boolean;
 }
@@ -30,13 +18,7 @@ export function parseBatchRequest(
 	availableModes: readonly BrowserMode[],
 	libraryAvailable: boolean,
 ): BatchRequest | string {
-	const {
-		playlistUrl,
-		trackIds,
-		outputFormat = 'mp3-320',
-		destination = libraryAvailable ? 'library' : 'client',
-		fallback = 'skip',
-	} = body;
+	const { playlistUrl, trackIds, fallback = 'skip' } = body;
 	if (typeof playlistUrl !== 'string' || !playlistUrl.trim()) {
 		return 'playlistUrl is required';
 	}
@@ -50,30 +32,26 @@ export function parseBatchRequest(
 	) {
 		return 'trackIds must list at least one track ID';
 	}
-	if (!isOutputFormat(outputFormat)) {
-		return `outputFormat must be one of ${OUTPUT_FORMATS.map((format) => `"${format}"`).join(', ')}`;
-	}
-	if (!isJobDestination(destination)) {
-		return 'destination must be "library" or "client"';
-	}
-	if (destination === 'library' && !libraryAvailable) {
-		return 'Set SC_GATE_DL_LIBRARY_DIR on the server to save downloads into its music folder';
-	}
+	const options = parseJobOptions(
+		{
+			outputFormat: body.outputFormat,
+			destination: body.destination,
+			browserMode: body.browserMode,
+		},
+		availableModes,
+		libraryAvailable,
+	);
+	if (typeof options === 'string') return options;
 	if (fallback !== 'ytdlp' && fallback !== 'skip') {
 		return 'fallback must be "ytdlp" or "skip"';
-	}
-	let browserMode: BrowserMode | undefined;
-	if (body.browserMode !== undefined) {
-		const parsed = parseBrowserMode(body.browserMode, availableModes);
-		if (!isBrowserMode(parsed)) return parsed;
-		browserMode = parsed;
 	}
 	return {
 		playlistUrl: playlistUrl.trim(),
 		trackIds: trackIds ? new Set(trackIds as number[]) : null,
-		outputFormat,
-		browserMode,
-		destination,
+		outputFormat: options.outputFormat ?? 'mp3-320',
+		browserMode: options.browserMode,
+		destination:
+			options.destination ?? (libraryAvailable ? 'library' : 'client'),
 		streamFallback: fallback === 'ytdlp',
 	};
 }
@@ -86,7 +64,7 @@ export function isListedInQueue(job: Job): boolean {
 	);
 }
 
-export function toQueueItem(job: Job, usedAccount: boolean): QueueItem {
+export function toQueueItem(job: Job): QueueItem {
 	const ready = job.progress.stage === 'ready';
 	const servedFile = ready ? job.outputFilename || job.downloadFilename : null;
 	return {
@@ -100,6 +78,6 @@ export function toQueueItem(job: Job, usedAccount: boolean): QueueItem {
 		progress: job.progress,
 		filename: job.libraryFilename ?? servedFile,
 		downloadable: servedFile !== null,
-		usedAccount,
+		usedAccount: job.gateFollows !== null,
 	};
 }

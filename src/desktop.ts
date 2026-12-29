@@ -48,20 +48,22 @@ function openSessionInput(): DesktopInput | null {
 const privateDisplayAvailable = () => isXvfbSupported() && x11InputAvailable();
 
 export function desktopAvailable(): boolean {
+	if (privateDisplayAvailable()) return true;
 	const input = openSessionInput();
 	input?.close();
-	return input !== null || privateDisplayAvailable();
+	return input !== null;
 }
 
 /**
- * The user's desktop, or an invisible X display of its own on Wayland and
- * without a screen. Null when neither is there.
+ * An invisible X display with nothing but Firefox on it, so nobody's windows
+ * and input get in the way. The user's own desktop on Windows, and in an X11
+ * session without Xvfb. Null when there is neither.
  */
 export async function openDesktop(): Promise<Desktop | null> {
-	const input = openSessionInput();
-	if (input) return { input, env: process.env, close: () => input.close() };
-	if (!privateDisplayAvailable()) return null;
-
+	if (!privateDisplayAvailable()) {
+		const input = openSessionInput();
+		return input && { input, env: process.env, close: () => input.close() };
+	}
 	const xvfb = await startXvfb();
 	const xvfbInput = X11Input.open(xvfb.display);
 	if (!xvfbInput) {

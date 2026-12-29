@@ -1,7 +1,0 @@
-{
-	"headless": false,
-	"xvfb": false,
-	"initializeLogins": false,
-	"deleteLosslessAfterConversion": true,
-	"cleanupSoundCloudAccount": true
-}

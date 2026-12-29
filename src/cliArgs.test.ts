@@ -5,29 +5,10 @@ import {
 	parseCliArgs,
 	parseUrlList,
 	resolveCliMode,
+	savedAnswersFromEnv,
 } from './cliArgs';
 
 describe('parseCliArgs', () => {
-	test('defaults to no options and no URLs', () => {
-		expect(parseCliArgs([])).toEqual({
-			login: false,
-			help: false,
-			debug: false,
-			urls: [],
-			input: undefined,
-			format: undefined,
-			outputDir: undefined,
-			browser: undefined,
-			version: false,
-			json: false,
-			quiet: false,
-			noInput: false,
-			yes: false,
-			dryRun: false,
-			fallback: undefined,
-		});
-	});
-
 	test('reads --login and URLs in any order', () => {
 		const args = parseCliArgs([
 			'https://soundcloud.com/a/b',
@@ -65,7 +46,6 @@ describe('parseCliArgs', () => {
 
 	test('rejects unknown options and unsupported values', () => {
 		expect(() => parseCliArgs(['--logn'])).toThrow("Unknown option '--logn'");
-		expect(() => parseCliArgs(['--logn'])).toThrow('bun start --help');
 		expect(() => parseCliArgs(['--format', 'ogg'])).toThrow(
 			'--format ogg is not supported',
 		);
@@ -101,14 +81,6 @@ describe('URL lists', () => {
 			collectCliUrls({ urls: [], input: 'empty.txt' }, async () => '# none\n'),
 		).rejects.toThrow('empty.txt contains no URLs');
 	});
-
-	test('needs no file without --input', async () => {
-		expect(
-			await collectCliUrls({ urls: [], input: undefined }, async () => {
-				throw new Error('should not read');
-			}),
-		).toEqual([]);
-	});
 });
 
 describe('browserModeFromEnv', () => {
@@ -118,7 +90,7 @@ describe('browserModeFromEnv', () => {
 		);
 	});
 
-	test('unset, blank and ask leave the choice to config.json', () => {
+	test('unset, blank and ask leave the choice to the CLI', () => {
 		expect(browserModeFromEnv({})).toBeUndefined();
 		expect(browserModeFromEnv({ SC_GATE_DL_CLI_BROWSER: '' })).toBeUndefined();
 		expect(
@@ -131,6 +103,22 @@ describe('browserModeFromEnv', () => {
 			browserModeFromEnv({ SC_GATE_DL_CLI_BROWSER: 'firefox' }),
 		).toThrow('SC_GATE_DL_CLI_BROWSER=firefox is not supported');
 	});
+});
+
+test('savedAnswersFromEnv reads true and false, and leaves the rest to the CLI', () => {
+	expect(
+		savedAnswersFromEnv({
+			SC_GATE_DL_CLI_CLEANUP: ' TRUE ',
+			SC_GATE_DL_CLI_DELETE_SOURCE: 'false',
+			SC_GATE_DL_CLI_SIGN_IN: 'ask',
+		}),
+	).toEqual({
+		SC_GATE_DL_CLI_CLEANUP: true,
+		SC_GATE_DL_CLI_DELETE_SOURCE: false,
+	});
+	expect(() => savedAnswersFromEnv({ SC_GATE_DL_CLI_CLEANUP: 'yes' })).toThrow(
+		'SC_GATE_DL_CLI_CLEANUP=yes is not supported',
+	);
 });
 
 describe('agent and script flags', () => {
@@ -164,13 +152,6 @@ describe('agent and script flags', () => {
 				exitCode: 2,
 			}),
 		);
-	});
-
-	test('--input - reads standard input through the reader', async () => {
-		const urls = await collectCliUrls({ urls: [], input: '-' }, async (path) =>
-			path === '-' ? 'https://soundcloud.com/a/b\n' : '',
-		);
-		expect(urls).toEqual(['https://soundcloud.com/a/b']);
 	});
 
 	test('a missing input file is a not-found error', async () => {

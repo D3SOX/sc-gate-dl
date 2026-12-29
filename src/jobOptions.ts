@@ -1,4 +1,12 @@
-import { type BrowserMode, isBrowserMode, type JobDestination } from './types';
+import {
+	type BrowserMode,
+	isBrowserMode,
+	isJobDestination,
+	isOutputFormat,
+	type JobDestination,
+	OUTPUT_FORMATS,
+	type OutputFormat,
+} from './types';
 
 /** A requested browser mode, or the error message for a 400 response. */
 export function parseBrowserMode(
@@ -14,40 +22,48 @@ export function parseBrowserMode(
 	return value;
 }
 
-export interface UnattendedJobOptions {
+export interface JobOptions {
+	outputFormat?: OutputFormat;
+	/** Omitted for a job the Web UI drives. */
+	destination?: JobDestination;
 	/** Omitted keeps the server default from `BROWSER_HEADLESS`. */
 	browserMode?: BrowserMode;
 	reviewTags: boolean;
 }
 
-/**
- * The `browserMode` and `reviewTags` fields of `POST /api/job`, or the error
- * message for a 400 response.
- */
-export function parseUnattendedJobOptions(
-	body: { browserMode?: unknown; reviewTags?: unknown },
-	destination: JobDestination | null,
+/** How `POST /api/job` should run, or the error message for a 400 response. */
+export function parseJobOptions(
+	body: Record<string, unknown>,
 	availableModes: readonly BrowserMode[],
-): UnattendedJobOptions | string {
+	libraryAvailable: boolean,
+): JobOptions | string {
+	const { outputFormat, destination, reviewTags = false } = body;
+	if (outputFormat !== undefined && !isOutputFormat(outputFormat)) {
+		return `outputFormat must be one of ${OUTPUT_FORMATS.map((format) => `"${format}"`).join(', ')}`;
+	}
+	if (destination !== undefined && !isJobDestination(destination)) {
+		return 'destination must be "library" or "client"';
+	}
+	if (destination === 'library' && !libraryAvailable) {
+		return 'Set SC_GATE_DL_LIBRARY_DIR on the server to save downloads into its music folder';
+	}
 	let browserMode: BrowserMode | undefined;
 	if (body.browserMode !== undefined) {
 		const parsed = parseBrowserMode(body.browserMode, availableModes);
 		if (!isBrowserMode(parsed)) return parsed;
 		browserMode = parsed;
 	}
-	if (body.reviewTags !== undefined && typeof body.reviewTags !== 'boolean') {
+	if (typeof reviewTags !== 'boolean') {
 		return 'reviewTags must be true or false';
 	}
-	if (body.reviewTags && !destination) {
+	if (reviewTags && !destination) {
 		return 'reviewTags needs a destination. Web UI jobs always stop for tags';
 	}
-	return { browserMode, reviewTags: body.reviewTags === true };
+	return { outputFormat, destination, browserMode, reviewTags };
 }
 
 /** `SC_GATE_DL_REVIEW_TAGS`: unset or blank means true; anything but true/false throws. */
-export function reviewTagsFromEnv(
-	value = process.env.SC_GATE_DL_REVIEW_TAGS,
-): boolean {
+export function reviewTagsFromEnv(value: string | undefined): boolean {
 	const text = value?.trim().toLowerCase() || 'true';
 	if (text !== 'true' && text !== 'false') {
 		throw new Error(

@@ -1,6 +1,5 @@
 import { rm } from 'node:fs/promises';
 import { setEnvValues } from './envFile';
-import type { SoundcloudSession } from './guidedLogin';
 import {
 	checkSoundcloudAccess,
 	envSoundcloudTokenRefresher,
@@ -55,21 +54,6 @@ export async function checkManagedLogin(): Promise<{
 	return login
 		? checkSoundcloudAccess(login.clientId, login.accessToken)
 		: { state: 'missing', username: null };
-}
-
-/** Saves a sign-in; an access token of an older login is blanked. */
-export async function saveManagedSession(
-	session: SoundcloudSession,
-	envPath = '.env',
-	env: Partial<Record<string, string>> = process.env,
-): Promise<void> {
-	const values = {
-		MANAGED_SC_CLIENT_ID: session.clientId,
-		MANAGED_SC_REFRESH_TOKEN: session.refreshToken,
-		MANAGED_SC_OAUTH_TOKEN: session.accessToken ?? '',
-	};
-	await setEnvValues(envPath, values);
-	Object.assign(env, values);
 }
 
 /** Forgets the account and its tokens on this machine. */

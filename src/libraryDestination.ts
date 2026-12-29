@@ -18,7 +18,7 @@ export type LibraryFs = {
 	link: typeof link;
 	copyFile: typeof copyFile;
 	rename: typeof rename;
-	rm?: typeof rm;
+	rm: typeof rm;
 };
 
 /**
@@ -30,11 +30,10 @@ export type LibraryFs = {
 export async function moveIntoLibrary(
 	sourcePath: string,
 	libraryDir: string,
-	filename = basename(sourcePath),
-	fs: LibraryFs = { link, copyFile, rename },
+	fs: LibraryFs = { link, copyFile, rename, rm },
 ): Promise<string> {
-	const removeFile = fs.rm ?? rm;
 	await mkdir(libraryDir, { recursive: true });
+	const filename = basename(sourcePath);
 	const extension = extname(filename);
 	const stem = basename(filename, extension);
 	let staging: string | null = null;
@@ -80,7 +79,7 @@ export async function moveIntoLibrary(
 			const target = join(libraryDir, candidate);
 			if (!(await placeAt(target))) continue;
 			try {
-				await removeFile(sourcePath, { force: true });
+				await fs.rm(sourcePath, { force: true });
 			} catch (removeError) {
 				// Keep one copy so a retry cannot add a suffixed duplicate.
 				await rm(target, { force: true }).catch(() => {});

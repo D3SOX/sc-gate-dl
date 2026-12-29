@@ -20,7 +20,6 @@ export interface EnqueueResult {
 /** Serializes download jobs shared by every Web UI tab connected to the server. */
 export class JobQueue {
 	private activeJobId: string | null = null;
-	private activeRun: QueuedJob | null = null;
 	private activeCompletion: Promise<void> | null = null;
 	private waiting: QueuedJob[] = [];
 
@@ -68,39 +67,13 @@ export class JobQueue {
 		await this.activeCompletion;
 	}
 
-	/** Release a cancelled active job after its downloader has been closed. */
-	releaseActive(id: string): boolean {
-		if (this.activeJobId !== id) return false;
-		this.activeJobId = null;
-		this.activeRun = null;
-		this.activeCompletion = null;
-		const next = this.waiting.shift();
-		this.notifyPositions();
-		if (next) this.start(next);
-		return true;
-	}
-
 	private start(job: QueuedJob): void {
 		this.activeJobId = job.id;
-		this.activeRun = job;
-
-		let task: Promise<void>;
-		try {
-			task = job.run();
-		} catch (error) {
-			task = Promise.reject(error);
-		}
-
-		this.activeCompletion = task
-			.catch((error) => {
-				if (this.activeRun === job) {
-					this.hooks.onTaskError(job.id, error);
-				}
-			})
+		this.activeCompletion = job
+			.run()
+			.catch((error) => this.hooks.onTaskError(job.id, error))
 			.finally(() => {
-				if (this.activeRun !== job) return;
 				this.activeJobId = null;
-				this.activeRun = null;
 				this.activeCompletion = null;
 				const next = this.waiting.shift();
 				this.notifyPositions();

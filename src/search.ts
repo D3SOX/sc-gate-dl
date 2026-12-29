@@ -178,12 +178,14 @@ export async function searchSoundcloud(
 	if (query.offset > 0) return { results: [], nextOffset: null };
 	const url = await resolveSoundcloudUrl(query.q, fetchImpl);
 	if (isSoundcloudPlaylistUrl(url)) {
-		const { results } = toPlaylistResponse(await client.getPlaylist(url));
+		const { results } = toPlaylistResponse(
+			await client.getPlaylist(url, { failFast: true }),
+		);
 		return { results, nextOffset: null };
 	}
 	if (!isSoundcloudTrackUrl(url)) return { results: [], nextOffset: null };
 	return {
-		results: [toSearchResult(await client.getTrack(url))],
+		results: [toSearchResult(await client.getTrack(url, { failFast: true }))],
 		nextOffset: null,
 	};
 }

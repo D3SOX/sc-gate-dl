@@ -3,7 +3,6 @@ import { EXIT } from './cliErrors';
 import {
 	jsonEnvelope,
 	jsonError,
-	openFolderCommand,
 	runError,
 	shellCommand,
 	type TrackResult,
@@ -57,6 +56,22 @@ describe('runError', () => {
 		});
 	});
 
+	test('a cancelled run exits 130', () => {
+		const cancelled = failed(false);
+		expect(
+			runError(
+				[
+					failed(true),
+					{
+						...cancelled,
+						error: { ...cancelled.error, exitCode: EXIT.aborted },
+					},
+				],
+				'x',
+			)?.exitCode,
+		).toBe(EXIT.aborted);
+	});
+
 	test('only transient failures exit 75, so a script may retry', () => {
 		expect(runError([failed(true), failed(true, 'u3')], 'x')?.exitCode).toBe(
 			EXIT.transient,
@@ -66,12 +81,13 @@ describe('runError', () => {
 
 describe('jsonEnvelope', () => {
 	test('reports every track with a fixed set of fields', () => {
+		const results = [ok, failed(false)];
 		const envelope = jsonEnvelope({
-			results: [ok, failed(false)],
+			results,
 			format: 'mp3',
 			dryRun: false,
 			warnings: ['careful'],
-			retryCommand: 'bun start https://soundcloud.com/a/two',
+			error: runError(results, 'bun start https://soundcloud.com/a/two'),
 		});
 		expect(envelope).toEqual({
 			status: 'error',
@@ -123,7 +139,7 @@ describe('jsonEnvelope', () => {
 			format: 'mp3',
 			dryRun: true,
 			warnings: [],
-			retryCommand: 'x',
+			error: null,
 		});
 		expect(envelope.status).toBe('ok');
 		expect(envelope).not.toHaveProperty('error');
@@ -151,15 +167,6 @@ test('jsonError has the error envelope shape', () => {
 		},
 		warnings: [],
 	});
-});
-
-test('openFolderCommand uses the platform file manager', () => {
-	expect(openFolderCommand('D:\\Music', 'win32')).toEqual([
-		'explorer',
-		'D:\\Music',
-	]);
-	expect(openFolderCommand('/m', 'darwin')).toEqual(['open', '/m']);
-	expect(openFolderCommand('/m', 'linux')).toEqual(['xdg-open', '/m']);
 });
 
 test('shellCommand quotes parts for the shell that will run them', () => {

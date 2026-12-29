@@ -1,5 +1,5 @@
 /** API port from `SC_GATE_DL_PORT`. Unset or blank means 3000. */
-export function apiPortFromEnv(value = process.env.SC_GATE_DL_PORT): number {
+export function apiPortFromEnv(value: string | undefined): number {
 	const text = value?.trim();
 	if (!text) return 3000;
 	const port = /^\d+$/.test(text) ? Number(text) : Number.NaN;

@@ -83,7 +83,7 @@ describe('moveIntoLibrary', () => {
 		// A read-only folder cannot stand in here: Windows ignores the mode, and
 		// root may delete anyway.
 		await expect(
-			moveIntoLibrary(source, library, undefined, {
+			moveIntoLibrary(source, library, {
 				link,
 				copyFile,
 				rename,
@@ -105,6 +105,7 @@ describe('moveIntoLibrary', () => {
 		},
 		copyFile,
 		rename,
+		rm,
 		...overrides,
 	});
 
@@ -113,9 +114,9 @@ describe('moveIntoLibrary', () => {
 		const source = join(downloads, 'Artist - Title.mp3');
 		await writeFile(source, 'audio');
 
-		expect(
-			await moveIntoLibrary(source, library, undefined, otherDevice()),
-		).toBe('Artist - Title (2).mp3');
+		expect(await moveIntoLibrary(source, library, otherDevice())).toBe(
+			'Artist - Title (2).mp3',
+		);
 		expect(
 			await readFile(join(library, 'Artist - Title (2).mp3'), 'utf8'),
 		).toBe('audio');
@@ -135,7 +136,7 @@ describe('moveIntoLibrary', () => {
 			},
 		});
 
-		expect(await moveIntoLibrary(source, library, undefined, noLinks)).toBe(
+		expect(await moveIntoLibrary(source, library, noLinks)).toBe(
 			'Artist - Title.mp3',
 		);
 		expect(await readdir(library)).toEqual(['Artist - Title.mp3']);
@@ -154,8 +155,8 @@ describe('moveIntoLibrary', () => {
 		await Bun.write(second, 'second');
 
 		const names = await Promise.all([
-			moveIntoLibrary(first, library, undefined, noLinks),
-			moveIntoLibrary(second, library, undefined, noLinks),
+			moveIntoLibrary(first, library, noLinks),
+			moveIntoLibrary(second, library, noLinks),
 		]);
 		expect(names.sort()).toEqual([
 			'Artist - Title (2).mp3',
@@ -177,9 +178,9 @@ describe('moveIntoLibrary', () => {
 			},
 		});
 
-		await expect(
-			moveIntoLibrary(source, library, undefined, failingCopy),
-		).rejects.toThrow('ENOSPC');
+		await expect(moveIntoLibrary(source, library, failingCopy)).rejects.toThrow(
+			'ENOSPC',
+		);
 		expect(await readdir(library)).toEqual([]);
 		expect(existsSync(source)).toBe(true);
 	});

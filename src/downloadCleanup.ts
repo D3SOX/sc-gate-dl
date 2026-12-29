@@ -1,10 +1,5 @@
+import { readdir, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-
-const INCOMPLETE_SUFFIXES = ['.crdownload', '.part'] as const;
-
-function isIncompleteDownloadName(name: string): boolean {
-	return INCOMPLETE_SUFFIXES.some((suffix) => name.endsWith(suffix));
-}
 
 /** Only allow plain downloads/ basenames (no path separators / traversal). */
 export function safeDownloadBasename(name: string): string | null {
@@ -13,67 +8,63 @@ export function safeDownloadBasename(name: string): string | null {
 	return base;
 }
 
-/** Remove a downloads/ entry and ignore missing/busy files. */
-async function removeDownloadEntry(
-	downloadsDir: string,
-	name: string,
-): Promise<boolean> {
-	const base = safeDownloadBasename(name);
-	if (!base) return false;
-	const path = join(downloadsDir, base);
-	try {
-		await Bun.file(path).delete();
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 /**
- * Drop files left behind when a job is cancelled mid-download.
- * Removes known job outputs plus Chromium/yt-dlp incomplete temps
- * (`.crdownload`, `.part`). Safe while downloads are serialized.
+ * Drop files left behind when a job is cancelled mid-download: its known
+ * outputs, and with `sweepIncomplete` every unfinished download of the browser
+ * (`.crdownload`) or saveDownloadStream (`.part`). Sweeping is safe while
+ * downloads are serialized. Returns the names it removed.
  */
-export async function cleanupCancelledDownloadArtifacts(options: {
+export async function cleanupCancelledDownloadArtifacts({
+	downloadsDir = './downloads',
+	filenames = [],
+	sweepIncomplete = true,
+}: {
 	downloadsDir?: string;
 	filenames?: Array<string | null | undefined>;
 	sweepIncomplete?: boolean;
 }): Promise<string[]> {
-	const downloadsDir = options.downloadsDir ?? './downloads';
+	const names = new Set(
+		filenames.filter((name) => name && safeDownloadBasename(name)) as string[],
+	);
+	if (sweepIncomplete) {
+		for (const name of await readdir(downloadsDir).catch(() => [])) {
+			if (/\.(?:crdownload|part)$/.test(name)) names.add(name);
+		}
+	}
+
 	const removed: string[] = [];
-
-	const known = new Set<string>();
-	for (const filename of options.filenames ?? []) {
-		if (!filename) continue;
-		const base = safeDownloadBasename(filename);
-		if (!base) continue;
-		known.add(base);
-		known.add(`${base}.crdownload`);
-		known.add(`${base}.part`);
-	}
-
-	for (const name of known) {
-		if (await removeDownloadEntry(downloadsDir, name)) {
+	for (const name of names) {
+		try {
+			await rm(join(downloadsDir, name));
 			removed.push(name);
+		} catch {
+			// Already gone, or still open on Windows.
 		}
 	}
-
-	if (options.sweepIncomplete === false) return removed;
-
-	try {
-		for await (const entry of new Bun.Glob('*').scan({
-			cwd: downloadsDir,
-			onlyFiles: true,
-		})) {
-			if (!isIncompleteDownloadName(entry)) continue;
-			if (known.has(entry)) continue;
-			if (await removeDownloadEntry(downloadsDir, entry)) {
-				removed.push(entry);
-			}
-		}
-	} catch {
-		return removed;
-	}
-
 	return removed;
+}
+
+// The full UUID keeps hidden files of the user's own out of it.
+const UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const TEMPORARY_NAME_RE = new RegExp(
+	`^\\.(?:(?:converting|artwork|existing-cover|yt-dlp|browser)-${UUID}|${UUID}(?=.*\\.partial$))`,
+);
+const STALE_MS = 24 * 60 * 60_000;
+
+/**
+ * Remove the hidden temporary files a killed run left in downloads/ or the
+ * music folder. Only once they are a day old, as the CLI may be running too.
+ */
+export async function removeStaleTemporaryFiles(dir: string): Promise<void> {
+	for (const name of await readdir(dir).catch(() => [])) {
+		if (!TEMPORARY_NAME_RE.test(name)) continue;
+		const path = join(dir, name);
+		try {
+			if (Date.now() - (await stat(path)).mtimeMs > STALE_MS) {
+				await rm(path, { recursive: true });
+			}
+		} catch (error) {
+			console.warn(`Could not remove the old temporary file ${path}:`, error);
+		}
+	}
 }

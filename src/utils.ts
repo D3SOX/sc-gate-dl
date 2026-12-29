@@ -14,7 +14,6 @@ import {
 	urlLooksLikeDirectDownload,
 } from './directLinkRules';
 import {
-	GATE_NAMES,
 	type GateProvider,
 	isUnlockGate,
 	type UnlockGate,
@@ -823,20 +822,3 @@ export function safeDecodeURIComponent(value: string): string {
 		return value;
 	}
 }
-
-export const getFfmpegBin = async () => requireBin('ffmpeg');
-export const getFfprobeBin = async () => requireBin('ffprobe');
-
-export function validateGateUrl(value: string): true | string {
-	// Unknown http(s) URLs may still resolve via redirects / embedded destinations.
-	if (resolveGateProviderUrl(value) || /^https?:\/\/\S+/i.test(value.trim())) {
-		return true;
-	}
-	return `A valid ${GATE_NAMES}, Bandcamp, direct download, SoundCloud, or resolvable http(s) URL is required`;
-}
-
-export {
-	artistTitleFilename,
-	isLosslessFormat,
-	isMp3Format,
-} from './outputFormat';

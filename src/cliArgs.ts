@@ -2,22 +2,19 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { CliError, EXIT } from './cliErrors';
 import { CLI_FORMATS } from './cliOutput';
-
-export const BROWSER_MODES = ['headless', 'xvfb', 'headed'] as const;
-export type CliBrowserMode = (typeof BROWSER_MODES)[number];
+import { BROWSER_MODES, type BrowserMode, isBrowserMode } from './types';
+import { errorMessage } from './utils';
 
 /**
  * `SC_GATE_DL_CLI_BROWSER`: the gate browser mode the CLI uses without
- * `--browser`. Unset, blank or `ask` means config.json, else the CLI asks.
+ * `--browser`. Unset, blank or `ask` means the CLI asks.
  */
 export function browserModeFromEnv(
 	env: Record<string, string | undefined> = process.env,
-): CliBrowserMode | undefined {
+): BrowserMode | undefined {
 	const value = env.SC_GATE_DL_CLI_BROWSER?.trim().toLowerCase();
 	if (!value || value === 'ask') return undefined;
-	if ((BROWSER_MODES as readonly string[]).includes(value)) {
-		return value as CliBrowserMode;
-	}
+	if (isBrowserMode(value)) return value;
 	throw new CliError(
 		`SC_GATE_DL_CLI_BROWSER=${value} is not supported. Use ${BROWSER_MODES.join(', ')} or ask.`,
 		{
@@ -28,7 +25,40 @@ export function browserModeFromEnv(
 	);
 }
 
-export const FALLBACKS = ['ytdlp', 'skip'] as const;
+/** Questions whose answer can be saved in `.env`. */
+export const SAVED_ANSWERS = [
+	'SC_GATE_DL_CLI_CLEANUP',
+	'SC_GATE_DL_CLI_DELETE_SOURCE',
+	'SC_GATE_DL_CLI_SIGN_IN',
+] as const;
+export type SavedAnswers = Partial<
+	Record<(typeof SAVED_ANSWERS)[number], boolean>
+>;
+
+/** The saved answers; one that is unset, blank or `ask` is left out. */
+export function savedAnswersFromEnv(
+	env: Record<string, string | undefined> = process.env,
+): SavedAnswers {
+	const answers: SavedAnswers = {};
+	for (const key of SAVED_ANSWERS) {
+		const value = env[key]?.trim().toLowerCase();
+		if (!value || value === 'ask') continue;
+		if (value !== 'true' && value !== 'false') {
+			throw new CliError(
+				`${key}=${value} is not supported. Use true, false or ask.`,
+				{
+					code: 'CONFIG_INVALID',
+					exitCode: EXIT.config,
+					fix: `Fix ${key} in .env, or pick it in the menu under Settings.`,
+				},
+			);
+		}
+		answers[key] = value === 'true';
+	}
+	return answers;
+}
+
+const FALLBACKS = ['ytdlp', 'skip'] as const;
 export type CliFallback = (typeof FALLBACKS)[number];
 
 export interface CliArgs {
@@ -44,8 +74,8 @@ export interface CliArgs {
 	format: string | undefined;
 	/** Overrides `SC_GATE_DL_CLI_DIR`. */
 	outputDir: string | undefined;
-	/** Overrides config.json and the browser questions. */
-	browser: CliBrowserMode | undefined;
+	/** Overrides `SC_GATE_DL_CLI_BROWSER`. */
+	browser: BrowserMode | undefined;
 	/** Print one JSON result on stdout; never ask anything. */
 	json: boolean;
 	/** Only print the result and errors. */
@@ -85,8 +115,8 @@ Options:
   -o, --output-dir <dir>   Move finished files to this folder
                            (default: SC_GATE_DL_CLI_DIR, else ./downloads)
   -b, --browser <mode>     Gate browser: ${BROWSER_MODES.join(', ')}
-                           (default: SC_GATE_DL_CLI_BROWSER, then
-                           config.json, else the CLI asks)
+                           (default: SC_GATE_DL_CLI_BROWSER, else
+                           the CLI asks)
       --fallback <action>  For a track without a gate: ytdlp (download
                            SoundCloud's stream) or skip (default: ask)
   -y, --yes                Clean up the SoundCloud account without asking
@@ -108,7 +138,8 @@ Output:
   finished files, one per line (or the JSON result with --json).
 
 Exit codes:
-  0 done   1 failed   2 bad arguments   4 login needed
+  0 done   1 failed   2 bad arguments
+  4 login needed, or the output folder is not writable
   66 track, gate or file not found   75 network or rate limit (try again)
   78 bad setting in .env   130 cancelled
 
@@ -149,12 +180,8 @@ export function parseCliArgs(args: string[]): CliArgs {
 		parsed = parseCliOptions(args);
 	} catch (error) {
 		// Keep parseArgs' first sentence, which names the problem.
-		const message = (error instanceof Error ? error.message : String(error))
-			.split('. ')[0]
-			?.replace(/\.?$/, '.');
-		throw new CliUsageError(
-			`${message} Run "bun start --help" for the options.`,
-		);
+		const message = errorMessage(error).split('. ')[0]?.replace(/\.?$/, '.');
+		throw new CliUsageError(message ?? 'Bad arguments.');
 	}
 	const { values, positionals } = parsed;
 
@@ -260,14 +287,11 @@ export async function collectCliUrls(
 			fromFile = parseUrlList(await read(args.input));
 		} catch (error) {
 			const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
-			throw new CliError(
-				`Could not read ${name}: ${error instanceof Error ? error.message : String(error)}`,
-				{
-					code: missing ? 'INPUT_NOT_FOUND' : 'INPUT_UNREADABLE',
-					exitCode: missing ? EXIT.notFound : EXIT.failure,
-					fix: 'Check the path given to --input.',
-				},
-			);
+			throw new CliError(`Could not read ${name}: ${errorMessage(error)}`, {
+				code: missing ? 'INPUT_NOT_FOUND' : 'INPUT_UNREADABLE',
+				exitCode: missing ? EXIT.notFound : EXIT.failure,
+				fix: 'Check the path given to --input.',
+			});
 		}
 		if (fromFile.length === 0) {
 			throw new CliError(`${name} contains no URLs.`, {

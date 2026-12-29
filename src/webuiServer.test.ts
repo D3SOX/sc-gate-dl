@@ -30,10 +30,23 @@ describe('createWebuiHandler', () => {
 		expect(response.status).toBe(200);
 		expect(response.headers.get('Content-Type')).toStartWith('text/html');
 		expect(response.headers.get('Cache-Control')).toBe('no-cache');
-		expect(response.headers.get('Access-Control-Allow-Private-Network')).toBe(
-			'true',
-		);
 		expect(await response.text()).toBe('<!doctype html>');
+	});
+
+	test('puts PUBLIC_API_BASE_URL into the page', async () => {
+		await writeFile(
+			join(base, 'dist', 'page.html'),
+			'<html><head></head></html>',
+		);
+		const response = await createWebuiHandler(
+			join(base, 'dist'),
+			'http://server:4000/?a="$&',
+		)(new Request('http://localhost:4321/page.html'));
+		const html = await response.text();
+		expect(html).toBe(
+			'<html><head><meta name="api-base-url" content="http://server:4000/?a=&quot;$&amp;"></head></html>',
+		);
+		expect(response.headers.get('Content-Length')).toBe(String(html.length));
 	});
 
 	test('caches hashed assets', async () => {

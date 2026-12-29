@@ -9,6 +9,7 @@ import {
 } from 'bun:ffi';
 import type { AccessibleNode } from './atspi';
 import { DesktopInput, type Key, type Point } from './desktopInput';
+import { lazyNative } from './nativeLibrary';
 
 /**
  * The Windows side of what AT-SPI and XTest do on Linux: reads what Firefox
@@ -62,23 +63,12 @@ function loadWin32() {
 		SysFreeString: { args: [u64], returns: FFIType.void },
 		SysStringLen: { args: [u64], returns: u32 },
 	}).symbols;
+	// Per-monitor aware, so scaled displays use physical pixels everywhere.
+	user32.SetThreadDpiAwarenessContext(-4n);
 	return { ...user32, ...kernel32, ...ole32, ...oleaut32 };
 }
 
-let win32: Win32 | null | undefined;
-
-function win32Library(): Win32 | null {
-	if (win32 === undefined) {
-		try {
-			win32 = process.platform === 'win32' ? loadWin32() : null;
-			// Per-monitor aware, so scaled displays use physical pixels everywhere.
-			win32?.SetThreadDpiAwarenessContext(-4n);
-		} catch {
-			win32 = null;
-		}
-	}
-	return win32;
-}
+const win32Library = lazyNative('Windows input', 'win32', loadWin32);
 
 /** `pid` and its descendants: firefox.exe is a launcher for the browser. */
 export function windowsProcessTree(pid: number): Set<number> {
@@ -382,9 +372,9 @@ interface Uia {
 	request: Pointer;
 }
 
-let uia: Uia | null | undefined;
-
-function loadUia(lib: Win32): Uia | null {
+function loadUia(): Uia {
+	const lib = win32Library();
+	if (!lib) throw new Error('it needs the Windows libraries.');
 	// Fails when COM already runs in another mode here, which works as well.
 	lib.CoInitializeEx(null, 0);
 	const out = new BigUint64Array(1);
@@ -395,7 +385,9 @@ function loadUia(lib: Win32): Uia | null {
 		ptr(guid('34723aff-0c9d-49d0-9896-7ab52df8cd8a')), // IUIAutomation2
 		ptr(out),
 	);
-	if (status < 0 || !out[0]) return null;
+	if (status < 0 || !out[0]) {
+		throw new Error(`CoCreateInstance failed (${status}).`);
+	}
 	const automation = Number(out[0]) as Pointer;
 	// A read blocks this process, and a Firefox that is still starting may not
 	// answer for minutes; give up early and let the caller try again.
@@ -403,7 +395,7 @@ function loadUia(lib: Win32): Uia | null {
 	com(automation, 'putTransactionTimeout', 5_000);
 	const request = comObject(automation, 'createCacheRequest');
 	const everything = comObject(automation, 'rawViewCondition');
-	if (!request || !everything) return null;
+	if (!request || !everything) throw new Error('it refused a request.');
 	// Bounding rectangle, control type, name and ARIA role.
 	for (const property of [30001, 30003, 30005, 30101]) {
 		com(request, 'addProperty', property);
@@ -415,17 +407,7 @@ function loadUia(lib: Win32): Uia | null {
 	return { automation, request };
 }
 
-function uiaLibrary(): Uia | null {
-	if (uia === undefined) {
-		try {
-			const lib = win32Library();
-			uia = lib ? loadUia(lib) : null;
-		} catch {
-			uia = null;
-		}
-	}
-	return uia;
-}
+const uiaLibrary = lazyNative('UI Automation', 'win32', loadUia);
 
 export function uiaAvailable(): boolean {
 	return uiaLibrary() !== null;

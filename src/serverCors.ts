@@ -108,11 +108,16 @@ export function isForbiddenCrossOriginRequest(req: Request): boolean {
 }
 
 /**
- * The userscript runs on SoundCloud's pages, so they may start downloads.
- * Settings and sign-ins are for the Web UI: a script on soundcloud.com must
- * not point the gate browser at its own proxy.
+ * All the userscript calls from SoundCloud's pages (capabilities until 1.16).
+ * Other scripts there must not reach the user's history, account or settings.
  */
-export function isSoundcloudPageRequest(req: Request): boolean {
+const SOUNDCLOUD_PAGE_PATHS = /^\/api\/(capabilities|job\/[^/]+\/cancel)$/;
+
+export function isForbiddenSoundcloudPageRequest(req: Request): boolean {
 	const origin = req.headers.get('Origin');
-	return origin !== null && SOUNDCLOUD_ORIGINS.has(origin);
+	return (
+		origin !== null &&
+		SOUNDCLOUD_ORIGINS.has(origin) &&
+		!SOUNDCLOUD_PAGE_PATHS.test(new URL(req.url).pathname)
+	);
 }

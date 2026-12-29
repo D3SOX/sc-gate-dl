@@ -1,23 +1,24 @@
 import { hasDisplay } from './browserLaunch';
 import type { RestoredJob } from './queueFile';
 import type {
+	HistoryStatus,
 	Job,
 	JobDestination,
 	JobProgress,
 	JobStage,
 	OutputFormat,
 } from './types';
+import { envFlag } from './utils';
 
-const FINISHED_STAGES = new Set<JobStage>(['ready', 'error', 'cancelled']);
-/** Stages nothing leaves without the user: finished, or a job never started. */
-const IDLE_STAGES = new Set<JobStage>([
-	...FINISHED_STAGES,
-	'pending',
-	'waiting_gate',
-]);
+export function isFinishedStage(stage: JobStage): stage is HistoryStatus {
+	return stage === 'ready' || stage === 'error' || stage === 'cancelled';
+}
 
-export function isIdleJob(job: Job): boolean {
-	return IDLE_STAGES.has(job.progress.stage);
+/** Whether nothing happens without the user: finished, or never started. */
+export function isIdleJob({ progress: { stage } }: Job): boolean {
+	return (
+		isFinishedStage(stage) || stage === 'pending' || stage === 'waiting_gate'
+	);
 }
 
 function newJob(
@@ -30,9 +31,8 @@ function newJob(
 		id: crypto.randomUUID(),
 		soundcloudUrl,
 		gateUrl: null,
-		bandcampAlbumTracks: null,
 		browserMode:
-			process.env.BROWSER_HEADLESS === 'true' || !hasDisplay()
+			envFlag(process.env.BROWSER_HEADLESS) || !hasDisplay()
 				? 'headless'
 				: 'headed',
 		outputFormat,
@@ -45,6 +45,7 @@ function newJob(
 		crashes: 0,
 		startedByHand: false,
 		openGate: null,
+		gateFollows: null,
 		track: null,
 		defaultMetadata: null,
 		existingMetadata: null,
@@ -56,10 +57,8 @@ function newJob(
 		downloadFilename: null,
 		outputFilename: null,
 		sourceIsLossless: null,
-		artworkBuffer: null,
-		artworkFileName: null,
-		existingArtworkBuffer: null,
-		existingArtworkFileName: null,
+		artwork: null,
+		existingArtwork: null,
 		tagsSubmitted: false,
 		error: null,
 		createdAt: now,
@@ -71,9 +70,6 @@ type ProgressListener = (progress: JobProgress) => void;
 type FinishListener = (job: Job) => void;
 type BandcampTrackResolver = (url: string | null) => void;
 
-/**
- * In-memory job store for single-user Web UI
- */
 class JobStore {
 	private jobs: Map<string, Job> = new Map();
 	private listeners: Map<string, Set<ProgressListener>> = new Map();
@@ -84,9 +80,6 @@ class JobStore {
 	/** Called when more than a job's percentage or message changed. */
 	onChange: () => void = () => {};
 
-	/**
-	 * Creates a new job and returns its ID
-	 */
 	create(
 		soundcloudUrl: string,
 		outputFormat: OutputFormat,
@@ -107,9 +100,6 @@ class JobStore {
 		return job;
 	}
 
-	/**
-	 * Gets a job by ID
-	 */
 	get(id: string): Job | undefined {
 		return this.jobs.get(id);
 	}
@@ -119,23 +109,6 @@ class JobStore {
 		return [...this.jobs.values()];
 	}
 
-	/** True when another job already claims this downloads/ filename. */
-	isFilenameOwnedByOtherJob(filename: string, excludeJobId: string): boolean {
-		for (const job of this.jobs.values()) {
-			if (job.id === excludeJobId) continue;
-			if (
-				job.downloadFilename === filename ||
-				job.outputFilename === filename
-			) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/**
-	 * Updates a job and notifies listeners
-	 */
 	update(
 		id: string,
 		updates: Partial<Omit<Job, 'id' | 'createdAt'>>,
@@ -146,7 +119,6 @@ class JobStore {
 		Object.assign(job, updates, { updatedAt: new Date() });
 		this.onChange();
 
-		// Notify progress listeners if progress was updated
 		if (updates.progress) {
 			this.notifyListeners(id, job.progress);
 		}
@@ -154,9 +126,6 @@ class JobStore {
 		return job;
 	}
 
-	/**
-	 * Updates job progress and notifies listeners
-	 */
 	updateProgress(
 		id: string,
 		stage: JobStage,
@@ -189,23 +158,11 @@ class JobStore {
 		this.notifyListeners(id, job.progress);
 	}
 
-	/**
-	 * Sets job error state
-	 */
 	setError(id: string, error: string): void {
-		const job = this.jobs.get(id);
-		if (!job) return;
-
-		job.error = error;
-		job.progress = {
-			stage: 'error',
-			message: error,
-			percent: 0,
-		};
-		job.updatedAt = new Date();
-		this.onChange();
-
-		this.notifyListeners(id, job.progress);
+		this.update(id, {
+			error,
+			progress: { stage: 'error', message: error, percent: 0 },
+		});
 	}
 
 	isCancelled(id: string): boolean {
@@ -213,64 +170,33 @@ class JobStore {
 	}
 
 	/** Mark an active job for cancellation without reporting terminal completion. */
-	requestCancellation(id: string): Job | undefined {
-		const job = this.jobs.get(id);
-		if (!job) return undefined;
-
-		job.cancelled = true;
-		job.error = null;
-		job.bandcampAlbumTracks = null;
-		job.progress = {
-			stage: 'cancelling',
-			message: 'Cancelling download…',
-			percent: job.progress.percent,
-		};
-		job.updatedAt = new Date();
-		this.onChange();
-		this.resolveBandcampTrackSelection(id, null);
-		this.notifyListeners(id, job.progress);
-		return job;
+	requestCancellation(id: string): void {
+		this.stop(id, 'cancelling', 'Cancelling download…');
 	}
 
-	/**
-	 * Mark a job cancelled and notify listeners. Caller closes the browser.
-	 */
-	cancel(id: string, message = 'Download cancelled'): Job | undefined {
-		const job = this.jobs.get(id);
-		if (!job) return undefined;
-
-		job.cancelled = true;
-		job.error = null;
-		job.bandcampAlbumTracks = null;
-		job.progress = {
-			stage: 'cancelled',
-			message,
-			percent: job.progress.percent,
-		};
-		job.updatedAt = new Date();
-		this.onChange();
-		this.resolveBandcampTrackSelection(id, null);
-		this.notifyListeners(id, job.progress);
-		return job;
+	/** Mark a job cancelled. Caller closes the browser. */
+	cancel(id: string): void {
+		this.stop(id, 'cancelled', 'Download cancelled');
 	}
 
-	/**
-	 * Pause until the user picks a Bandcamp album track (or cancel → null).
-	 */
+	private stop(id: string, stage: JobStage, message: string): void {
+		const percent = this.jobs.get(id)?.progress.percent ?? 0;
+		this.resolveBandcampTrackSelection(id, null);
+		this.update(id, {
+			cancelled: true,
+			error: null,
+			progress: { stage, message, percent },
+		});
+	}
+
+	/** Pause until the user picks a Bandcamp album track (or cancel → null). */
 	waitForBandcampTrackSelection(id: string): Promise<string | null> {
-		const existing = this.bandcampTrackResolvers.get(id);
-		if (existing) {
-			existing(null);
-			this.bandcampTrackResolvers.delete(id);
-		}
 		return new Promise((resolve) => {
 			this.bandcampTrackResolvers.set(id, resolve);
 		});
 	}
 
-	/**
-	 * Resolve a pending Bandcamp album-track wait with a track URL, or null.
-	 */
+	/** Ends that wait. False when nothing waits. */
 	resolveBandcampTrackSelection(id: string, url: string | null): boolean {
 		const resolve = this.bandcampTrackResolvers.get(id);
 		if (!resolve) return false;
@@ -279,17 +205,6 @@ class JobStore {
 		return true;
 	}
 
-	/**
-	 * Clear cancelled flag when restarting a job (e.g. after error).
-	 */
-	clearCancelled(id: string): void {
-		const job = this.jobs.get(id);
-		if (job) job.cancelled = false;
-	}
-
-	/**
-	 * Subscribe to progress updates for a job
-	 */
 	subscribe(id: string, listener: ProgressListener): () => void {
 		let listenerSet = this.listeners.get(id);
 		if (!listenerSet) {
@@ -298,7 +213,6 @@ class JobStore {
 		}
 		listenerSet.add(listener);
 
-		// Return unsubscribe function
 		return () => {
 			this.listeners.get(id)?.delete(listener);
 		};
@@ -313,12 +227,9 @@ class JobStore {
 		return () => this.finishListeners.delete(listener);
 	}
 
-	/**
-	 * Notify all listeners for a job
-	 */
 	private notifyListeners(id: string, progress: JobProgress): void {
 		const job = this.jobs.get(id);
-		if (job && FINISHED_STAGES.has(progress.stage)) {
+		if (job && isFinishedStage(progress.stage)) {
 			for (const listener of this.finishListeners) {
 				try {
 					listener(job);
@@ -345,7 +256,7 @@ class JobStore {
 	delete(id: string): boolean {
 		this.resolveBandcampTrackSelection(id, null);
 		const job = this.jobs.get(id);
-		if (job && !FINISHED_STAGES.has(job.progress.stage)) {
+		if (job && !isFinishedStage(job.progress.stage)) {
 			for (const listener of this.listeners.get(id) ?? []) {
 				listener({
 					stage: 'cancelled',
@@ -370,8 +281,8 @@ class JobStore {
 		for (const [id, job] of this.jobs) {
 			if (isIdleJob(job) && now - job.updatedAt.getTime() > maxIdleMs) {
 				if (job.batch) {
-					job.artworkBuffer = null;
-					job.existingArtworkBuffer = null;
+					job.artwork = null;
+					job.existingArtwork = null;
 					continue;
 				}
 				this.delete(id);
@@ -382,5 +293,4 @@ class JobStore {
 	}
 }
 
-// Export singleton instance
 export const jobStore = new JobStore();

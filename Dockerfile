@@ -5,7 +5,6 @@
 FROM --platform=$BUILDPLATFORM docker.io/oven/bun:1.5.0-slim AS manifests
 WORKDIR /app
 COPY package.json bun.lock ./
-COPY patches patches
 COPY webui/package.json webui/
 COPY site/package.json site/
 
@@ -58,7 +57,7 @@ RUN case $(uname -m) in \
 COPY --from=build /novnc /usr/share/novnc
 COPY --from=dependencies /app/node_modules /app/node_modules
 COPY --from=build /app/webui/dist /app/webui/dist
-COPY package.json tsconfig.json config.example.json .env.example /app/
+COPY package.json tsconfig.json .env.example /app/
 COPY docker /app/docker
 COPY src /app/src
 
@@ -69,9 +68,10 @@ VOLUME /data
 WORKDIR /data
 USER bun
 
-ENV DISPLAY=:99 \
+# Without a UTF-8 locale, unzip writes `ø` in file names as `#U00f8`.
+ENV LANG=C.UTF-8 \
+	DISPLAY=:99 \
 	XDG_SESSION_TYPE=x11 \
-	OZONE_PLATFORM=x11 \
 	DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus.sock \
 	CLOAKBROWSER_CACHE_DIR=/data/.cloakbrowser \
 	BROWSER_VIEW_URL="http://{host}:6080/vnc.html?autoconnect=true&resize=scale"
