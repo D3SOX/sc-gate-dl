@@ -53,18 +53,24 @@ export async function runCleanup(
 	}
 }
 
-/** Waits until no sign-in is open on the server. */
-async function waitForSignIn(): Promise<Logins> {
+/**
+ * Waits until no sign-in is open on the server. Throws when that does not
+ * answer `maxFailedPolls` times in a row.
+ */
+async function waitForSignIn(
+	maxFailedPolls = Number.POSITIVE_INFINITY,
+): Promise<Logins> {
 	let failedPolls = 0;
 	for (;;) {
 		await new Promise((resolve) => setTimeout(resolve, 2000));
 		// The sign-in goes on on the server while this page is offline.
-		const poll = await fetch(`${API_BASE}/api/logins`).catch(() => null);
-		if (poll?.ok) {
-			const logins = (await poll.json()) as Logins;
+		const logins = await fetch(`${API_BASE}/api/logins`)
+			.then((poll) => (poll.ok ? (poll.json() as Promise<Logins>) : null))
+			.catch(() => null);
+		if (logins) {
 			if (!logins.signingIn) return logins;
 			failedPolls = 0;
-		} else if (++failedPolls >= 5) {
+		} else if (++failedPolls >= maxFailedPolls) {
 			throw new Error('The server stopped answering. Check its log.');
 		}
 	}
@@ -99,13 +105,10 @@ export function useSoundcloudAccount(
 				// Started before this page loaded, or on another one.
 				const provider = logins.signingIn;
 				setSigningIn(provider);
-				try {
-					logins = await waitForSignIn();
-					setLoginState(logins.soundcloud);
-				} finally {
-					setSigningIn(null);
-					onSignInEndedRef.current(provider);
-				}
+				logins = await waitForSignIn();
+				setLoginState(logins.soundcloud);
+				setSigningIn(null);
+				onSignInEndedRef.current(provider);
 			} catch {
 				// The server is unreachable, which the next request reports.
 			}
@@ -136,7 +139,7 @@ export function useSoundcloudAccount(
 				await fetch(`${API_BASE}/api/logins/${provider}`, { method: 'POST' }),
 				'The server could not start the sign-in.',
 			);
-			const { last, soundcloud } = await waitForSignIn();
+			const { last, soundcloud } = await waitForSignIn(5);
 			setLoginState(soundcloud);
 			if (last?.provider === provider && last.ok) {
 				toast.success(`Signed in to ${name}`, {
