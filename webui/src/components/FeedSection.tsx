@@ -1,7 +1,7 @@
 import { LogIn, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type { SearchResult } from '../../../src/types';
+import type { LoginProvider, SearchResult } from '../../../src/types';
 import { FeedPositionMenu } from './FeedPositionMenu';
 import {
 	type FeedPositions,
@@ -49,7 +49,7 @@ export function FeedSection({
 	forgetPosition: (end: keyof FeedPositions) => void;
 	player: TrackPlayer;
 	isLoading: boolean;
-	signingIn: boolean;
+	signingIn: LoginProvider | null;
 	onSignIn: () => void;
 	onPick: (track: SearchResult) => void;
 }) {
@@ -111,11 +111,11 @@ export function FeedSection({
 		<button
 			type="button"
 			className="btn-secondary btn-small"
-			disabled={signingIn}
+			disabled={signingIn !== null}
 			onClick={onSignIn}
 		>
 			<LogIn />
-			{signingIn ? 'Signing in…' : 'Sign in to your account'}
+			{signingIn === 'feed' ? 'Signing in…' : 'Sign in to your account'}
 		</button>
 	);
 

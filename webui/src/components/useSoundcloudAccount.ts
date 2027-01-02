@@ -1,6 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import type { CleanupResult, LoginProvider, Logins } from '../../../src/types';
+import type {
+	CleanupResult,
+	LoginProvider,
+	Logins,
+	SoundcloudLoginState,
+} from '../../../src/types';
 import { API_BASE, errorMessage, readAnswer } from './apiBase';
 import { cleanupSummary, LOGIN_NAMES } from './serverTools';
 
@@ -48,12 +53,55 @@ export async function runCleanup(
 	}
 }
 
+/** Waits until no sign-in is open on the server. */
+async function waitForSignIn(): Promise<Logins> {
+	let failedPolls = 0;
+	for (;;) {
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		// The sign-in goes on on the server while this page is offline.
+		const poll = await fetch(`${API_BASE}/api/logins`).catch(() => null);
+		if (poll?.ok) {
+			const logins = (await poll.json()) as Logins;
+			if (!logins.signingIn) return logins;
+			failedPolls = 0;
+		} else if (++failedPolls >= 5) {
+			throw new Error('The server stopped answering. Check its log.');
+		}
+	}
+}
+
 /** Signs the server in, and undoes what gates did on its SoundCloud account. */
 export function useSoundcloudAccount(
 	browserViewUrl: string | null,
 	setBrowserViewOpen: (open: boolean) => void,
 ) {
 	const [signingIn, setSigningIn] = useState<LoginProvider | null>(null);
+	/** The account the gates use; null until the server checked it. */
+	const [loginState, setLoginState] = useState<SoundcloudLoginState | null>(
+		null,
+	);
+
+	useEffect(() => {
+		void (async () => {
+			try {
+				const response = await fetch(`${API_BASE}/api/logins`);
+				if (!response.ok) return;
+				let logins = (await response.json()) as Logins;
+				setLoginState(logins.soundcloud);
+				if (!logins.signingIn) return;
+				// Started before this page loaded, or on another one.
+				setSigningIn(logins.signingIn);
+				try {
+					logins = await waitForSignIn();
+					setLoginState(logins.soundcloud);
+				} finally {
+					setSigningIn(null);
+				}
+			} catch {
+				// The server is unreachable, which the next request reports.
+			}
+		})();
+	}, []);
 
 	const cleanupSoundcloud = () =>
 		runCleanup('/api/soundcloud/cleanup', {
@@ -78,20 +126,8 @@ export function useSoundcloudAccount(
 				await fetch(`${API_BASE}/api/logins/${provider}`, { method: 'POST' }),
 				'The server could not start the sign-in.',
 			);
-			let logins: Logins | null = null;
-			let failedPolls = 0;
-			while (!logins || logins.signingIn) {
-				await new Promise((resolve) => setTimeout(resolve, 2000));
-				// The sign-in goes on on the server while this page is offline.
-				const poll = await fetch(`${API_BASE}/api/logins`).catch(() => null);
-				if (poll?.ok) {
-					logins = (await poll.json()) as Logins;
-					failedPolls = 0;
-				} else if (++failedPolls >= 5) {
-					throw new Error('The server stopped answering. Check its log.');
-				}
-			}
-			const last = logins.last;
+			const { last, soundcloud } = await waitForSignIn();
+			setLoginState(soundcloud);
 			if (last?.provider === provider && last.ok) {
 				toast.success(`Signed in to ${name}`, {
 					id: toastId,
@@ -115,5 +151,5 @@ export function useSoundcloudAccount(
 		}
 	};
 
-	return { cleanupSoundcloud, signingIn, signIn };
+	return { cleanupSoundcloud, loginState, signingIn, signIn };
 }

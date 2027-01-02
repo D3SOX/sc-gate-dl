@@ -26,6 +26,7 @@ import { RecoveryStep } from './RecoveryStep';
 import { RemoteBrowserPanel } from './RemoteBrowserPanel';
 import { SearchPlaceholder, SearchResults } from './SearchResults';
 import { SettingsDialog } from './SettingsDialog';
+import { SignInPrompt } from './SignInPrompt';
 import { useServerOptions } from './serverOptions';
 import { TagsStep } from './TagsStep';
 import {
@@ -377,6 +378,11 @@ export default function App() {
 				<div className="notes">
 					{step === 'url' && (
 						<>
+							<SignInPrompt
+								loginState={account.loginState}
+								signingIn={account.signingIn}
+								onSignIn={() => void signIn('soundcloud')}
+							/>
 							<FindStep
 								inputRef={soundcloudInputRef}
 								value={soundcloudUrl}
@@ -416,7 +422,7 @@ export default function App() {
 									forgetPosition={forgetPosition}
 									player={player}
 									isLoading={isLoading}
-									signingIn={account.signingIn !== null}
+									signingIn={account.signingIn}
 									onSignIn={() => void signIn('feed')}
 									onPick={pickResult}
 								/>

@@ -281,6 +281,25 @@
 	color: var(--type);
 }
 
+/* Asks for the missing SoundCloud login on the start page */
+.sign-in-prompt {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-md);
+	margin-bottom: var(--space-xl);
+	padding: var(--space-lg);
+	background: var(--surface);
+	border: 1.5px solid var(--rule);
+	border-radius: var(--radius-lg);
+}
+
+.sign-in-prompt-title {
+	margin-bottom: var(--space-xs);
+	font-size: 1.125rem;
+	font-weight: 500;
+}
+
 /* Step content */
 .notes {
 	min-height: 12rem;
