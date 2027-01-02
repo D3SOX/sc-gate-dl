@@ -3,7 +3,6 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import type {
 	BrowserMode,
-	LoginProvider,
 	Metadata,
 	QueueItem,
 	SearchResult,
@@ -55,7 +54,14 @@ export default function App() {
 	const [embedded] = useState(() =>
 		shouldUseEmbeddedLayout(window.location.search),
 	);
-	const account = useSoundcloudAccount(browserViewUrl, setBrowserViewOpen);
+	const feed = useFeed();
+	const account = useSoundcloudAccount(
+		browserViewUrl,
+		setBrowserViewOpen,
+		(provider) => {
+			if (provider === 'feed') feed.reset();
+		},
+	);
 	const download = useDownloadJob({ options, setBrowserViewOpen });
 	const { step, job, metadata, isLoading, hasFailed, isHandlingGate } =
 		download;
@@ -71,7 +77,6 @@ export default function App() {
 	/** The userscript's small panel only shows the queue once it added to it. */
 	const [batchStarted, setBatchStarted] = useState(false);
 	const queue = useDownloadQueue(!embedded || batchStarted, job.jobId);
-	const feed = useFeed();
 	const player = usePlayer();
 	const { positions, recordPlayed, forgetPosition, forgetAllPositions } =
 		useFeedPositions();
@@ -81,11 +86,6 @@ export default function App() {
 	const cleanupSoundcloudDialogRef = useRef<HTMLDialogElement>(null);
 	const soundcloudInputRef = useRef<HTMLInputElement>(null);
 	const autoStartedFromQueryRef = useRef(false);
-
-	const signIn = async (provider: LoginProvider) => {
-		await account.signIn(provider);
-		if (provider === 'feed') feed.reset();
-	};
 
 	const updateBrowserMode = (mode: BrowserMode) => {
 		options.updateBrowserMode(mode);
@@ -253,7 +253,7 @@ export default function App() {
 				onClose={() => setSettingsOpen(false)}
 				onSignIn={(provider) => {
 					setSettingsOpen(false);
-					void signIn(provider);
+					void account.signIn(provider);
 				}}
 				onSignedOut={() => {
 					feed.reset();
@@ -381,7 +381,7 @@ export default function App() {
 							<SignInPrompt
 								loginState={account.loginState}
 								signingIn={account.signingIn}
-								onSignIn={() => void signIn('soundcloud')}
+								onSignIn={() => void account.signIn('soundcloud')}
 							/>
 							<FindStep
 								inputRef={soundcloudInputRef}
@@ -423,7 +423,7 @@ export default function App() {
 									player={player}
 									isLoading={isLoading}
 									signingIn={account.signingIn}
-									onSignIn={() => void signIn('feed')}
+									onSignIn={() => void account.signIn('feed')}
 									onPick={pickResult}
 								/>
 							)}

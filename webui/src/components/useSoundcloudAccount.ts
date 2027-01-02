@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type {
 	CleanupResult,
@@ -74,6 +74,7 @@ async function waitForSignIn(): Promise<Logins> {
 export function useSoundcloudAccount(
 	browserViewUrl: string | null,
 	setBrowserViewOpen: (open: boolean) => void,
+	onSignInEnded: (provider: LoginProvider) => void,
 ) {
 	const [signingIn, setSigningIn] = useState<LoginProvider | null>(null);
 	/** The account the gates use; null until the server checked it. */
@@ -81,21 +82,29 @@ export function useSoundcloudAccount(
 		null,
 	);
 
+	/** A sign-in from this page knows more than the check from when it loaded. */
+	const startedSignInRef = useRef(false);
+	const onSignInEndedRef = useRef(onSignInEnded);
+	onSignInEndedRef.current = onSignInEnded;
+
 	useEffect(() => {
 		void (async () => {
 			try {
 				const response = await fetch(`${API_BASE}/api/logins`);
 				if (!response.ok) return;
 				let logins = (await response.json()) as Logins;
+				if (startedSignInRef.current) return;
 				setLoginState(logins.soundcloud);
 				if (!logins.signingIn) return;
 				// Started before this page loaded, or on another one.
-				setSigningIn(logins.signingIn);
+				const provider = logins.signingIn;
+				setSigningIn(provider);
 				try {
 					logins = await waitForSignIn();
 					setLoginState(logins.soundcloud);
 				} finally {
 					setSigningIn(null);
+					onSignInEndedRef.current(provider);
 				}
 			} catch {
 				// The server is unreachable, which the next request reports.
@@ -120,6 +129,7 @@ export function useSoundcloudAccount(
 				? 'Sign in in the remote browser view.'
 				: 'Sign in in the browser window on the server.',
 		});
+		startedSignInRef.current = true;
 		setSigningIn(provider);
 		try {
 			await readAnswer(
@@ -148,6 +158,7 @@ export function useSoundcloudAccount(
 		} finally {
 			setSigningIn(null);
 			setBrowserViewOpen(false);
+			onSignInEnded(provider);
 		}
 	};
 
