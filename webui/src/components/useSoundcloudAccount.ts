@@ -1,6 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type { CleanupResult, LoginProvider, Logins } from '../../../src/types';
+import type {
+	CleanupResult,
+	LoginProvider,
+	Logins,
+	SoundcloudLoginState,
+} from '../../../src/types';
 import { API_BASE, errorMessage, readAnswer } from './apiBase';
 import { cleanupSummary, LOGIN_NAMES } from './serverTools';
 
@@ -48,12 +53,67 @@ export async function runCleanup(
 	}
 }
 
+/**
+ * Waits until no sign-in is open on the server. Throws when that does not
+ * answer `maxFailedPolls` times in a row.
+ */
+async function waitForSignIn(
+	maxFailedPolls = Number.POSITIVE_INFINITY,
+): Promise<Logins> {
+	let failedPolls = 0;
+	for (;;) {
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		// The sign-in goes on on the server while this page is offline.
+		const logins = await fetch(`${API_BASE}/api/logins`)
+			.then((poll) => (poll.ok ? (poll.json() as Promise<Logins>) : null))
+			.catch(() => null);
+		if (logins) {
+			if (!logins.signingIn) return logins;
+			failedPolls = 0;
+		} else if (++failedPolls >= maxFailedPolls) {
+			throw new Error('The server stopped answering. Check its log.');
+		}
+	}
+}
+
 /** Signs the server in, and undoes what gates did on its SoundCloud account. */
 export function useSoundcloudAccount(
 	browserViewUrl: string | null,
 	setBrowserViewOpen: (open: boolean) => void,
+	onSignInEnded: (provider: LoginProvider) => void,
 ) {
 	const [signingIn, setSigningIn] = useState<LoginProvider | null>(null);
+	/** The account the gates use; null until the server checked it. */
+	const [loginState, setLoginState] = useState<SoundcloudLoginState | null>(
+		null,
+	);
+
+	/** A sign-in from this page knows more than the check from when it loaded. */
+	const startedSignInRef = useRef(false);
+	const onSignInEndedRef = useRef(onSignInEnded);
+	onSignInEndedRef.current = onSignInEnded;
+
+	useEffect(() => {
+		void (async () => {
+			try {
+				const response = await fetch(`${API_BASE}/api/logins`);
+				if (!response.ok) return;
+				let logins = (await response.json()) as Logins;
+				if (startedSignInRef.current) return;
+				setLoginState(logins.soundcloud);
+				if (!logins.signingIn) return;
+				// Started before this page loaded, or on another one.
+				const provider = logins.signingIn;
+				setSigningIn(provider);
+				logins = await waitForSignIn();
+				setLoginState(logins.soundcloud);
+				setSigningIn(null);
+				onSignInEndedRef.current(provider);
+			} catch {
+				// The server is unreachable, which the next request reports.
+			}
+		})();
+	}, []);
 
 	const cleanupSoundcloud = () =>
 		runCleanup('/api/soundcloud/cleanup', {
@@ -72,26 +132,15 @@ export function useSoundcloudAccount(
 				? 'Sign in in the remote browser view.'
 				: 'Sign in in the browser window on the server.',
 		});
+		startedSignInRef.current = true;
 		setSigningIn(provider);
 		try {
 			await readAnswer(
 				await fetch(`${API_BASE}/api/logins/${provider}`, { method: 'POST' }),
 				'The server could not start the sign-in.',
 			);
-			let logins: Logins | null = null;
-			let failedPolls = 0;
-			while (!logins || logins.signingIn) {
-				await new Promise((resolve) => setTimeout(resolve, 2000));
-				// The sign-in goes on on the server while this page is offline.
-				const poll = await fetch(`${API_BASE}/api/logins`).catch(() => null);
-				if (poll?.ok) {
-					logins = (await poll.json()) as Logins;
-					failedPolls = 0;
-				} else if (++failedPolls >= 5) {
-					throw new Error('The server stopped answering. Check its log.');
-				}
-			}
-			const last = logins.last;
+			const { last, soundcloud } = await waitForSignIn(5);
+			setLoginState(soundcloud);
 			if (last?.provider === provider && last.ok) {
 				toast.success(`Signed in to ${name}`, {
 					id: toastId,
@@ -112,8 +161,9 @@ export function useSoundcloudAccount(
 		} finally {
 			setSigningIn(null);
 			setBrowserViewOpen(false);
+			onSignInEnded(provider);
 		}
 	};
 
-	return { cleanupSoundcloud, signingIn, signIn };
+	return { cleanupSoundcloud, loginState, signingIn, signIn };
 }

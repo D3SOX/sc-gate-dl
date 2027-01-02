@@ -121,7 +121,7 @@ For production on a server, use `bun run serve` instead (see [Running on a serve
 - **Server music folder:** With [`SC_GATE_DL_LIBRARY_DIR`](/docs/configuration/#server) set, **Save to** lets you keep finished files in that folder on the server instead of downloading them to your device.
 - **SoundCloud cleanup:** Click **Undo this gate on SoundCloud** on the finished screen to revert just that track's follows, likes, reposts, and comments, or use **Clean up SoundCloud** in the menu to undo everything on the account.
 - **History:** Search, re-download, or clear past jobs from the menu (saved in `data/download-history.json`).
-- **Settings & logins:** Open **Settings** in the menu to check login status, sign in to SoundCloud/Spotify in the [browser view](/docs/server/#using-the-browser-view), or edit gate, audio, and proxy `.env` settings without restarting. If the gate account's session has expired, sign in to SoundCloud there again.
+- **Settings & logins:** Open **Settings** in the menu to check login status, sign in to SoundCloud/Spotify in the [browser view](/docs/server/#using-the-browser-view), or edit gate, audio, and proxy `.env` settings without restarting. If the gate account isn't signed in or its session has expired, the start page asks you to sign in too.
 
 ### Playlist downloads
 

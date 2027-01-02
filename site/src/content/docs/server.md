@@ -29,7 +29,7 @@ echo 'VNC_PASSWORD=CHANGE_ME' > .env
 docker compose up -d
 ```
 
-Then open the Web UI at `http://SERVER:4321`, go to **Settings**, and sign in to SoundCloud. The sign-in window opens in the [browser view](#using-the-browser-view). Fill in the gate name, email, and comment there too.
+Then open the Web UI at `http://SERVER:4321` and sign in to SoundCloud on the start page. The sign-in window opens in the [browser view](#using-the-browser-view). Fill in the gate name, email, and comment under **Settings**.
 
 - **Data:** Logins, settings, history, the queue, and downloads are in the `data` volume, mounted at `/data`. Its `.env` holds what you save in **Settings**.
 - **Other settings:** Add [variables](/docs/configuration/) that **Settings** doesn't show under `environment` in `compose.yaml`. Variables set there override **Settings**.
