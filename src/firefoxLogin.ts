@@ -22,27 +22,38 @@ export function firefoxDisabled(
 	return setting?.trim().toLowerCase() === 'off';
 }
 
-/** Where the Windows installer puts Firefox without adding it to the PATH. */
-function installedWindowsFirefox(): string | null {
-	if (process.platform !== 'win32') return null;
-	const { ProgramFiles, 'ProgramFiles(x86)': x86, LOCALAPPDATA } = process.env;
-	return (
-		[ProgramFiles, x86, LOCALAPPDATA]
+/** Where Firefox is on Windows and macOS, which do not add it to the PATH. */
+export function installedFirefox(
+	platform: NodeJS.Platform = process.platform,
+	exists: (path: string) => boolean = existsSync,
+): string | null {
+	let paths: string[] = [];
+	if (platform === 'win32') {
+		const {
+			ProgramFiles,
+			'ProgramFiles(x86)': x86,
+			LOCALAPPDATA,
+		} = process.env;
+		paths = [ProgramFiles, x86, LOCALAPPDATA]
 			.filter((dir) => dir?.trim())
-			.map((dir) => join(dir as string, 'Mozilla Firefox', 'firefox.exe'))
-			.find((path) => existsSync(path)) ?? null
-	);
+			.map((dir) => join(dir as string, 'Mozilla Firefox', 'firefox.exe'));
+	} else if (platform === 'darwin') {
+		paths = ['', homedir()].map(
+			(dir) => `${dir}/Applications/Firefox.app/Contents/MacOS/firefox`,
+		);
+	}
+	return paths.find(exists) ?? null;
 }
 
 /**
  * The Firefox to sign in with: `SC_GATE_DL_FIREFOX` (a path or command, such
- * as a Firefox fork), `firefox` on the PATH, or on Windows the default
- * install folder.
+ * as a Firefox fork), `firefox` on the PATH, or on Windows and macOS the
+ * default install folder.
  */
 export function findFirefox(
 	setting: string | undefined = process.env.SC_GATE_DL_FIREFOX,
 	which: (name: string) => string | null = Bun.which,
-	installed: () => string | null = installedWindowsFirefox,
+	installed: () => string | null = installedFirefox,
 ): string | null {
 	if (firefoxDisabled(setting)) return null;
 	const configured = setting?.trim().replace(/^"(.*)"$/, '$1');

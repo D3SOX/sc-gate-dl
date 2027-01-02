@@ -10,13 +10,14 @@ import {
 } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
 	fetchSoundcloudClientId,
 	findFirefox,
 	firefoxCommand,
 	firefoxProfileRoot,
+	installedFirefox,
 	readFirefoxCookies,
 	removeTemporaryProfile,
 	signInWithFirefox,
@@ -148,7 +149,16 @@ test('findFirefox uses SC_GATE_DL_FIREFOX, then firefox on the PATH', () => {
 	).toBeNull();
 });
 
-test('findFirefox falls back to the Windows install folder', () => {
+test('installedFirefox finds Firefox in the macOS Applications folders', () => {
+	const shared = '/Applications/Firefox.app/Contents/MacOS/firefox';
+	const own = `${homedir()}${shared}`;
+	expect(installedFirefox('darwin', () => true)).toBe(shared);
+	expect(installedFirefox('darwin', (path) => path === own)).toBe(own);
+	expect(installedFirefox('darwin', () => false)).toBeNull();
+	expect(installedFirefox('linux', () => true)).toBeNull();
+});
+
+test('findFirefox falls back to the default install folder', () => {
 	const installed = 'C:\\Program Files\\Mozilla Firefox\\firefox.exe';
 	expect(
 		findFirefox(
